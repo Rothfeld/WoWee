@@ -353,12 +353,19 @@ TEST_CASE("WDL horizon parser decodes MAOF/MARE/MAHO with upward CCW triangles",
     }
 
     // Horizon range annulus check across farclip = 177 and farclip = 2400
+    using wowee::rendering::wdlTileWithinHorizonView;
     const glm::vec3 cam(0.0f, 0.0f, 85.0f);
+    const glm::vec3 fwd = glm::normalize(glm::vec3(0.766f, -0.643f, 0.0f)); // 40 deg off +X
     CHECK(wdlTileWithinHorizonRange(glm::vec3(550.0f, 0.0f, 200.0f), 380.0f, cam, 177.0f, kDefaultHorizonFarClip));
     CHECK(wdlTileWithinHorizonRange(glm::vec3(2000.0f, 0.0f, 200.0f), 380.0f, cam, 177.0f, kDefaultHorizonFarClip));
     CHECK_FALSE(wdlTileWithinHorizonRange(glm::vec3(2600.0f, 0.0f, 200.0f), 380.0f, cam, 177.0f, kDefaultHorizonFarClip));
-    // A tile completely inside close MCNK range (e.g. farclip = 1900, tile at d = 300, r = 380 -> 300+380=680 < 1852) is skipped
+    // Off-axis corner tile (dist2D = 2519 > 2112 + 377, but planar eyeDepth = 1930 <= 2112) is kept by wdlTileWithinHorizonView:
+    CHECK(wdlTileWithinHorizonView(glm::vec3(2519.0f, 0.0f, 200.0f), 377.1f, cam, fwd, 477.0f, kDefaultHorizonFarClip));
+    // A tile beyond planar horizonFarClip along cameraForward is culled:
+    CHECK_FALSE(wdlTileWithinHorizonView(cam + fwd * 2600.0f, 377.1f, cam, fwd, 477.0f, kDefaultHorizonFarClip));
+    // A tile completely inside close MCNK range (e.g. farclip = 1900, tile at d = 300, r = 380 -> 300+380=680 < 1836) is skipped
     CHECK_FALSE(wdlTileWithinHorizonRange(glm::vec3(300.0f, 0.0f, 80.0f), 380.0f, cam, 1900.0f, kDefaultHorizonFarClip));
+    CHECK_FALSE(wdlTileWithinHorizonView(glm::vec3(300.0f, 0.0f, 80.0f), 380.0f, cam, fwd, 1900.0f, kDefaultHorizonFarClip));
 }
 
 TEST_CASE("Real TBC Azeroth.wdl and Expansion01.wdl parse Northshire canyon ridge and shaders clip outdoor water",
@@ -368,7 +375,9 @@ TEST_CASE("Real TBC Azeroth.wdl and Expansion01.wdl parse Northshire canyon ridg
     const std::string waterFrag = wowee::test::slurp("assets/shaders/water.frag.glsl");
 
     CHECK(terrainVert.find("horizonParams") != std::string::npos);
+    CHECK(terrainVert.find("const float w1 = 8.0;") != std::string::npos);
     CHECK(terrainFrag.find("isHorizonMesh") != std::string::npos);
+    CHECK(terrainFrag.find("max(eyeDepth, horizDist) < horizonNear") != std::string::npos);
     CHECK(terrainFrag.find("outdoorFogColor.rgb") != std::string::npos);
     // Outdoor water (interiorFog < 0.5) must clip at outdoorFogParams.z alongside indoor magma (> 1.5).
     CHECK(waterFrag.find("push.interiorFog < 0.5 || push.interiorFog > 1.5") != std::string::npos);

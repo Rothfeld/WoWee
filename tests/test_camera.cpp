@@ -193,6 +193,29 @@ TEST_CASE("terrain distance preserves intersecting mountain chunks", "[camera][t
     }
 }
 
+TEST_CASE("planar terrain view-distance keeps off-axis mountain chunks inside farclip plane", "[camera][terrain]") {
+    using wowee::rendering::terrainWithinViewDistance;
+    using wowee::rendering::terrainWithinViewPlane;
+
+    // Shadowmoon Valley camera looking NW-by-N (-31.2 deg yaw, -0.189 pitch) at farclip = 477 yd:
+    // a ridge chunk 38 deg off-axis at dist2D = 530 yd (z = 240 yd) has eyeDepth ~ 419 yd <= 477 yd.
+    const glm::vec3 cam(-3957.82f, 1670.93f, 97.38f);
+    const glm::vec3 fwd = glm::normalize(glm::vec3(0.839f, -0.508f, -0.189f));
+    const float farclip = 477.0f;
+    const float radius = 28.0f;
+
+    const glm::vec3 offAxisRidge = cam + glm::vec3(260.0f, -462.0f, 142.0f); // dist2D ~ 530.1 yd > 477 + 28
+    CHECK_FALSE(terrainWithinViewDistance(offAxisRidge, radius, cam, farclip));
+    CHECK(terrainWithinViewPlane(offAxisRidge, radius, cam, fwd, farclip));
+
+    // A chunk whose closest sphere point lies past the planar farclip plane is culled.
+    const glm::vec3 beyondFarPlane = cam + fwd * (farclip + radius + 5.0f);
+    CHECK_FALSE(terrainWithinViewPlane(beyondFarPlane, radius, cam, fwd, farclip));
+
+    // Degenerate zero forward falls back safely to radial 2D range.
+    CHECK(terrainWithinViewPlane(cam + glm::vec3(farclip, 0.0f, 300.0f), radius, cam, glm::vec3(0.0f), farclip));
+}
+
 TEST_CASE("transport-locked camera yaw keeps ship deck stationary in screen space across harbor turns",
           "[camera][boatcam]") {
     // Ship deck quad in ship-local coordinates (bow along -X, port/starboard +/-Y).

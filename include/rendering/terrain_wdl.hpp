@@ -176,6 +176,11 @@ inline void buildWdlTileMesh(const WdlHorizonTile& tile,
     outRadius = std::sqrt(maxDistSq);
 }
 
+/// Overlap margin (yards) between `.wdl` near clip and `MCNK` `farclip` so `33.33 yd`
+/// coarse `.wdl` cells spanning concave ravines at `farclip` leave zero seam gaps.
+inline constexpr float kWdlHorizonSeamOverlap = 64.0f;
+inline constexpr float kWdlHorizonMinNear = 24.0f;
+
 /// Whether a `.wdl` horizon tile's horizontal footprint overlaps the `[viewDistance - seam, horizonFarClip]` annulus.
 inline bool wdlTileWithinHorizonRange(const glm::vec3& center,
                                       float radius,
@@ -184,9 +189,35 @@ inline bool wdlTileWithinHorizonRange(const glm::vec3& center,
                                       float horizonFarClip) {
     if (radius < 0.0f || horizonFarClip <= 0.0f) return false;
     const float effectiveFar = std::max(horizonFarClip, viewDistance);
-    const float innerStart = std::max(0.0f, viewDistance - 48.0f);
+    const float innerStart = std::max(kWdlHorizonMinNear, viewDistance - kWdlHorizonSeamOverlap);
     const float dist2D = glm::length(glm::vec2(center - cameraPos));
     return (dist2D <= effectiveFar + radius) && (dist2D + radius >= innerStart);
+}
+
+/// Directional `.wdl` tile range check matching `terrain.frag.glsl`:
+/// keeps tiles overlapping the planar `eyeDepth <= effectiveFar` slab (including
+/// off-axis widescreen corners where 2D radial distance exceeds `effectiveFar`
+/// while `eyeDepth <= effectiveFar`) and reaching `max(eyeDepth, horizDist) >= innerStart`.
+inline bool wdlTileWithinHorizonView(const glm::vec3& center,
+                                     float radius,
+                                     const glm::vec3& cameraPos,
+                                     const glm::vec3& cameraForward,
+                                     float viewDistance,
+                                     float horizonFarClip) {
+    if (radius < 0.0f || horizonFarClip <= 0.0f) return false;
+    const float effectiveFar = std::max(horizonFarClip, viewDistance);
+    const float innerStart = std::max(kWdlHorizonMinNear, viewDistance - kWdlHorizonSeamOverlap);
+    const glm::vec3 delta = center - cameraPos;
+    if (glm::length(delta) + radius < innerStart) return false;
+
+    const float fwdLenSq = glm::dot(cameraForward, cameraForward);
+    if (fwdLenSq <= 1e-8f) {
+        return glm::length(glm::vec2(delta)) <= effectiveFar + radius;
+    }
+    const glm::vec3 fwd = cameraForward * glm::inversesqrt(fwdLenSq);
+    if (glm::dot(delta, fwd) - radius > effectiveFar) return false;
+    const float maxRadialReach = effectiveFar * 2.0f + radius;
+    return glm::dot(delta, delta) <= maxRadialReach * maxRadialReach;
 }
 
 } // namespace wowee::rendering

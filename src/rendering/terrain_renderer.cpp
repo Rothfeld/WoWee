@@ -1035,6 +1035,7 @@ void TerrainRenderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, c
     }
 
     glm::vec3 camPos = camera.getPosition();
+    const glm::vec3 camFwd = camera.getForward();
 
     renderedChunks = 0;
     culledChunks = 0;
@@ -1057,9 +1058,9 @@ void TerrainRenderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, c
         float dx = chunk.boundingSphereCenter.x - camPos.x;
         float dy = chunk.boundingSphereCenter.y - camPos.y;
         float distSq = dx * dx + dy * dy;
-        if (!terrainWithinViewDistance(chunk.boundingSphereCenter,
-                                       chunk.boundingSphereRadius, camPos,
-                                       maxViewDistance_)) {
+        if (!terrainWithinViewPlane(chunk.boundingSphereCenter,
+                                    chunk.boundingSphereRadius, camPos,
+                                    camFwd, maxViewDistance_)) {
             culledChunks++;
             continue;
         }
@@ -1117,8 +1118,8 @@ void TerrainRenderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, c
 
         for (const auto& wt : wdlTiles_) {
             if (wt.indexCount == 0) continue;
-            if (!wdlTileWithinHorizonRange(wt.boundingSphereCenter, wt.boundingSphereRadius,
-                                           camPos, maxViewDistance_, horizonFar)) {
+            if (!wdlTileWithinHorizonView(wt.boundingSphereCenter, wt.boundingSphereRadius,
+                                          camPos, camFwd, maxViewDistance_, horizonFar)) {
                 continue;
             }
             if (frustumCullingEnabled &&

@@ -156,10 +156,14 @@ void main() {
     float eyeDepth = -(view * vec4(FragPos, 1.0)).z;
     if (isHorizonMesh != 0) {
         float horizonFar = max(2112.0, outdoorFogParams.z);
-        float horizonNear = max(outdoorFogParams.z - 16.0, 32.0);
-        if (eyeDepth < horizonNear || eyeDepth > horizonFar) discard;
+        float horizonNear = max(outdoorFogParams.z - 64.0, 24.0);
+        float horizDist = length(FragPos.xy - viewPos.xy);
+        // Cover both planar eyeDepth >= horizonNear (including 33.3 yd WDL tents spanning
+        // concave MCNK shoulders at farclip) and off-axis radial horizDist >= horizonNear
+        // beyond the resident ADT tile streaming circle where eyeDepth = r * cos(theta) < farclip.
+        if (eyeDepth <= 8.0 || max(eyeDepth, horizDist) < horizonNear || eyeDepth > horizonFar) discard;
         vec3 hColor = outdoorFogColor.rgb;
-        if (volumetricParams.x > 0.5 && lightDir.w == 0.0) {
+        if (volumetricParams.x > 0.5) {
             vec4 air = fogVolumeAt(FragPos);
             hColor = hColor * air.a + air.rgb;
         }
