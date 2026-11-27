@@ -1249,11 +1249,8 @@ void GameHandler::closeDistantNpcWindows() {
                                 std::dec, ")");
                     return;
                 }
-                const uint32_t ft = unit->getFactionTemplate();
-                const bool hasFactionContext =
-                    ft != 0 || !factionHostileMap_.empty() || !factionFriendlyMap_.empty() ||
-                    !factionTemplateRepList_.empty() || forcedReactionRank(ft).has_value();
-                if (hasFactionContext && (unit->isHostile() || unitReactionToPlayer(*unit) < 4)) {
+                if (hasUnitFactionReactionContext(unit->getFactionTemplate()) &&
+                    (unit->isHostile() || unitReactionToPlayer(*unit) < 4)) {
                     closeFn();
                     LOG_WARNING(label, " closed: NPC is hostile or unfriendly");
                     return;
@@ -3888,6 +3885,14 @@ bool GameHandler::canInteractWithGameObject(const GameObject& object) const {
     return gameObjectReactionToPlayer(object) >= 4;
 }
 
+bool GameHandler::hasUnitFactionReactionContext(uint32_t factionTemplateId) const {
+    if (factionTemplateId == 0) return false;
+    return factionHostileMap_.contains(factionTemplateId) ||
+           factionFriendlyMap_.contains(factionTemplateId) ||
+           factionTemplateRepList_.contains(factionTemplateId) ||
+           forcedReactionRank(factionTemplateId).has_value();
+}
+
 bool GameHandler::canInteractWithNpc(const Unit& unit) const {
     if (unit.getType() != ObjectType::UNIT) return false;
     if ((unit.getUnitFlags() & UNIT_FLAG_NOT_SELECTABLE) != 0) return false;
@@ -3908,11 +3913,7 @@ bool GameHandler::canInteractWithNpc(const Unit& unit) const {
     }
 
     if (isDuelOpponent(unit)) return false;
-    const uint32_t ft = unit.getFactionTemplate();
-    const bool hasFactionContext =
-        ft != 0 || !factionHostileMap_.empty() || !factionFriendlyMap_.empty() ||
-        !factionTemplateRepList_.empty() || forcedReactionRank(ft).has_value();
-    if (hasFactionContext) {
+    if (hasUnitFactionReactionContext(unit.getFactionTemplate())) {
         // ReputationRank > REP_UNFRIENDLY (UnitReaction >= 4 = Neutral), and not
         // hostile / At War (CGUnit_C::CanInteract).
         if (unit.isHostile() || unitReactionToPlayer(unit) < 4) return false;
@@ -6335,7 +6336,9 @@ void GameHandler::updateTaxiNodeStatuses() {
         if (!entity || entity->getType() != ObjectType::UNIT) return false;
         const auto unit = std::static_pointer_cast<Unit>(entity);
         return (unit->getNpcFlags() & NPC_FLAG_FLIGHT_MASTER) && unit->getHealth() > 0 &&
-            !(unit->getUnitFlags() & UNIT_FLAG_NOT_SELECTABLE) && unitReactionToPlayer(*unit) >= 4;
+            !(unit->getUnitFlags() & UNIT_FLAG_NOT_SELECTABLE) &&
+            (!hasUnitFactionReactionContext(unit->getFactionTemplate()) ||
+             (!unit->isHostile() && unitReactionToPlayer(*unit) >= 4));
     };
     auto& entities = getEntityManager();
     std::erase_if(taxiNodeStatuses_, [&](const auto& entry) {

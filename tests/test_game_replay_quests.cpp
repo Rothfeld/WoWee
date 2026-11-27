@@ -1087,16 +1087,40 @@ TEST_CASE("TBC battlemaster gossip/list/join/close lifecycle restores interactio
     CHECK(std::find(events.begin(), events.end(), "UI_ERROR_MESSAGE") == events.end());
 
     // 3) Pure NPC_FLAG_BATTLEMASTER (Jihi, no gossip): turns toward player while open,
-    // and auto-closes + clears facing on walk-away past interaction range.
+    // stays open in range before FactionTemplate.dbc maps load (does not misclassify
+    // unmapped factionTemplate 1514 as hostile), and auto-closes on walk-away.
     s.receive(buildBattlefieldList(kJihiPureBm, 2));  // Warsong Gulch
     CHECK(s.handler().isBattlefieldWindowOpen());
     CHECK(s.handler().getInteractNpcGuid() == kJihiPureBm);
+    wowee::game::GameHandlerTestAccess::closeDistantNpcWindows(s.handler());
+    CHECK(s.handler().isBattlefieldWindowOpen());
     events.clear();
     s.handler().setPosition(20.0f, 0.0f, 0.0f);
     wowee::game::GameHandlerTestAccess::closeDistantNpcWindows(s.handler());
     CHECK_FALSE(s.handler().isBattlefieldWindowOpen());
     CHECK(s.handler().getInteractNpcGuid() == 0);
     CHECK(std::find(events.begin(), events.end(), "BATTLEFIELDS_CLOSED") != events.end());
+
+    // With faction maps loaded: friendly template (714) stays open in range, ft==0 or
+    // absent template (1924) stays interactable as Neutral, and hostile template (1642)
+    // is rejected / auto-closed in range.
+    s.handler().setPosition(0.0f, 0.0f, 0.0f);
+    s.handler().setFactionHostileMap({{714, false}, {1514, false}, {1642, true}});
+    s.handler().setFactionFriendlyMap({{714, true}, {1514, true}, {1642, false}});
+    s.receive(UpdateObject().tbc().values(kWolfSisterMaka, {{UF::UNIT_FIELD_FACTIONTEMPLATE, 714u}}));
+    s.receive(UpdateObject().tbc().values(kJihiPureBm, {{UF::UNIT_FIELD_FACTIONTEMPLATE, 1514u}}));
+    s.receive(buildBattlefieldList(kJihiPureBm, 2));
+    wowee::game::GameHandlerTestAccess::closeDistantNpcWindows(s.handler());
+    CHECK(s.handler().isBattlefieldWindowOpen());
+    // Unmapped CMaNGOS backport template (e.g. 1924) has no FactionTemplate.dbc row -> Neutral.
+    s.receive(UpdateObject().tbc().values(kJihiPureBm, {{UF::UNIT_FIELD_FACTIONTEMPLATE, 1924u}}));
+    wowee::game::GameHandlerTestAccess::closeDistantNpcWindows(s.handler());
+    CHECK(s.handler().isBattlefieldWindowOpen());
+    // Switching to mapped hostile template (1642) closes the open battlemaster window in range.
+    s.receive(UpdateObject().tbc().values(kJihiPureBm, {{UF::UNIT_FIELD_FACTIONTEMPLATE, 1642u}}));
+    wowee::game::GameHandlerTestAccess::closeDistantNpcWindows(s.handler());
+    CHECK_FALSE(s.handler().isBattlefieldWindowOpen());
+    CHECK(s.handler().getInteractNpcGuid() == 0);
 
     // 4) Petition registrar & tabard vendor opened from gossip also clear gossipWindowOpen_.
     s.handler().setPosition(0.0f, 0.0f, 0.0f);

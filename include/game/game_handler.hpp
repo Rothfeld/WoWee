@@ -2090,6 +2090,7 @@ public:
     /// dead/ghost), not hostile/at-war, and regards the player as Neutral or
     /// better (unitReactionToPlayer >= 4).
     [[nodiscard]] bool canInteractWithNpc(const Unit& unit) const;
+    [[nodiscard]] bool hasUnitFactionReactionContext(uint32_t factionTemplateId) const;
     [[nodiscard]] bool canPlayerAttackUnit(const Unit& unit) const;
     /// UnitIsFriend("player", unit): the player's reaction to the unit is
     /// better than neutral (CMaNGOS Relations.cpp Unit::IsFriend, player
