@@ -114,18 +114,51 @@ TEST_CASE("ground detail UV span ignores non-finite UVs and handles empty meshes
     CHECK(v1 == Catch::Approx(0.50f).epsilon(1e-5f));
 }
 
-TEST_CASE("ground detail mipmap suppression and disjoint two-pass alpha partition",
+TEST_CASE("ground detail coverage-preserving mip pyramid and disjoint two-pass alpha partition",
           "[m2][ground_detail]") {
+    using wowee::rendering::buildM2GroundDetailMipChain;
     using wowee::rendering::kM2DrawModeGroundDetailCore;
     using wowee::rendering::kM2DrawModeGroundDetailFringe;
+    using wowee::rendering::kM2GroundDetailMaxMipLevels;
     using wowee::rendering::m2GroundDetailCorePassesAlpha;
     using wowee::rendering::m2GroundDetailDisableMipmaps;
     using wowee::rendering::m2GroundDetailFringePassesAlpha;
 
-    // Only procedural ground-effect detail doodads disable mipmaps; ordinary placed
-    // M2 foliage/trees keep their full mipchain.
-    CHECK(m2GroundDetailDisableMipmaps(true));
+    // Ground-detail atlases enable trilinear + anisotropic sampling over their
+    // rebuilt 4-level RGBA8 mip pyramid (maxLod = 3.0) rather than clamping to mip 0.
+    CHECK_FALSE(m2GroundDetailDisableMipmaps(true));
     CHECK_FALSE(m2GroundDetailDisableMipmaps(false));
+    CHECK(kM2GroundDetailMaxMipLevels == 4u);
+    CHECK(wowee::rendering::kM2GroundDetailFadeStartFraction == Catch::Approx(0.85f));
+
+    // Synthetic 64x64 DXT1 punch-through blade sheet: 2-texel sage-green vertical
+    // stalks (96, 112, 98, 255) surrounded by punch-through black (0, 0, 0, 0).
+    std::vector<uint8_t> mip0(64u * 64u * 4u, 0u);
+    for (uint32_t y = 4u; y < 60u; ++y) {
+        for (uint32_t stalkX : {8u, 22u, 38u, 52u}) {
+            for (uint32_t dx = 0u; dx < 2u; ++dx) {
+                const size_t idx = (static_cast<size_t>(y) * 64u + (stalkX + dx)) * 4u;
+                mip0[idx + 0u] = 96u;
+                mip0[idx + 1u] = 112u;
+                mip0[idx + 2u] = 98u;
+                mip0[idx + 3u] = 255u;
+            }
+        }
+    }
+    const auto chain = buildM2GroundDetailMipChain(mip0, 64u, 64u);
+    REQUIRE(chain.levels.size() == 4u);
+    CHECK(chain.levels[0].size() == 64u * 64u * 4u);
+    CHECK(chain.levels[1].size() == 32u * 32u * 4u);
+    CHECK(chain.levels[2].size() == 16u * 16u * 4u);
+    CHECK(chain.levels[3].size() == 8u * 8u * 4u);
+
+    // Mip 0 alpha is untouched, while zero-alpha border texels adjacent to a stalk
+    // inherit stalk RGB so linear filtering never bleeds (0,0,0) black into fringes.
+    const size_t borderIdx = (10u * 64u + 7u) * 4u;
+    CHECK(chain.levels[0][borderIdx + 3u] == 0u);
+    CHECK(chain.levels[0][borderIdx + 0u] == 96u);
+    CHECK(chain.levels[0][borderIdx + 1u] == 112u);
+    CHECK(chain.levels[0][borderIdx + 2u] == 98u);
 
     // Core and fringe draw modes are distinct so m2.vert / m2.frag select Pass 1A vs Pass 1B.
     CHECK(kM2DrawModeGroundDetailCore == 2);
@@ -154,11 +187,11 @@ TEST_CASE("ground detail mipmap suppression and disjoint two-pass alpha partitio
     }
 }
 
-TEST_CASE("shipped TBC Ratchet Barrens, Dustwallow, Wetlands and Lake detail assets obey parity invariants",
+TEST_CASE("shipped TBC Terokkar, Ratchet Barrens, Elwynn, Wetlands and Lake detail assets obey parity invariants",
           "[m2][ground_detail][assets]") {
     using wowee::pipeline::BLPLoader;
     using wowee::pipeline::M2Loader;
-    using wowee::rendering::m2GroundDetailDisableMipmaps;
+    using wowee::rendering::buildM2GroundDetailMipChain;
     using wowee::rendering::m2GroundDetailEffectiveTexFlags;
     using wowee::rendering::m2GroundDetailTextureUVSpan;
 
@@ -182,7 +215,9 @@ TEST_CASE("shipped TBC Ratchet Barrens, Dustwallow, Wetlands and Lake detail ass
         CHECK(eff == expectedEffectiveWrap);
     };
 
-    // Ratchet coastal reeds & Dustwallow grass clamp both S and T.
+    // Terokkar, Ratchet coastal reeds & Dustwallow grass clamp both S and T.
+    checkModel("tkrgra01.m2", 0x0u);
+    checkModel("tkrwea02.m2", 0x0u);
     checkModel("bargra05.m2", 0x0u);
     checkModel("bargra06.m2", 0x0u);
     checkModel("dwmgra01.m2", 0x0u);
@@ -192,22 +227,50 @@ TEST_CASE("shipped TBC Ratchet Barrens, Dustwallow, Wetlands and Lake detail ass
     checkModel("lchgra02.m2", 0x1u);
     checkModel("lakgra02.m2", 0x2u);
 
-    // BarrensDetailDoodad_256.blp has soft 4-bit DXT3 alpha in mip 0 while its
-    // authored mip 1 is binary; ground-detail mip suppression preserves mip 0.
-    const auto atlasPath = findTbcDetailAsset("barrensdetaildoodad_256.blp");
-    REQUIRE_FALSE(atlasPath.empty());
-    const auto blpBytes = readBinaryFile(atlasPath);
-    REQUIRE_FALSE(blpBytes.empty());
-    const auto blp = BLPLoader::load(blpBytes, /*headerAndMipsOnly=*/false);
-    REQUIRE(blp.isValid());
-    CHECK(blp.width == 256);
-    CHECK(blp.height == 256);
-    CHECK(m2GroundDetailDisableMipmaps(true));
+    // Verify rebuilt 4-level RGBA8 mip chains across both DXT1 1-bit punch-through
+    // sheets (TerokkarDetails01.blp) and DXT3 sheets whose on-disk mip 1..N were
+    // quantized to 1-bit binary (BarrensDetailDoodad_256.blp, NewElynnGrassFlowerRock128.blp).
+    for (const char* atlasFile : {
+             "terokkardetails01.blp",
+             "darkshoredetaildoodads.blp",
+             "barrensdetaildoodad_256.blp",
+             "newelynngrassflowerrock128.blp",
+         }) {
+        const auto atlasPath = findTbcDetailAsset(atlasFile);
+        REQUIRE_FALSE(atlasPath.empty());
+        const auto blpBytes = readBinaryFile(atlasPath);
+        REQUIRE_FALSE(blpBytes.empty());
+        const auto blp = BLPLoader::load(blpBytes, /*headerAndMipsOnly=*/false);
+        REQUIRE(blp.isValid());
+        CHECK(blp.width == 256);
+        CHECK(blp.height == 256);
 
-    size_t mip0SoftAlphaTexels = 0;
-    for (size_t i = 3; i < blp.data.size(); i += 4) {
-        const uint8_t a = blp.data[i];
-        if (a > 0 && a < 255) ++mip0SoftAlphaTexels;
+        const auto chain = buildM2GroundDetailMipChain(
+            blp.data, static_cast<uint32_t>(blp.width), static_cast<uint32_t>(blp.height));
+        REQUIRE(chain.levels.size() == 4u);
+
+        auto measureLevel = [](const std::vector<uint8_t>& rgba) {
+            size_t core = 0u;
+            size_t soft = 0u;
+            const size_t n = rgba.size() / 4u;
+            for (size_t i = 3u; i < rgba.size(); i += 4u) {
+                const uint8_t a = rgba[i];
+                if (a >= 128u) ++core;
+                if (a > 0u && a < 255u) ++soft;
+            }
+            return std::pair<double, double>{
+                static_cast<double>(core) / static_cast<double>(n),
+                static_cast<double>(soft) / static_cast<double>(n),
+            };
+        };
+
+        const auto [cov0, soft0] = measureLevel(chain.levels[0]);
+        (void)soft0;
+        for (size_t lvl = 1u; lvl < chain.levels.size(); ++lvl) {
+            const auto [covL, softL] = measureLevel(chain.levels[lvl]);
+            INFO(atlasFile << " mip=" << lvl << " cov0=" << cov0 << " covL=" << covL << " softL=" << softL);
+            CHECK(std::abs(covL - cov0) < 0.045);
+            CHECK(softL > 0.10);
+        }
     }
-    CHECK(mip0SoftAlphaTexels > 1000);
 }

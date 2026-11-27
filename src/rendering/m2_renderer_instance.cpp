@@ -4,6 +4,7 @@
 #include "rendering/skybox_time_sync.hpp"
 #include "rendering/m2_renderer_internal.h"
 #include "rendering/m2_model_classifier.hpp"
+#include "rendering/m2_ground_detail_material.hpp"
 #include "rendering/particle_emission.hpp"
 #include "rendering/wmo_doodad_rooms.hpp"
 #include "rendering/vk_context.hpp"
@@ -1059,7 +1060,7 @@ size_t M2Renderer::evictUnreferencedTextures(size_t bytesNeeded) {
 }
 
 VkTexture* M2Renderer::loadTexture(const std::string& path, uint32_t texFlags,
-                                   bool disableMipmaps) {
+                                   bool groundDetailAtlas) {
     constexpr uint64_t kFailedTextureRetryLookups = 512;
     auto normalizeKey = [](std::string key) {
         std::replace(key.begin(), key.end(), '/', '\\');
@@ -1070,10 +1071,10 @@ VkTexture* M2Renderer::loadTexture(const std::string& path, uint32_t texFlags,
     std::string key = normalizeKey(path);
     // A cached VkTexture owns both image and sampler. Models sharing a BLP
     // can request different WrapS/WrapT modes (barrel01 vs barrellowpoly) or
-    // mip-0-only ground-detail sampling vs full mipchains on placed doodads.
+    // rebuilt bounded ground-detail mip pyramids vs raw BC mipchains on placed doodads.
     // Keep asset lookup keyed by path, but GPU entries by path and sampling.
     std::string cacheKey = key + "|wrap=" + std::to_string(texFlags & 0x3u);
-    if (disableMipmaps) cacheKey += "|nomip=1";
+    if (groundDetailAtlas) cacheKey += "|gd=1";
     const uint64_t lookupSerial = ++textureLookupSerial_;
 
     // Check cache
@@ -1087,9 +1088,11 @@ VkTexture* M2Renderer::loadTexture(const std::string& path, uint32_t texFlags,
         return whiteTexture_.get();
     }
 
-    // Check pre-decoded BLP cache first (populated by background worker threads)
+    // Check pre-decoded BLP cache first (populated by background worker threads).
+    // Ground-detail atlases rebuild a 4-level coverage-preserving RGBA8 mip pyramid
+    // from decoded mip 0, so reload with keepCompressed=false when mip 0 RGBA8 is absent.
     pipeline::BLPImage blp;
-    if (predecodedBLPCache_) {
+    if (!groundDetailAtlas && predecodedBLPCache_) {
         auto pit = predecodedBLPCache_->find(key);
         if (pit != predecodedBLPCache_->end()) {
             blp = std::move(pit->second);
@@ -1097,9 +1100,7 @@ VkTexture* M2Renderer::loadTexture(const std::string& path, uint32_t texFlags,
         }
     }
     if (!blp.isValid()) {
-        // M2 skins are sampled and their transparency is read from the
-        // blocks, so they need no decode.
-        blp = assetManager->loadTexture(key, true);
+        blp = assetManager->loadTexture(key, !groundDetailAtlas);
     }
     if (!blp.isValid()) {
         // Cache misses briefly to avoid repeated expensive MPQ/disk probes.
@@ -1111,7 +1112,9 @@ VkTexture* M2Renderer::loadTexture(const std::string& path, uint32_t texFlags,
         return whiteTexture_.get();
     }
 
-    const size_t approxBytes = blp.approxUploadBytes();
+    const size_t approxBytes = groundDetailAtlas
+        ? blp.approxDecodedUploadBytes()
+        : blp.approxUploadBytes();
     if (textureCacheBytes_ + approxBytes > textureCacheBudgetBytes_) {
         // Make room before giving up. lastUse has been recorded on every hit
         // and every insert since this cache was written and nothing ever read
@@ -1152,7 +1155,34 @@ VkTexture* M2Renderer::loadTexture(const std::string& path, uint32_t texFlags,
 
     // Create Vulkan texture
     auto tex = std::make_unique<VkTexture>();
-    if (!tex->uploadBLP(*vkCtx_, blp)) {
+    bool uploaded = false;
+    if (groundDetailAtlas) {
+        const auto detailMips = buildM2GroundDetailMipChain(
+            blp.data,
+            static_cast<uint32_t>(blp.width),
+            static_cast<uint32_t>(blp.height));
+        if (!detailMips.levels.empty()) {
+            std::vector<const uint8_t*> mipPtrs;
+            std::vector<uint32_t> mipSizes;
+            mipPtrs.reserve(detailMips.levels.size());
+            mipSizes.reserve(detailMips.levels.size());
+            for (const auto& lvl : detailMips.levels) {
+                mipPtrs.push_back(lvl.data());
+                mipSizes.push_back(static_cast<uint32_t>(lvl.size()));
+            }
+            uploaded = tex->uploadMips(
+                *vkCtx_,
+                mipPtrs.data(),
+                mipSizes.data(),
+                static_cast<uint32_t>(mipPtrs.size()),
+                detailMips.width,
+                detailMips.height,
+                VK_FORMAT_R8G8B8A8_UNORM);
+        }
+    } else {
+        uploaded = tex->uploadBLP(*vkCtx_, blp);
+    }
+    if (!uploaded) {
         LOG_WARNING("M2: Failed to upload texture to GPU: ", path);
         return whiteTexture_.get();
     }
@@ -1178,7 +1208,8 @@ VkTexture* M2Renderer::loadTexture(const std::string& path, uint32_t texFlags,
         return set ? std::strtof(set, nullptr) : 0.0f;
     }();
     tex->createSampler(vkCtx_->getDevice(), VK_FILTER_LINEAR, wrapS, wrapT,
-                       16.0f, skyMode_ ? skyMipBias : 0.0f, disableMipmaps);
+                       16.0f, skyMode_ ? skyMipBias : 0.0f,
+                       m2GroundDetailDisableMipmaps(groundDetailAtlas));
     if (!tex->isValid()) {
         LOG_WARNING("M2: Texture uploaded without valid view/sampler: ", path);
         return whiteTexture_.get();

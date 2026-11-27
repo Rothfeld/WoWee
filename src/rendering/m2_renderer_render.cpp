@@ -1500,7 +1500,9 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                 // their fade band through Pass 2 and stay fully opaque in Pass 1).
                 float fadeAlpha = 1.0f;
                 if (!usesDoodadSmallCull(instance)) {
-                    float fadeFrac = model.disableAnimation ? 0.55f : fadeStartFraction;
+                    float fadeFrac = model.isGroundDetail
+                        ? kM2GroundDetailFadeStartFraction
+                        : (model.disableAnimation ? 0.55f : fadeStartFraction);
                     float fadeStartDistSq = entry.effectiveMaxDistSq * fadeFrac * fadeFrac;
                     if (entry.distSq > fadeStartDistSq) {
                         fadeAlpha = std::clamp((entry.effectiveMaxDistSq - entry.distSq) /
@@ -2156,7 +2158,9 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             const float fadeBand = doodadMaxDistanceOf(instance) - opaqueDist;
             fadeAlpha = tbcDoodadDistanceAlpha(entry.distSq, opaqueDist, fadeBand);
         } else {
-            float fadeFrac = model.disableAnimation ? 0.55f : fadeStartFraction;
+            float fadeFrac = model.isGroundDetail
+                ? kM2GroundDetailFadeStartFraction
+                : (model.disableAnimation ? 0.55f : fadeStartFraction);
             float fadeStartDistSq = entry.effectiveMaxDistSq * fadeFrac * fadeFrac;
             if (entry.distSq > fadeStartDistSq) {
                 fadeAlpha = std::clamp((entry.effectiveMaxDistSq - entry.distSq) /

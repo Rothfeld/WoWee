@@ -56,7 +56,7 @@ GroundClutterEffectSpec makeEffect(uint32_t density) {
 
 } // namespace
 
-TEST_CASE("ground clutter density follows TBC 2.4.3 Binomial(density, N/256) per-slot survival across 256 chunks",
+TEST_CASE("ground clutter density follows TBC 2.4.3 N/256 per-quad clump activation across 256 chunks",
           "[terrain][clutter]") {
     const MapChunk chunk = makeUniformChunk(944u);
     const GroundClutterEffectSpec ge = makeEffect(8u);
@@ -69,22 +69,25 @@ TEST_CASE("ground clutter density follows TBC 2.4.3 Binomial(density, N/256) per
     REQUIRE(effectiveGroundEffectDensity(0.5625f) == Catch::Approx(24.0f));
     REQUIRE(effectiveGroundEffectDensity(0.9375f) == Catch::Approx(40.0f));
     REQUIRE(effectiveGroundEffectDensity(1.5f) == Catch::Approx(64.0f));
+    REQUIRE(effectiveGroundEffectDensity(3.0f) == Catch::Approx(128.0f));
+    REQUIRE(effectiveGroundEffectDensity(6.0f) == Catch::Approx(256.0f));
 
     struct LevelCheck {
         float scale;
-        double pSlot;
+        double pQuad;
     };
-    const std::array<LevelCheck, 4> levels = {{
+    const std::array<LevelCheck, 6> levels = {{
         {0.375f,  16.0 / 256.0},
         {0.5625f, 24.0 / 256.0},
         {0.9375f, 40.0 / 256.0},
         {1.5f,    64.0 / 256.0},
+        {3.0f,   128.0 / 256.0},
+        {6.0f,   256.0 / 256.0},
     }};
 
     for (const auto& lvl : levels) {
         size_t total = 0;
         size_t activeCells = 0;
-        size_t multiTuftCells = 0;
         for (int cy = 0; cy < 16; ++cy) {
             for (int cx = 0; cx < 16; ++cx) {
                 std::array<int, 64> counts{};
@@ -94,18 +97,19 @@ TEST_CASE("ground clutter density follows TBC 2.4.3 Binomial(density, N/256) per
                                               ++counts[s.qy * 8 + s.qx];
                                           });
                 for (int c : counts) {
-                    if (c > 0) ++activeCells;
-                    if (c >= 2) ++multiTuftCells;
+                    if (c > 0) {
+                        ++activeCells;
+                        // Every activated uniform quad spawns a full ge.density (8) meadow clump.
+                        REQUIRE(c == 8);
+                    }
                 }
             }
         }
         const double meanPerCell = static_cast<double>(total) / (256.0 * 64.0);
         const double activeFrac = static_cast<double>(activeCells) / (256.0 * 64.0);
-        const double expectedMean = 8.0 * lvl.pSlot;
-        const double expectedActive = 1.0 - std::pow(1.0 - lvl.pSlot, 8.0);
-        REQUIRE(meanPerCell == Catch::Approx(expectedMean).margin(0.02));
-        REQUIRE(activeFrac == Catch::Approx(expectedActive).margin(0.02));
-        REQUIRE(multiTuftCells > 0);
+        const double expectedMean = 8.0 * lvl.pQuad;
+        REQUIRE(activeFrac == Catch::Approx(lvl.pQuad).margin(0.015));
+        REQUIRE(meanPerCell == Catch::Approx(expectedMean).margin(0.12));
     }
 
     // Low-density effects (density = 2 at N = 24 -> 2 * 24 / 256 = 0.1875/cell).
@@ -120,7 +124,7 @@ TEST_CASE("ground clutter density follows TBC 2.4.3 Binomial(density, N/256) per
                                       [&](const GroundClutterSample&) { ++sparseTotal; });
         }
     }
-    REQUIRE(static_cast<double>(sparseTotal) / (256.0 * 64.0) == Catch::Approx(0.1875).margin(0.02));
+    REQUIRE(static_cast<double>(sparseTotal) / (256.0 * 64.0) == Catch::Approx(0.1875).margin(0.025));
 
     // Zero density emits nothing.
     size_t total0 = 0;
@@ -506,4 +510,60 @@ TEST_CASE("groundClutterSlopeEuler tilts GroundEffectDoodad +Z onto terrain surf
             CHECK(glm::dot(xAxis, yAxis) == Catch::Approx(0.0f).margin(1e-5f));
         }
     }
+}
+
+TEST_CASE("real TBC Terokkar Forest road-side meadow spawns 12-tuft clumps on grass quads while keeping road bare",
+          "[terrain][clutter]") {
+    const std::filesystem::path terokkarAdt =
+        "/workspace/azerothcore/client/wowee-data/expansions/tbc/world/maps/expansion01/expansion01_22_36.adt";
+    if (!std::filesystem::exists(terokkarAdt)) {
+        SUCCEED("TBC Outland ADT data not present in this environment");
+        return;
+    }
+
+    std::ifstream in(terokkarAdt, std::ios::binary);
+    REQUIRE(in.good());
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
+    const ADTTerrain terrain = ADTLoader::load(bytes);
+    REQUIRE(terrain.isLoaded());
+
+    // Terokkar Forest GroundEffectTexture IDs around (-2330.62, 5148.17):
+    // 22790 (GrassRough, density=12), 22791 (GrassBase, density=12),
+    // 22792 (density=8), 23609 / 24972 (FelwoodDirt / TerokkarForest_Road, density=0).
+    const GroundClutterEffectSpec grass12 = makeEffect(12u);
+    const GroundClutterEffectSpec grass8 = makeEffect(8u);
+    const GroundClutterEffectSpec bareRoad = makeEffect(0u);
+    auto lookup = [&](uint32_t id) -> const GroundClutterEffectSpec* {
+        if (id == 22790u || id == 22791u) return &grass12;
+        if (id == 22792u) return &grass8;
+        if (id == 23609u || id == 24972u) return &bareRoad;
+        return nullptr;
+    };
+
+    size_t activeQuads = 0;
+    size_t multiTuftClumps = 0;
+    size_t totalTufts = 0;
+    for (int cy = 4; cy <= 7; ++cy) {
+        for (int cx = 3; cx <= 6; ++cx) {
+            const MapChunk& chunk = terrain.getChunk(cx, cy);
+            std::array<int, 64> perQuad{};
+            scatterChunkGroundClutter(chunk, 22, 36, cx, cy, 0.5625f, lookup,
+                                      [&](const GroundClutterSample& s) {
+                                          ++totalTufts;
+                                          ++perQuad[s.qy * 8 + s.qx];
+                                          const size_t lidx = chunk.effectLayerFor(s.qy, s.qx);
+                                          REQUIRE(lidx < chunk.layers.size());
+                                          const uint32_t effId = chunk.layers[lidx].effectId;
+                                          REQUIRE((effId == 22790u || effId == 22791u || effId == 22792u));
+                                      });
+            for (int c : perQuad) {
+                if (c > 0) ++activeQuads;
+                if (c >= 6) ++multiTuftClumps;
+            }
+        }
+    }
+    REQUIRE(activeQuads >= 20);
+    REQUIRE(multiTuftClumps >= 15);
+    REQUIRE(totalTufts >= 200);
 }

@@ -50,11 +50,11 @@ inline float chunkQuadNormalZ(const MapChunk& chunk, int qy, int qx) {
     return static_cast<float>(nz) / 127.0f;
 }
 
-/// Convert WoWee's 0..1.5 ground-clutter density scale (0%..150% UI slider)
-/// into TBC 2.4.3's `groundEffectDensity` (0..64 UI slider range, where
-/// 24 is default = 56.25% and 64 is max slider = 150%).
+/// Convert WoWee's ground-clutter density scale (0%..150% UI slider = 0.0..1.5,
+/// up to 6.0 = 256 via console) into TBC 2.4.3's `groundEffectDensity`
+/// (24 default = 56.25%, 64 max UI slider = 150%, 256 console maximum).
 inline float effectiveGroundEffectDensity(float groundClutterDensityScale) {
-    return std::clamp(groundClutterDensityScale, 0.0f, 1.5f) * (64.0f / 1.5f);
+    return std::clamp(groundClutterDensityScale, 0.0f, 6.0f) * (64.0f / 1.5f);
 }
 
 inline uint32_t mixGroundClutterSeed(uint32_t x) {
@@ -97,18 +97,23 @@ inline glm::vec3 groundClutterSlopeEuler(const glm::vec3& surfaceNormal, float y
 /// Scatter ground-effect detail doodads across one 8x8 MCNK chunk.
 ///
 /// TBC 2.4.3's `groundEffectDensity` (16..64 on the UI slider, 24 default,
-/// up to 256 via console) is the per-slot survival probability N / 256 across
-/// each quad's authored `ge.density` candidate slots (`Binomial(ge.density, N/256)`):
-///   - Each valid growing 4.17-yd quad (qx, qy) evaluates `ge.density` (e.g. 8
-///     or 10) deterministic candidate slots `a = 0 .. ge.density - 1`, and each
-///     slot independently spawns with probability `clamp(N / 256, 0, 1)`.
-///   - Mean tufts per growing quad = `ge.density * N / 256` (48 tufts/chunk at
-///     N=24 / density=8, 60 tufts/chunk at N=24 / density=10, 160 at N=64 /
-///     density=10), naturally producing ~37-46% bare quads alongside 1-, 2-, and
-///     3-tuft meadow clusters without rectangular 8-tuft blocks or 4x astroturf.
-///   - Because each slot `a` compares its fixed deterministic roll against
-///     `N / 256`, raising `groundEffectDensity` (16 -> 24 -> 40 -> 64 -> 256)
-///     adds individual tufts while preserving every lower-density tuft identically.
+/// up to 256 via console) is the per-quad clump activation probability
+/// `clamp(N / 256, 0, 1)` across the chunk's 64 terrain quads (`4.17 x 4.17 yd`):
+///   - Each valid growing quad `(qx, qy)` rolls one deterministic activation
+///     check against `N / 256` (`4/64 = 6.25%` at N=16, `6/64 = 9.375%` at N=24,
+///     `10/64 = 15.625%` at N=40, `16/64 = 25.0%` at N=64, `32/64 = 50.0%` at
+///     N=128, `64/64 = 100.0%` at N=256).
+///   - Every activated quad spawns a full meadow clump of `ge.density` (`8` in
+///     Deadwind/Elwynn/Barrens, `10` in Nagrand, `12` in Terokkar Forest) mixed
+///     detail doodads uniformly within `[qx, qx+1) x [qy, qy+1)`.
+///   - Expected tufts per growing quad = `ge.density * N / 256` (`48` tufts/chunk
+///     at N=24 / density=8, `60` at N=24 / density=10, `72` at N=24 / density=12,
+///     `160` at N=64 / density=10), producing authentic multi-tuft meadow patches
+///     separated by open grass quads rather than isolated 1-tuft scatter.
+///   - Because each quad compares its fixed deterministic roll against `N / 256`,
+///     raising `groundEffectDensity` (16 -> 24 -> 40 -> 64 -> 128 -> 256)
+///     activates strict supersets of quads while preserving every lower-density
+///     clump identically.
 ///   - When MCAL alpha maps are present, each sample point (fracX, fracY) checks
 ///     the dominant painted terrain layer so tufts on mixed road-edge quads stay
 ///     off bare road/snow texels whose layer carries no ground-effect doodads.
@@ -190,7 +195,13 @@ size_t scatterChunkGroundClutter(const MapChunk& chunk,
         if (ge->density == 0 || totalWeight == 0) continue;
 
         const uint32_t cellSeed = mixGroundClutterSeed((chunkKey | static_cast<uint32_t>(cell)) ^ 0xA511E9B3u);
-        const float slotProb = std::clamp(effectiveDensity / 256.0f, 0.0f, 1.0f);
+        const float quadProb = std::clamp(effectiveDensity / 256.0f, 0.0f, 1.0f);
+        const uint32_t quadRoll = mixGroundClutterSeed(cellSeed ^ 0x7F4A7C15u);
+        if (effectiveDensity < 256.0f &&
+            static_cast<float>(quadRoll >> 8) / 16777216.0f >= quadProb) {
+            continue;
+        }
+
         uint32_t candidateSlots = ge->density;
         if (effectiveDensity > 256.0f) {
             const float exactCount = static_cast<float>(ge->density) * (effectiveDensity / 256.0f);
@@ -205,11 +216,6 @@ size_t scatterChunkGroundClutter(const MapChunk& chunk,
         }
 
         for (uint32_t a = 0; a < candidateSlots; ++a) {
-            const uint32_t slotRoll = mixGroundClutterSeed(cellSeed ^ (a * 0x9E3779B9u + 0x7F4A7C15u));
-            if (effectiveDensity < 256.0f &&
-                static_cast<float>(slotRoll >> 8) / 16777216.0f >= slotProb) {
-                continue;
-            }
             ++attemptsTotal;
             uint32_t seed = mixGroundClutterSeed(cellSeed ^ (a * 0x85EBCA6Bu + 0xC2B2AE35u));
             auto nextRand = [&seed]() -> uint32_t {

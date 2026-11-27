@@ -1749,7 +1749,7 @@ bool M2Renderer::loadModel(const pipeline::M2Model& model, uint32_t modelId, boo
                     ? m2GroundDetailEffectiveTexFlags(tex.flags, gdUSpan, gdVSpan)
                     : tex.flags;
                 VkTexture* texPtr = loadTexture(
-                    texPath, effectiveTexFlags, m2GroundDetailDisableMipmaps(groundDetailModel));
+                    texPath, effectiveTexFlags, groundDetailModel);
                 bool failed = (texPtr == whiteTexture_.get());
                 if (failed) {
                     static uint32_t loggedModelTextureFails = 0;

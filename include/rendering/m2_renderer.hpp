@@ -1424,7 +1424,7 @@ private:
     uint32_t modelLimitRejectWarnings_ = 0;
 
     VkTexture* loadTexture(const std::string& path, uint32_t texFlags = 0,
-                           bool disableMipmaps = false);
+                           bool groundDetailAtlas = false);
     std::unordered_map<std::string, pipeline::BLPImage>* predecodedBLPCache_ = nullptr;
 
     struct TextureCacheEntry {
