@@ -1,27 +1,60 @@
 #include "rendering/quest_marker_renderer.hpp"
-#include "rendering/character_renderer.hpp"
 #include "rendering/m2_renderer.hpp"
-#include "rendering/renderer.hpp"
 #include "pipeline/asset_manager.hpp"
+#include "pipeline/dbc_layout.hpp"
 #include "pipeline/m2_loader.hpp"
-#include "core/application.hpp"
-#include "core/entity_spawner.hpp"
 #include "core/logger.hpp"
-#include "game/game_handler.hpp"
-#include "ui/ui_manager.hpp"
 #include <array>
+#include <cmath>
 #include <stdexcept>
 #include <glm/gtc/matrix_transform.hpp>
-#include <cmath>
 
 namespace wowee::rendering {
 
-void QuestMarkerRenderer::setMarker(uint64_t guid, const glm::vec3& position,
-                                    int markerType, float boundingHeight, float grayscale) {
-    markers_[guid] = {position, markerType, boundingHeight, grayscale};
+void QuestMarkerRenderer::setMarker(uint64_t guid, const glm::vec3& anchorPosition,
+                                    int markerType, float scale, float grayscale,
+                                    bool isUnit, bool unitWorldNameVisible) {
+    markers_[guid] = {
+        .anchorPosition = anchorPosition,
+        .type = markerType,
+        .scale = scale,
+        .grayscale = grayscale,
+        .isUnit = isUnit,
+        .unitWorldNameVisible = unitWorldNameVisible,
+    };
 }
 
 void QuestMarkerRenderer::clear() { markers_.clear(); }
+
+std::optional<glm::vec3> QuestMarkerRenderer::resolveGameObjectAttachment18(
+    uint32_t displayId,
+    pipeline::AssetManager& assets) {
+    if (displayId == 0) return std::nullopt;
+    if (auto it = goAttachment18ByDisplay_.find(displayId); it != goAttachment18ByDisplay_.end()) {
+        return it->second;
+    }
+    std::optional<glm::vec3> result;
+    if (auto godi = assets.loadDBC("GameObjectDisplayInfo.dbc"); godi && godi->isLoaded()) {
+        const auto* godiL = pipeline::getActiveDBCLayout()
+            ? pipeline::getActiveDBCLayout()->getLayout("GameObjectDisplayInfo")
+            : nullptr;
+        const uint32_t modelNameField = godiL ? (*godiL)["ModelName"] : 1u;
+        const int32_t row = godi->findRecordById(displayId);
+        if (row >= 0 && modelNameField != 0xFFFFFFFFu && modelNameField < godi->getFieldCount()) {
+            const std::string rawName = godi->getString(static_cast<uint32_t>(row), modelNameField);
+            if (!rawName.empty()) {
+                const std::string m2Path = pipeline::modelPathToM2(rawName);
+                const auto bytes = assets.readFileOptional(m2Path);
+                if (!bytes.empty()) {
+                    const auto model = pipeline::M2Loader::load(bytes);
+                    result = findQuestMarkerAttachment18(model.attachments);
+                }
+            }
+        }
+    }
+    goAttachment18ByDisplay_.emplace(displayId, result);
+    return result;
+}
 
 void QuestMarkerRenderer::syncModels(M2Renderer& renderer, pipeline::AssetManager& assets,
                                      const glm::vec3& cameraPosition) {
@@ -63,42 +96,16 @@ void QuestMarkerRenderer::syncModels(M2Renderer& renderer, pipeline::AssetManage
             // turn the grey marker additive and wash it out to white.
             LOG_INFO("Quest marker model loaded: ", paths[variant]);
         }
-        glm::vec3 position = marker.position;
-        // Flight discovery receives the name-layout anchor from the HUD policy.
-        const bool flightDiscovery = marker.type == 3;
-        if (!flightDiscovery) position.z += marker.boundingHeight + 0.3f;
 
-        bool isUnit = false;
-        bool unitWorldNameVisible = false;
-        if (!flightDiscovery && core::Application::hasInstance()) {
-            auto& app = core::Application::getInstance();
-            auto* gh = app.getGameHandler();
-            auto* ui = app.getUIManager();
-            auto* ren = app.getRenderer();
-            auto* spawner = app.getEntitySpawner();
-            if (gh) {
-                if (auto entity = gh->getEntityManager().getEntity(guid);
-                    entity && entity->getType() == game::ObjectType::UNIT) {
-                    isUnit = true;
-                    if (ui && ren && ren->getCamera()) {
-                        glm::vec3 namePos = marker.position + glm::vec3(0.0f, 0.0f, marker.boundingHeight);
-                        if (auto* chars = ren->getCharacterRenderer(); chars && spawner) {
-                            const uint32_t charInst = spawner->characterInstanceIdForGuid(guid);
-                            const bool mounted =
-                                std::static_pointer_cast<game::Unit>(entity)->getMountDisplayId() != 0;
-                            if (charInst != 0) {
-                                chars->getInstanceNamePosition(charInst, mounted, namePos);
-                            }
-                        }
-                        unitWorldNameVisible = ui->getGameScreen()
-                            .unitLabelVisibility(*gh, guid, marker.position, namePos, *ren->getCamera())
-                            .worldName();
-                    }
-                }
-            }
-        }
+        // TalkToMe*.m2 already bakes its bottom clearance (minZ = +0.158 yd)
+        // into its mesh and its world-name lift (+0.517 yd) into StandHigh (190),
+        // anchored directly at M2 Attachment 18 ($NAME, or 29 when mounted) and
+        // scaled by the host unit or GameObject's model scale.
+        const glm::vec3 position = marker.anchorPosition;
+        const bool flightDiscovery = (marker.type == 3);
+        const float scale = effectiveQuestMarkerScale(marker.scale, marker.type);
         const uint32_t desiredAnim =
-            selectQuestMarkerAnimation(marker.type, isUnit, unitWorldNameVisible);
+            selectQuestMarkerAnimation(marker.type, marker.isUnit, marker.unitWorldNameVisible);
 
         auto it = placements_.find(guid);
         if (it != placements_.end() &&
@@ -109,7 +116,7 @@ void QuestMarkerRenderer::syncModels(M2Renderer& renderer, pipeline::AssetManage
             it = placements_.end();
         }
         if (it == placements_.end()) {
-            const uint32_t instance = renderer.createInstance(modelId, position, glm::vec3(0), 1.0f, false);
+            const uint32_t instance = renderer.createInstance(modelId, position, glm::vec3(0.0f), scale, false);
             if (!instance) throw std::runtime_error("Quest marker instance failed to create");
             renderer.setSkipCollision(instance, true);
             // Server-driven world marker: must not be exterior-culled inside
@@ -121,9 +128,27 @@ void QuestMarkerRenderer::syncModels(M2Renderer& renderer, pipeline::AssetManage
                 renderer.setInstanceAnimation(instance, desiredAnim, true);
                 appliedAnim = desiredAnim;
             }
-            placements_[guid] = {instance, modelId, appliedAnim};
+            placements_[guid] = {
+                .instanceId = instance,
+                .modelId = modelId,
+                .animationId = appliedAnim,
+                .position = position,
+                .scale = scale,
+            };
         } else {
-            renderer.setInstancePosition(it->second.instanceId, position);
+            if (!flightDiscovery) {
+                const glm::vec3 dp = position - it->second.position;
+                if (std::abs(scale - it->second.scale) > 1e-5f) {
+                    const glm::mat4 transform =
+                        glm::scale(glm::translate(glm::mat4(1.0f), position), glm::vec3(scale));
+                    renderer.setInstanceTransform(it->second.instanceId, transform);
+                    it->second.position = position;
+                    it->second.scale = scale;
+                } else if (glm::dot(dp, dp) > 1e-8f) {
+                    renderer.setInstancePosition(it->second.instanceId, position);
+                    it->second.position = position;
+                }
+            }
             if (it->second.animationId != desiredAnim &&
                 renderer.hasAnimation(it->second.instanceId, desiredAnim)) {
                 renderer.setInstanceAnimation(it->second.instanceId, desiredAnim, true);
@@ -133,11 +158,16 @@ void QuestMarkerRenderer::syncModels(M2Renderer& renderer, pipeline::AssetManage
         if (flightDiscovery) {
             // TalkToMeGreen is a solid +X-facing mesh, with no billboard bone.
             // Service markers face the viewer while keeping world Z upright.
+            auto& pl = placements_.at(guid);
             const glm::vec3 toCamera = cameraPosition - position;
             const float yaw = std::atan2(toCamera.y, toCamera.x);
-            const glm::mat4 transform = glm::translate(glm::mat4(1), position) *
-                glm::rotate(glm::mat4(1), yaw, glm::vec3(0, 0, 1));
-            renderer.setInstanceTransform(placements_.at(guid).instanceId, transform);
+            const glm::mat4 transform =
+                glm::scale(glm::rotate(glm::translate(glm::mat4(1.0f), position),
+                                       yaw, glm::vec3(0.0f, 0.0f, 1.0f)),
+                           glm::vec3(scale));
+            renderer.setInstanceTransform(pl.instanceId, transform);
+            pl.position = position;
+            pl.scale = scale;
         }
     }
 }

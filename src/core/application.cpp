@@ -7556,32 +7556,55 @@ void Application::updateQuestMarkers() {
 
         if (!entitySpawner_) continue;
 
-        glm::vec3 renderPos(0.0f);
-        float boundingHeight = 0.0f;
+        glm::vec3 anchorPos(0.0f);
 
         if (entity->getType() == game::ObjectType::GAMEOBJECT) {
             const auto& objects = entitySpawner_->getGameObjectInstances();
             const auto goIt = objects.find(guid);
             if (goIt == objects.end()) continue;
-            glm::vec3 worldMin(0.0f);
-            glm::vec3 worldMax(0.0f);
-            bool haveBounds = false;
-            if (goIt->second.isWmo) {
-                auto* wmo = renderer->getWMORenderer();
-                haveBounds = wmo && wmo->getInstanceWorldBounds(goIt->second.instanceId, worldMin, worldMax);
-            } else {
+            auto go = std::static_pointer_cast<game::GameObject>(entity);
+            const float goScale =
+                (std::isfinite(goIt->second.scale) && goIt->second.scale > 0.001f)
+                    ? goIt->second.scale
+                    : 1.0f;
+            bool haveAnchor = false;
+            if (!goIt->second.isWmo && assetManager) {
                 auto* m2 = renderer->getM2Renderer();
-                haveBounds = m2 && m2->getInstanceVisualWorldBounds(goIt->second.instanceId, worldMin, worldMax);
+                glm::vec3 goPos(0.0f);
+                if (!m2 || !m2->getInstancePosition(goIt->second.instanceId, goPos)) {
+                    goPos = core::coords::canonicalToRender(
+                        glm::vec3(go->getX(), go->getY(), go->getZ()));
+                }
+                if (auto localAtt18 = questMarkerRenderer->resolveGameObjectAttachment18(
+                        goIt->second.displayId, *assetManager)) {
+                    anchorPos = rendering::transformGameObjectAttachment18(
+                        goPos, go->effectiveRotation(), goScale, *localAtt18);
+                    haveAnchor = true;
+                }
             }
-            if (!haveBounds) continue;
-            rendering::gameObjectQuestMarkerAnchor(worldMin, worldMax, renderPos, boundingHeight);
-            questMarkerRenderer->setMarker(guid, renderPos, markerType, boundingHeight, markerGrayscale);
+            if (!haveAnchor) {
+                glm::vec3 worldMin(0.0f);
+                glm::vec3 worldMax(0.0f);
+                bool haveBounds = false;
+                if (goIt->second.isWmo) {
+                    auto* wmo = renderer->getWMORenderer();
+                    haveBounds = wmo && wmo->getInstanceWorldBounds(goIt->second.instanceId, worldMin, worldMax);
+                } else {
+                    auto* m2 = renderer->getM2Renderer();
+                    haveBounds = m2 && m2->getInstanceVisualWorldBounds(goIt->second.instanceId, worldMin, worldMax);
+                }
+                if (!haveBounds) continue;
+                anchorPos = rendering::gameObjectQuestMarkerFallbackAnchor(worldMin, worldMax);
+            }
+            questMarkerRenderer->setMarker(
+                guid, anchorPos, markerType, goScale, markerGrayscale,
+                /*isUnit=*/false, /*unitWorldNameVisible=*/false);
             {
                 static std::unordered_set<uint64_t> said;
                 if (said.insert(guid).second) {
                     LOG_INFO("Quest marker (GO): 0x", std::hex, guid, std::dec, " type ", markerType,
-                             " at ", renderPos.x, ",", renderPos.y, ",", renderPos.z,
-                             " height ", boundingHeight, " topZ ", worldMax.z);
+                             " at ", anchorPos.x, ",", anchorPos.y, ",", anchorPos.z,
+                             " scale ", goScale);
                 }
             }
             markersAdded++;
@@ -7615,32 +7638,39 @@ void Application::updateQuestMarkers() {
             continue;
         }
 
-        // Use the rendered head height, not the enclosing sphere diameter.
-        // A wide weapon must not push its owner's quest marker higher.
+        // TBC 2.4.3 anchors both unit quest markers (TalkToMe*.m2) and flight
+        // discovery markers (TalkToMeGreen.m2) directly at M2 Attachment 18
+        // ($NAME, or Attachment 29 when mounted), inheriting the unit's model
+        // scale on quest markers so hunched/sitting poses and scaled NPCs
+        // (e.g. 2.65x Grok, TrollMale Griftah, BrokenMale Fantei) match 1:1.
         auto* characters = renderer->getCharacterRenderer();
         if (!characters) continue;
-        const uint32_t instanceId = entitySpawner_->characterInstanceIdForGuid(guid);
-        if (!instanceId || !characters->getInstanceHeight(instanceId, boundingHeight)) continue;
-        if (!characters->getInstancePosition(instanceId, renderPos)) continue;
-        const glm::vec3 unitPosition = renderPos;
-        if (markerType == 3 && !characters->getInstanceNamePosition(instanceId,
-                std::static_pointer_cast<game::Unit>(entity)->getMountDisplayId() != 0, renderPos))
-            continue;
-        if (markerType == 3 && uiManager && uiManager->getGameScreen().unitLabelVisibility(
-                *gameHandler, guid, unitPosition, renderPos, *renderer->getCamera()).worldName())
-            renderPos.z += 0.5f;
+        uint32_t instanceId = entitySpawner_->drawnInstanceIdForGuid(guid);
+        if (!instanceId) instanceId = entitySpawner_->characterInstanceIdForGuid(guid);
+        glm::vec3 unitPosition(0.0f);
+        if (!instanceId || !characters->getInstancePosition(instanceId, unitPosition)) continue;
+        const bool mounted = std::static_pointer_cast<game::Unit>(entity)->getMountDisplayId() != 0;
+        if (!characters->getInstanceNamePosition(instanceId, mounted, anchorPos)) continue;
 
-        // M2 assets carry the marker geometry and animation.
-        questMarkerRenderer->setMarker(guid, renderPos, markerType, boundingHeight, markerGrayscale);
+        const bool unitWorldNameVisible =
+            uiManager && renderer->getCamera() &&
+            uiManager->getGameScreen()
+                .unitLabelVisibility(*gameHandler, guid, unitPosition, anchorPos, *renderer->getCamera())
+                .worldName();
+        if (markerType == 3 && unitWorldNameVisible) {
+            anchorPos.z += 0.5f;
+        }
+        const float unitScale = characters->getInstanceScale(instanceId);
+
+        questMarkerRenderer->setMarker(
+            guid, anchorPos, markerType, unitScale, markerGrayscale,
+            /*isUnit=*/true, unitWorldNameVisible);
         {
             static std::unordered_set<uint64_t> said;
             if (said.insert(guid).second) {
-                glm::vec3 nameAnchor;
-                const bool hasNameAnchor = characters->getInstanceNamePosition(instanceId, false, nameAnchor);
                 LOG_INFO("Quest marker: 0x", std::hex, guid, std::dec, " type ", markerType,
-                         " at ", renderPos.x, ",", renderPos.y, ",", renderPos.z,
-                         " height ", boundingHeight, " nameAnchorZ ",
-                         hasNameAnchor ? nameAnchor.z : 0.0f);
+                         " at ", anchorPos.x, ",", anchorPos.y, ",", anchorPos.z,
+                         " scale ", unitScale, " worldName ", unitWorldNameVisible ? 1 : 0);
             }
         }
         markersAdded++;

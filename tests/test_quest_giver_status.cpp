@@ -301,3 +301,84 @@ TEST_CASE("Unit quest markers select StandHigh (190) when plain world name is dr
     CHECK(selectQuestMarkerAnimation(3, /*isUnit=*/true, /*unitWorldNameVisible=*/true)
           == kQuestMarkerAnimStand);
 }
+
+TEST_CASE("Quest marker scale follows host unit/GO scale linearly while flight discovery stays 1x",
+          "[questgiver][tbc][scale]") {
+    using wowee::rendering::effectiveQuestMarkerScale;
+
+    // Quest markers (0 !, 1 ?, 2 grey ?, 4 blue !, 5 light-blue ?) inherit host scale
+    // across shrunk (< 1.0), normal (1.0), and giant (> 1.0, e.g. 2.65x Grok) models.
+    for (int markerType : {0, 1, 2, 4, 5}) {
+        CHECK(effectiveQuestMarkerScale(0.40f, markerType) == Catch::Approx(0.40f));
+        CHECK(effectiveQuestMarkerScale(1.00f, markerType) == Catch::Approx(1.00f));
+        CHECK(effectiveQuestMarkerScale(1.80f, markerType) == Catch::Approx(1.80f));
+        CHECK(effectiveQuestMarkerScale(2.65f, markerType) == Catch::Approx(2.65f));
+        CHECK(effectiveQuestMarkerScale(0.0f, markerType) == Catch::Approx(1.0f));
+        CHECK(effectiveQuestMarkerScale(-2.0f, markerType) == Catch::Approx(1.0f));
+    }
+
+    // Flight-point discovery (markerType 3, TalkToMeGreen.m2) always stays at 1.0x.
+    CHECK(effectiveQuestMarkerScale(0.40f, 3) == Catch::Approx(1.0f));
+    CHECK(effectiveQuestMarkerScale(2.65f, 3) == Catch::Approx(1.0f));
+}
+
+TEST_CASE("GameObject Attachment 18 lookup and transform apply world position, rotation, and scale",
+          "[questgiver][gameobject][tbc]") {
+    using wowee::rendering::findQuestMarkerAttachment18;
+    using wowee::rendering::gameObjectQuestMarkerFallbackAnchor;
+    using wowee::rendering::transformGameObjectAttachment18;
+
+    struct FakeAttachment {
+        uint32_t id;
+        glm::vec3 position;
+    };
+    // Selects Attachment 18 ($NAME) when authored (e.g. NewWantedPoster01.m2)
+    const std::array<FakeAttachment, 3> posterAttachments{{
+        {0u, glm::vec3(0.0f, 0.0f, 0.5f)},
+        {18u, glm::vec3(0.1338f, -0.0390f, 2.9309f)},
+        {19u, glm::vec3(0.0f, 0.0f, 1.0f)},
+    }};
+    const auto found18 = findQuestMarkerAttachment18(posterAttachments);
+    REQUIRE(found18.has_value());
+    CHECK(found18->x == Catch::Approx(0.1338f));
+    CHECK(found18->y == Catch::Approx(-0.0390f));
+    CHECK(found18->z == Catch::Approx(2.9309f));
+
+    // Returns nullopt when Attachment 18 is absent so caller falls back cleanly
+    const std::array<FakeAttachment, 2> noNameAttachments{{
+        {0u, glm::vec3(0.0f, 0.0f, 0.5f)},
+        {11u, glm::vec3(0.0f, 0.0f, 1.2f)},
+    }};
+    CHECK_FALSE(findQuestMarkerAttachment18(noNameAttachments).has_value());
+
+    // Identity rotation, 2.0x scale (e.g. The Codex of Blood 182947, G_BookOpenMedium07.m2
+    // local Attachment 18 = (0.0, -0.255, 0.664))
+    const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+    const glm::vec3 codexAnchor = transformGameObjectAttachment18(
+        glm::vec3(-267.122f, -263.761f, 14.180f),
+        identity,
+        2.0f,
+        glm::vec3(0.0f, -0.255f, 0.664f));
+    CHECK(codexAnchor.x == Catch::Approx(-267.122f));
+    CHECK(codexAnchor.y == Catch::Approx(-263.761f - 0.510f));
+    CHECK(codexAnchor.z == Catch::Approx(14.180f + 1.328f));
+
+    // 90-degree Z rotation maps local +X (0.134) of NewWantedPoster01.m2 to world +Y
+    const float halfPi = 0.78539816339f; // pi/4 -> 2*halfPi = pi/2
+    const glm::quat rotZ90(std::cos(halfPi), 0.0f, 0.0f, std::sin(halfPi));
+    const glm::vec3 posterAnchor = transformGameObjectAttachment18(
+        glm::vec3(100.0f, 200.0f, 30.0f),
+        rotZ90,
+        1.5f,
+        glm::vec3(0.134f, -0.039f, 2.931f));
+    CHECK(posterAnchor.x == Catch::Approx(100.0f + 0.039f * 1.5f).margin(1e-4f));
+    CHECK(posterAnchor.y == Catch::Approx(200.0f + 0.134f * 1.5f).margin(1e-4f));
+    CHECK(posterAnchor.z == Catch::Approx(30.0f + 2.931f * 1.5f).margin(1e-4f));
+
+    // Fallback anchor for attachment-less WMO/GO sits at XY center and top Z without extra +0.3f
+    const glm::vec3 fb = gameObjectQuestMarkerFallbackAnchor(
+        glm::vec3(10.0f, 20.0f, -25.4f), glm::vec3(12.0f, 22.0f, -24.5f));
+    CHECK(fb.x == Catch::Approx(11.0f));
+    CHECK(fb.y == Catch::Approx(21.0f));
+    CHECK(fb.z == Catch::Approx(-24.5f));
+}
