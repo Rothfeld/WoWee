@@ -245,36 +245,48 @@ TEST_CASE("NPC cursor honors server cursor and attack permission") {
 TEST_CASE("Skinnable corpse retains loot priority", "[gather-cursor]") {
     using namespace wowee::game;
     using wowee::ui::unitCursorPath;
-    CHECK(std::string(unitCursorPath(false, 0, 2, 0,
-        QuestGiverStatus::NONE, {}, true, UNIT_FLAG_SKINNABLE, true, true)) == "Interface\\Cursor\\Skin.blp");
-    CHECK(std::string(unitCursorPath(false, 0, 2, 0,
-        QuestGiverStatus::NONE, {}, true, UNIT_FLAG_SKINNABLE, false, true)) == "Interface\\Cursor\\SkinError.blp");
-    CHECK(std::string(unitCursorPath(false, 0, 2, 0,
-        QuestGiverStatus::NONE, {}, true, UNIT_FLAG_SKINNABLE, false, false)) == "Interface\\Cursor\\Point.blp");
-    CHECK(std::string(unitCursorPath(false, UNIT_DYNFLAG_LOOTABLE, 2, 0,
-        QuestGiverStatus::NONE, {}, true, UNIT_FLAG_SKINNABLE)) == "Interface\\Cursor\\Pickup.blp");
+    const auto corpse = [](std::string_view harvestCursor, bool inReach = true, uint32_t dyn = 0) {
+        return std::string(unitCursorPath(false, dyn, 2, 0, QuestGiverStatus::NONE, {}, true,
+                                          UNIT_FLAG_SKINNABLE, harvestCursor, inReach));
+    };
+    // Original 2.4.3 (pair 12): the profession cursor shows with any rank in the
+    // skill, in reach; beyond loot reach its Unable variant. SkinError.blp is no
+    // 2.4.3 asset.
+    CHECK(corpse("Skin") == "Interface\\Cursor\\Skin.blp");
+    CHECK(corpse("GatherHerbs") == "Interface\\Cursor\\GatherHerbs.blp");
+    CHECK(corpse("Mine") == "Interface\\Cursor\\Mine.blp");
+    CHECK(corpse("Skin", false) == "Interface\\Cursor\\UnableSkin.blp");
+    CHECK(corpse("GatherHerbs", false) == "Interface\\Cursor\\UnableGatherHerbs.blp");
+    CHECK(corpse("Mine", false) == "Interface\\Cursor\\UnableMine.blp");
+    // Without the skill the pointer stays plain.
+    CHECK(corpse({}) == "Interface\\Cursor\\Point.blp");
+    // Loot keeps priority over skinning.
+    CHECK(corpse("Skin", true, UNIT_DYNFLAG_LOOTABLE) == "Interface\\Cursor\\Pickup.blp");
+    CHECK(corpse("Skin", false, UNIT_DYNFLAG_LOOTABLE) == "Interface\\Cursor\\UnablePickup.blp");
 }
 
-TEST_CASE("Corpse gathering requires profession rank and compatible carried tool", "[gather-cursor]") {
+TEST_CASE("Corpse gathering requires profession rank", "[gather-cursor]") {
     using namespace wowee::game;
     CHECK(corpseHarvestRequirements(0).skill == 393);
+    CHECK(corpseHarvestRequirements(0).effectMiscValue == 0);
+    CHECK(std::string(corpseHarvestRequirements(0).cursorName) == "Skin");
     CHECK(corpseHarvestRequirements(0x100).skill == 182);
+    CHECK(corpseHarvestRequirements(0x100).effectMiscValue == 1);
+    CHECK(std::string(corpseHarvestRequirements(0x100).cursorName) == "GatherHerbs");
     CHECK(corpseHarvestRequirements(0x200).skill == 186);
-    CHECK(corpseHarvestRequirements(0x100).toolCategory == 0);
+    CHECK(corpseHarvestRequirements(0x200).effectMiscValue == 2);
+    CHECK(std::string(corpseHarvestRequirements(0x200).cursorName) == "Mine");
     CHECK(corpseHarvestRequiredRank(9) == 0);
     CHECK(corpseHarvestRequiredRank(12) == 20);
     CHECK(corpseHarvestRequiredRank(20) == 100);
-    CHECK(corpseHarvestDifficulty(5, 0, true) == HarvestDifficulty::Unavailable);
-    CHECK(corpseHarvestDifficulty(12, 19, true) == HarvestDifficulty::Unavailable);
-    CHECK(corpseHarvestDifficulty(12, 20, false) == HarvestDifficulty::Unavailable);
-    CHECK(corpseHarvestDifficulty(12, 20, true) == HarvestDifficulty::Orange);
-    CHECK(corpseHarvestDifficulty(12, 45, true) == HarvestDifficulty::Yellow);
-    CHECK(corpseHarvestDifficulty(12, 70, true) == HarvestDifficulty::Green);
-    CHECK(corpseHarvestDifficulty(12, 120, true) == HarvestDifficulty::Gray);
-    CHECK(compatibleGatheringTool(1, 1, 1, 1));
-    CHECK(compatibleGatheringTool(1, 3, 1, 1));
-    CHECK_FALSE(compatibleGatheringTool(21, 1, 1, 1));
-    CHECK_FALSE(compatibleGatheringTool(1, 2, 1, 1));
+    CHECK(corpseHarvestDifficulty(5, 0) == HarvestDifficulty::Unavailable);
+    CHECK(corpseHarvestDifficulty(12, 19) == HarvestDifficulty::Unavailable);
+    CHECK(corpseHarvestDifficulty(12, 20) == HarvestDifficulty::Orange);
+    CHECK(corpseHarvestDifficulty(12, 45) == HarvestDifficulty::Yellow);
+    CHECK(corpseHarvestDifficulty(12, 70) == HarvestDifficulty::Green);
+    CHECK(corpseHarvestDifficulty(12, 120) == HarvestDifficulty::Gray);
+    // Tortured Earth Spirit (level 65, required 325) at Mining 375: green.
+    CHECK(corpseHarvestDifficulty(65, 375) == HarvestDifficulty::Green);
 }
 
 TEST_CASE("Service cursors turn Unable beyond interaction reach", "[npc-cursor]") {
@@ -282,7 +294,7 @@ TEST_CASE("Service cursors turn Unable beyond interaction reach", "[npc-cursor]"
     using wowee::ui::unitCursorPath;
     const auto far = [](bool alive, uint32_t dyn, int reaction, uint32_t flags, QuestGiverStatus status,
                         std::string_view icon = {}, bool attackable = true) {
-        return unitCursorPath(alive, dyn, reaction, flags, status, icon, attackable, 0, false, false, false);
+        return unitCursorPath(alive, dyn, reaction, flags, status, icon, attackable, 0, {}, false);
     };
     CHECK(far(true, 0, 5, NPC_FLAG_BANKER | NPC_FLAG_GOSSIP, QuestGiverStatus::NONE) == "Interface\\Cursor\\UnableBuy.blp");
     CHECK(far(true, 0, 5, NPC_FLAG_GOSSIP, QuestGiverStatus::NONE) == "Interface\\Cursor\\UnableSpeak.blp");
@@ -317,18 +329,18 @@ TEST_CASE("Hostile and unfriendly non-attackable NPCs show Point cursor instead 
     for (const int reaction : {1, 2, 3}) {
         for (const bool inReach : {true, false}) {
             CHECK(unitCursorPath(true, 0, reaction, NPC_FLAG_BATTLEMASTER | NPC_FLAG_GOSSIP,
-                                 QuestGiverStatus::NONE, {}, false, 0, false, false, inReach) ==
+                                 QuestGiverStatus::NONE, {}, false, 0, {}, inReach) ==
                   "Interface\\Cursor\\Point.blp");
             CHECK(unitCursorPath(true, 0, reaction, NPC_FLAG_INNKEEPER | NPC_FLAG_ANY_VENDOR | NPC_FLAG_GOSSIP,
-                                 QuestGiverStatus::AVAILABLE, "Directions", false, 0, false, false, inReach) ==
+                                 QuestGiverStatus::AVAILABLE, "Directions", false, 0, {}, inReach) ==
                   "Interface\\Cursor\\Point.blp");
             CHECK(unitCursorPath(true, 0, reaction, NPC_FLAG_REPAIR | NPC_FLAG_ANY_TRAINER | NPC_FLAG_FLIGHT_MASTER |
                                  NPC_FLAG_BANKER | NPC_FLAG_AUCTIONEER | NPC_FLAG_PETITIONER | NPC_FLAG_TABARDDESIGNER,
-                                 QuestGiverStatus::REWARD, "Buy", false, 0, false, false, inReach) ==
+                                 QuestGiverStatus::REWARD, "Buy", false, 0, {}, inReach) ==
                   "Interface\\Cursor\\Point.blp");
             // Dead hostile/unfriendly NPC with interactWhileDead also gets Point (or Pickup if lootable), never Speak.
             CHECK(unitCursorPath(false, 0, reaction, NPC_FLAG_GOSSIP,
-                                 QuestGiverStatus::NONE, {}, false, 0, false, false, inReach, true) ==
+                                 QuestGiverStatus::NONE, {}, false, 0, {}, inReach, true) ==
                   "Interface\\Cursor\\Point.blp");
         }
     }
@@ -336,10 +348,10 @@ TEST_CASE("Hostile and unfriendly non-attackable NPCs show Point cursor instead 
     // At Neutral (reaction 4) with attackable == false (e.g. Lower City / Steamwheedle not At War),
     // service cursors ARE shown.
     CHECK(unitCursorPath(true, 0, 4, NPC_FLAG_BATTLEMASTER | NPC_FLAG_GOSSIP,
-                         QuestGiverStatus::NONE, {}, false, 0, false, false, true) ==
+                         QuestGiverStatus::NONE, {}, false, 0, {}, true) ==
           "Interface\\Cursor\\Speak.blp");
     CHECK(unitCursorPath(true, 0, 4, NPC_FLAG_VENDOR,
-                         QuestGiverStatus::NONE, {}, false, 0, false, false, true) ==
+                         QuestGiverStatus::NONE, {}, false, 0, {}, true) ==
           "Interface\\Cursor\\Pickup.blp");
 }
 

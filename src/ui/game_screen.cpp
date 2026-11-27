@@ -1237,8 +1237,9 @@ bool GameScreen::drawVendorCursor(game::GameHandler& gameHandler,
         alive,
         unit->getDynamicFlags(), gameHandler.unitReactionToPlayer(*unit),
         unit->getNpcFlags(), questStatus, iconName, gameHandler.canPlayerAttackUnit(*unit), unit->getUnitFlags(),
-        harvesting && harvesting->difficulty != game::HarvestDifficulty::Unavailable,
-        harvesting && harvesting->knowsProfession, inReach, interactWhileDead, game::isPreWotlk());
+        harvesting && harvesting->knowsProfession ? std::string_view(harvesting->cursorName)
+                                                  : std::string_view{},
+        inReach, interactWhileDead, game::isPreWotlk());
     const auto texture = cursorTexture(services_.assetManager, services_.window, path.c_str());
     if (!texture) return false;
     selectCursorTexture(texture);
@@ -2341,7 +2342,14 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
                 if (target->getType() == game::ObjectType::UNIT) {
                     // Check if unit is dead (health == 0) → loot, otherwise interact/attack
                     auto unit = std::static_pointer_cast<game::Unit>(target);
-                    if (unit->getHealth() == 0 && unit->getMaxHealth() > 0) {
+                    const auto harvesting = ui::corpseHarvestPresentation(gameHandler, *unit);
+                    if (unit->getHealth() == 0 && unit->getMaxHealth() > 0 &&
+                        !(unit->getDynamicFlags() & game::UNIT_DYNFLAG_LOOTABLE) &&
+                        harvesting && harvesting->knowsProfession) {
+                        // Original 2.4.3 casts Skinning, Herb Gathering or Mining on a
+                        // looted skinnable corpse instead of asking the server for loot.
+                        gameHandler.harvestCorpse(target->getGuid());
+                    } else if (unit->getHealth() == 0 && unit->getMaxHealth() > 0) {
                         auto* luaState = (services_.addonManager && services_.addonManager->getLuaEngine())
                             ? services_.addonManager->getLuaEngine()->getState()
                             : nullptr;

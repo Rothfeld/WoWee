@@ -411,7 +411,7 @@ TEST_CASE("Part B bitflag policies match TBC 2.4.3 semantics across all 5 famili
               "Interface\\Cursor\\Trainer.blp");
         // Dead NPC with INTERACT_WHILE_DEAD shows Speak cursor instead of Point
         CHECK(wowee::ui::unitCursorPath(false, 0u, 5, NPC_FLAG_GOSSIP, QuestGiverStatus::NONE,
-                                        {}, false, 0u, false, false, true, true, true) ==
+                                        {}, false, 0u, {}, true, true, true) ==
               "Interface\\Cursor\\Speak.blp");
     }
 }

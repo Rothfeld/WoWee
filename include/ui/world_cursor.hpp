@@ -14,11 +14,16 @@ namespace wowee::ui {
 // to the Unable variant beyond it, as the original 2.4.3 shows (pair 8:
 // Newton Burnside UnableBuy, Ironbark the Redeemed UnableSpeak, Innkeeper
 // Allison UnableQuest). The attack cursor keeps its look.
+// harvestCursor: Skin, GatherHerbs or Mine when the corpse is skinnable and the
+// player has any rank in its skill (empty otherwise). Original 2.4.3 (pair 12)
+// shows it whatever the rank against the corpse or the tools carried, and its
+// Unable variant beyond loot reach: Lesser Nether Drake Skin at Skinning 1,
+// Bog Giant GatherHerbs, Tortured Earth Spirit Mine at Mining 375 without a pick.
 inline std::string unitCursorPath(bool alive, uint32_t dynamicFlags, int reaction,
                                   uint32_t npcFlags, game::QuestGiverStatus questStatus,
                                   std::string_view iconName = {}, bool attackable = true,
-                                  uint32_t unitFlags = 0, bool canHarvest = false,
-                                  bool knowsHarvestProfession = false, bool serviceInReach = true,
+                                  uint32_t unitFlags = 0, std::string_view harvestCursor = {},
+                                  bool serviceInReach = true,
                                   bool interactWhileDead = false, bool isPreWotlk = true) {
     const auto cursor = [](std::string_view name) {
         return "Interface\\Cursor\\" + std::string(name) + ".blp";
@@ -30,8 +35,8 @@ inline std::string unitCursorPath(bool alive, uint32_t dynamicFlags, int reactio
         // greys it to UnablePickup.blp (General Rajaxx, Gruul, Swamp Jaguar).
         if (dynamicFlags & game::UNIT_DYNFLAG_LOOTABLE)
             return cursor(serviceInReach ? "Pickup" : "UnablePickup");
-        if ((unitFlags & game::UNIT_FLAG_SKINNABLE) && knowsHarvestProfession)
-            return cursor(canHarvest ? "Skin" : "SkinError");
+        if ((unitFlags & game::UNIT_FLAG_SKINNABLE) && !harvestCursor.empty())
+            return cursor(std::string(serviceInReach ? "" : "Unable") + std::string(harvestCursor));
         return cursor("Point");
     }
     if (alive && attackable && reaction <= 4) return cursor("Attack");

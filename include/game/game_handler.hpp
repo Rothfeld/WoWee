@@ -2573,6 +2573,10 @@ public:
     // ---- Loot ----
     void prepareLoot(uint64_t guid, bool modifier);
     void lootTarget(uint64_t guid);
+    /// Right-click on a looted skinnable corpse: casts the player's
+    /// SPELL_EFFECT_SKINNING spell for the corpse's skill (Skinning, Herb
+    /// Gathering or Mining), as the original client does instead of CMSG_LOOT.
+    void harvestCorpse(uint64_t guid);
     void lootItem(uint8_t slotIndex, bool confirmed = false);
     void confirmPendingLoot();
     void confirmBindOnUse();

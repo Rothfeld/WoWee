@@ -1,6 +1,7 @@
 #include "game/game_handler.hpp"
 #include <algorithm>
 #include "game/session_flag_rules.hpp"
+#include "game/corpse_harvesting.hpp"
 #include "game/game_object_lock.hpp"
 #include "game/game_object_reach.hpp"
 #include "pipeline/m2_loader.hpp"
@@ -3342,6 +3343,42 @@ void GameHandler::prepareLoot(uint64_t guid, bool modifier) {
 
 void GameHandler::lootTarget(uint64_t guid) {
     if (inventoryHandler_) inventoryHandler_->lootTarget(guid);
+}
+
+void GameHandler::harvestCorpse(uint64_t guid) {
+    const auto entity = getEntityManager().getEntity(guid);
+    assert(entity && entity->isUnit());
+    const auto& creatures = getCreatureInfoCache();
+    const auto info = creatures.find(static_cast<const Unit&>(*entity).getEntry());
+    assert(info != creatures.end());  // the cursor and tooltip wait for the query too
+    const auto requirements = corpseHarvestRequirements(info->second.typeFlags);
+
+    auto* assets = services_.assetManager;
+    assert(assets);
+    const auto spells = assets->loadDBC("Spell.dbc");
+    const auto* spellL = pipeline::getActiveDBCLayout()
+        ? pipeline::getActiveDBCLayout()->getLayout("Spell") : nullptr;
+    assert(spells && spells->isLoaded() && spellL);
+    const uint32_t effect0 = spellL->field("Effect0");
+    const uint32_t misc0 = spellL->field("EffectMiscValue0");
+    assert(effect0 != 0xFFFFFFFF && misc0 != 0xFFFFFFFF);
+    constexpr uint32_t kEffectSkinning = 95;
+    for (const uint32_t spellId : getKnownSpells()) {
+        const int32_t row = spells->findRecordById(spellId);
+        if (row < 0) continue;
+        for (uint32_t e = 0; e < 3; ++e) {
+            if (spells->getUInt32(static_cast<uint32_t>(row), effect0 + e) != kEffectSkinning ||
+                spells->getUInt32(static_cast<uint32_t>(row), misc0 + e) != requirements.effectMiscValue)
+                continue;
+            LOG_INFO("Harvesting corpse 0x", std::hex, guid, std::dec, " with spell ", spellId,
+                     " (skill ", requirements.skill, ")");
+            castSpell(spellId, guid);
+            return;
+        }
+    }
+    LOG_WARNING("Harvesting corpse 0x", std::hex, guid, std::dec,
+                ": no known spell with SPELL_EFFECT_SKINNING misc value ",
+                requirements.effectMiscValue, " (skill ", requirements.skill, ")");
 }
 
 void GameHandler::lootItem(uint8_t slotIndex, bool confirmed) {
