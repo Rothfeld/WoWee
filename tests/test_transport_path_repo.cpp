@@ -731,3 +731,111 @@ TEST_CASE("TaxiRouteSchedule::evaluateForMap clamps cross-map boundary skew to t
     CHECK(clampedToMap1.position.x == Catch::Approx(20.0f).margin(0.01f));
     CHECK(clampedToMap1.tangent.x > 0.0f);
 }
+
+TEST_CASE("ElevatorTransport placement-rotation law unifies Telredor, Deeprun Tram, and multi-spawn lifts",
+          "[transport_path_repo][transport-animation][telredor]") {
+    // 1. Telredor elevator (entry 183177, guid 20505, Doodad_mushroombase_elevator01):
+    // Stationary DB spawn = server (285.749, 5918.210, 26.1411), serverO = -1.53589 rad (-88 deg).
+    // Authored TransportAnimation.dbc progression:
+    //   t=0..5000     bottom dock (0, 0, 0)
+    //   t=7000        outward slide (+3.7197, 0, 0)
+    //   t=14800       vertical climb (+3.7197, 0, +123.226)
+    //   t=18000..23667 top cap rim (-17.1661, -1.5646, +123.2505)
+    //   t=36667       wrap back to (0, 0, 0)
+    const std::vector<std::pair<uint32_t, glm::vec3>> telredorRows = {
+        {0u,     {  0.0000f,  0.0000f,   0.0000f}},
+        {5000u,  {  0.0000f,  0.0000f,   0.0000f}},
+        {7000u,  {  3.7197f,  0.0000f,   0.0000f}},
+        {14800u, {  3.7197f,  0.0000f, 123.2260f}},
+        {18000u, {-17.1661f, -1.5646f, 123.2505f}},
+        {23667u, {-17.1661f, -1.5646f, 123.2505f}},
+        {27033u, {  3.7197f,  0.0000f, 123.2260f}},
+        {34667u, {  3.7197f,  0.0000f,   0.0000f}},
+        {36667u, {  0.0000f,  0.0000f,   0.0000f}},
+    };
+    const auto telredorPath =
+        game::TransportPathRepository::buildTransportAnimationPath(183177u, telredorRows);
+    REQUIRE(telredorPath.fromDBC);
+    REQUIRE(telredorPath.localAnimationCoords);
+    REQUIRE_FALSE(telredorPath.zOnly);
+    REQUIRE(telredorPath.spline.durationMs() == 36667u);
+
+    constexpr float kTelredorServerO = -1.53589f;
+    const glm::vec3 telredorSpawnServer(285.749f, 5918.210f, 26.1411f);
+    const glm::vec3 telredorSpawnCanonical = core::coords::serverToCanonical(telredorSpawnServer);
+
+    // At top dock (t=20000ms), Telredor slides +17.21 yd North (+serverY) to the
+    // southern cap rim (serverY ~ 5935.42), NOT +17.17 yd East into mid-air.
+    const glm::vec3 topLocal = telredorPath.spline.evaluatePosition(20000u);
+    const glm::vec3 topCanonical =
+        telredorSpawnCanonical + game::transformTransportAnimationOffset(topLocal, kTelredorServerO);
+    const glm::vec3 topServer = core::coords::canonicalToServer(topCanonical);
+    CHECK(topServer.x == Catch::Approx(286.7135f).margin(0.02f));
+    CHECK(topServer.y == Catch::Approx(5935.4202f).margin(0.02f));
+    CHECK(topServer.z == Catch::Approx(149.3916f).margin(0.02f));
+
+    // At t=7000ms, the bottom outward slide clears the mushroom stalk South (-serverY ~ 3.72 yd).
+    const glm::vec3 clearServer = core::coords::canonicalToServer(
+        telredorSpawnCanonical +
+        game::transformTransportAnimationOffset(telredorPath.spline.evaluatePosition(7000u), kTelredorServerO));
+    CHECK(clearServer.x == Catch::Approx(285.879f).margin(0.02f));
+    CHECK(clearServer.y == Catch::Approx(5914.493f).margin(0.02f));
+    CHECK(clearServer.z == Catch::Approx(26.1411f).margin(0.02f));
+
+    // 2. Deeprun Tram (176080..176085): one placement-rotation law aligns all six cars
+    // along the North-South tunnel (+serverY = +canonicalX), including 176085 whose DB
+    // placement orientation is -pi/2 with negative local X = -2481.65.
+    constexpr float kHalfPi = core::coords::PI * 0.5f;
+    const auto tram176080 = game::TransportPathRepository::buildTransportAnimationPath(
+        176080u, {{0u, {0.0f, 0.0f, 0.0f}}, {58633u, {2482.28f, 0.0f, 0.19f}}, {120000u, {0.0f, 0.0f, 0.0f}}});
+    const auto tram176082 = game::TransportPathRepository::buildTransportAnimationPath(
+        176082u, {{0u, {0.0f, 0.0f, 0.0f}}, {59067u, {-2483.00f, 0.0f, 0.19f}}, {120000u, {0.0f, 0.0f, 0.0f}}});
+    const auto tram176085 = game::TransportPathRepository::buildTransportAnimationPath(
+        176085u, {{0u, {0.0f, 0.0f, 0.0f}}, {59500u, {-2481.65f, 0.0f, -1.03f}}, {120000u, {0.0f, 0.0f, 0.0f}}});
+
+    const glm::vec3 d80 = game::transformTransportAnimationOffset(
+        tram176080.spline.evaluatePosition(58633u), +kHalfPi);
+    const glm::vec3 d82 = game::transformTransportAnimationOffset(
+        tram176082.spline.evaluatePosition(59067u), +kHalfPi);
+    const glm::vec3 d85 = game::transformTransportAnimationOffset(
+        tram176085.spline.evaluatePosition(59500u), -kHalfPi);
+    CHECK(d80.x == Catch::Approx(2482.28f).margin(0.05f));
+    CHECK(std::abs(d80.y) < 0.01f);
+    CHECK(d82.x == Catch::Approx(-2483.00f).margin(0.05f));
+    CHECK(std::abs(d82.y) < 0.01f);
+    CHECK(d85.x == Catch::Approx(2481.65f).margin(0.05f));
+    CHECK(std::abs(d85.y) < 0.01f);
+
+    // 3. Multi-spawn Elevator 152614: shared path rotates distinctly per instance orientation.
+    const auto lift152614 = game::TransportPathRepository::buildTransportAnimationPath(
+        152614u, {{0u, {0.0f, 0.0f, 0.0f}}, {3333u, {0.443f, 0.537f, -12.834f}}, {6667u, {0.0f, 0.0f, 0.0f}}});
+    const glm::vec3 raw152614 = lift152614.spline.evaluatePosition(3333u);
+    const glm::vec3 spawnA = game::transformTransportAnimationOffset(raw152614, 1.5359f);
+    const glm::vec3 spawnB = game::transformTransportAnimationOffset(raw152614, -1.0996f);
+    CHECK(spawnA.z == Catch::Approx(-12.834f).margin(0.001f));
+    CHECK(spawnB.z == Catch::Approx(-12.834f).margin(0.001f));
+    CHECK(glm::distance(glm::vec2(spawnA.x, spawnA.y), glm::vec2(spawnB.x, spawnB.y)) > 0.8f);
+
+    // 4. Z-only TBC/Classic lifts (Aldor 183169, Scryer 183202, Undercity 20649,
+    // Thunder Bluff 4170, Great Lift 11898, SSC 183407) preserve exact vertical travel
+    // with zero horizontal drift at every placement orientation.
+    for (const auto& [entry, serverO, peakZ] : std::vector<std::tuple<uint32_t, float, float>>{
+             {183169u, -1.1083f,  127.06f},
+             {183202u, -1.8937f,  -50.73f},
+             {20649u,  -1.5795f,  -55.47f},
+             {4170u,   -1.0734f,  -61.24f},
+             {11898u,   0.0611f, -129.30f},
+             {183407u,  3.1500f, -892.26f},
+         }) {
+        const auto liftPath = game::TransportPathRepository::buildTransportAnimationPath(
+            entry, {{0u, {0.0f, 0.0f, 0.0f}}, {10000u, {0.0f, 0.0f, peakZ}}, {20000u, {0.0f, 0.0f, 0.0f}}});
+        REQUIRE(liftPath.zOnly);
+        REQUIRE(liftPath.localAnimationCoords);
+        const glm::vec3 d = game::transformTransportAnimationOffset(
+            liftPath.spline.evaluatePosition(10000u), serverO);
+        INFO("entry=" << entry);
+        CHECK(std::abs(d.x) < 1e-5f);
+        CHECK(std::abs(d.y) < 1e-5f);
+        CHECK(d.z == Catch::Approx(peakZ).margin(1e-3f));
+    }
+}

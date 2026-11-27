@@ -49,6 +49,23 @@ void TransportAnimator::evaluateAndApply(
         return;
     }
 
+    if (pathEntry.localAnimationCoords) {
+        // GAMEOBJECT_TYPE_TRANSPORT (type 11, TransportAnimation.dbc): CMaNGOS
+        // ElevatorTransport::Update linearly interpolates the authored local
+        // keyframe offset, rotates it by the GameObject's placement rotation
+        // with the Vanilla/TBC Y sign flip, and keeps the GameObject's constant
+        // placement orientation throughout the entire cycle (never pitching or
+        // yaw-spinning along the spline tangent).
+        const glm::vec3 localOffset = spline.evaluatePosition(pathTimeMs);
+        const glm::vec3 pathOffset =
+            transformTransportAnimationOffset(localOffset, transport.spawnYaw);
+        transport.position = transport.basePosition + pathOffset;
+        transport.atDockDwell = false;
+        transport.rotation =
+            glm::angleAxis(transport.spawnYaw, glm::vec3(0.0f, 0.0f, 1.0f));
+        return;
+    }
+
     // Evaluate position from time via CatmullRomSpline (path is local offsets, add base position)
     glm::vec3 pathOffset = spline.evaluatePosition(pathTimeMs);
 

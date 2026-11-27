@@ -1177,10 +1177,6 @@ void MovementHandler::sendMovement(Opcode opcode) {
         wireInfo.transportX = serverTransportPos.x;
         wireInfo.transportY = serverTransportPos.y;
         wireInfo.transportZ = serverTransportPos.z;
-        const auto* transport = owner_.getTransportManager()->getTransport(wireInfo.transportGuid);
-        assert(transport);
-        if (transport->isM2)
-            wireInfo.transportO = core::coords::normalizeAngleRad(-wireInfo.transportO);
     }
 
     LOG_DEBUG("Sending movement packet: opcode=0x", std::hex,

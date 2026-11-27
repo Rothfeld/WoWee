@@ -32,10 +32,16 @@ bool seedDeeprunTramStationPhase(ActiveTransport& transport,
         return false;
     }
 
+    auto keyCanonical = [&](const glm::vec3& raw) {
+        return pathEntry.localAnimationCoords
+            ? transformTransportAnimationOffset(raw, transport.spawnYaw)
+            : raw;
+    };
+
     size_t maxOffsetIdx = 0;
     float maxAbsX = 0.0f;
     for (size_t i = 0; i < keys.size(); ++i) {
-        const float absX = std::abs(keys[i].position.x);
+        const float absX = std::abs(keyCanonical(keys[i].position).x);
         if (absX > maxAbsX) {
             maxAbsX = absX;
             maxOffsetIdx = i;
@@ -46,7 +52,7 @@ bool seedDeeprunTramStationPhase(ActiveTransport& transport,
         return false;
     }
 
-    const bool pathMaxIsPositive = keys[maxOffsetIdx].position.x > 0.0f;
+    const bool pathMaxIsPositive = keyCanonical(keys[maxOffsetIdx].position).x > 0.0f;
     const bool serverAtPositiveEnd = serverPosition.x > 1000.0f;
     const bool useMaxOffsetStation = (pathMaxIsPositive == serverAtPositiveEnd);
 
@@ -55,7 +61,7 @@ bool seedDeeprunTramStationPhase(ActiveTransport& transport,
         stationIdx = 0;
         for (size_t step = 1; step < keys.size(); ++step) {
             const size_t idx = (maxOffsetIdx + step) % keys.size();
-            if (std::abs(keys[idx].position.x) < 1.0f) {
+            if (std::abs(keyCanonical(keys[idx].position).x) < 1.0f) {
                 stationIdx = idx;
                 break;
             }
@@ -70,7 +76,7 @@ bool seedDeeprunTramStationPhase(ActiveTransport& transport,
     // alone so it keeps reflecting the absolute-time-derived phase set at
     // registration (see nowEpochMs comment above) instead of snapping back to
     // "docked at this waypoint" every time an echo arrives.
-    const glm::vec3 stationOffset = keys[stationIdx].position;
+    const glm::vec3 stationOffset = keyCanonical(keys[stationIdx].position);
     const glm::vec3 candidateBasePosition = serverPosition - stationOffset;
 
     // The useMaxOffsetStation==true branch assumes the server's static echo represents
@@ -106,8 +112,10 @@ bool seedDeeprunTramStationPhase(ActiveTransport& transport,
     }
 
     transport.basePosition = candidateBasePosition;
-    transport.position = transport.basePosition + spline.evaluatePosition(transport.localClockMs % spline.durationMs());
+    const glm::vec3 evalPos = spline.evaluatePosition(transport.localClockMs % spline.durationMs());
+    transport.position = transport.basePosition + keyCanonical(evalPos);
     transport.hasServerYaw = false;
+    transport.rotation = glm::angleAxis(transport.spawnYaw, glm::vec3(0.0f, 0.0f, 1.0f));
 
     LOG_DEBUG("Deeprun tram station anchor corrected: guid=0x", std::hex, transport.guid, std::dec,
                 " entry=", transport.entry,
@@ -183,6 +191,15 @@ void TransportManager::registerTransport(uint64_t guid,
         }
     }
 
+    // The authored yaw, carrying the same offset the spawner applies for this
+    // model kind: an M2's default facing is +renderX and every M2 game object
+    // is turned 90 deg for it (renderYawM2go), while a WMO is placed unturned.
+    // Computed before basePosition so localAnimationCoords paths can transform
+    // their t=0 local offset using the placement yaw.
+    transport.spawnYaw = core::coords::normalizeAngleRad(
+        spawnOrientation + (isM2 ? glm::half_pi<float>() : 0.0f));
+    transport.rotation = glm::angleAxis(transport.spawnYaw, glm::vec3(0.0f, 0.0f, 1.0f));
+
     // CRITICAL: Set basePosition from spawn position and t=0 offset
     // For stationary paths (1 waypoint), just use spawn position directly
     if (spline.durationMs() == 0 || spline.keyCount() <= 1 || transport.borrowedPath) {
@@ -199,6 +216,9 @@ void TransportManager::registerTransport(uint64_t guid,
     } else {
         // Moving transport - infer base from first path offset
         glm::vec3 offset0 = spline.evaluatePosition(0);
+        if (pathEntry->localAnimationCoords) {
+            offset0 = transformTransportAnimationOffset(offset0, transport.spawnYaw);
+        }
         transport.basePosition = spawnWorldPos - offset0;  // Infer base from spawn
         transport.position = spawnWorldPos;  // Start at spawn position (base + offset0)
 
@@ -211,19 +231,6 @@ void TransportManager::registerTransport(uint64_t guid,
                         firstWaypoint.x, ",", firstWaypoint.y, ",", firstWaypoint.z, ")");
         }
     }
-
-    // The authored yaw, carrying the same offset the spawner applies for this
-    // model kind: an M2's default facing is +renderX and every M2 game object
-    // is turned 90° for it (renderYawM2go), while a WMO is placed unturned.
-    // The transform below is rebuilt from scratch every frame, so a rotation
-    // that skips the offset puts the model at right angles to where it was
-    // placed. Only route-less transports read this - a tangent-derived heading
-    // carries its own convention and is left alone.
-    transport.spawnYaw = spawnOrientation +
-        (isM2 ? glm::half_pi<float>() : 0.0f);
-    // Identity discarded the authored placement, so every transport started
-    // life facing the same way whatever the server said.
-    transport.rotation = glm::angleAxis(transport.spawnYaw, glm::vec3(0.0f, 0.0f, 1.0f));
     transport.playerOnBoard = false;
     transport.playerLocalOffset = glm::vec3(0.0f);
     transport.hasDeckBounds = false;
@@ -483,9 +490,13 @@ glm::vec3 TransportManager::serverToTransportLocal(
     // WMO transport movement blocks already express offsets in the model's
     // local axes. Their render transform consumes those axes directly; applying
     // the world-space server->canonical X/Y swap here displaced deck NPCs and
-    // server-attached players across the hull. M2 transports retain their older
-    // canonical-delta representation.
-    if (it != transports_.end() && !it->second.isM2) return serverOffset;
+    // server-attached players across the hull. M2 transports represent localOffset
+    // as a canonical world-space delta, rotated from wire offsets by the
+    // transport's server yaw matching CMaNGOS GenericTransport::CalculatePassengerPosition.
+    if (it != transports_.end()) {
+        if (!it->second.isM2) return serverOffset;
+        return m2ServerOffsetToCanonicalDelta(serverOffset, it->second.serverYawRad());
+    }
     return core::coords::serverToCanonical(serverOffset);
 }
 
@@ -504,7 +515,9 @@ glm::vec3 TransportManager::transportLocalToServer(
     const auto it = transports_.find(transportGuid);
     if (it == transports_.end())
         throw std::invalid_argument("Cannot serialize offsets for an unregistered transport");
-    return it->second.isM2 ? core::coords::canonicalToServer(localOffset) : localOffset;
+    return it->second.isM2
+        ? m2CanonicalDeltaToServerOffset(localOffset, it->second.serverYawRad())
+        : localOffset;
 }
 
 void TransportManager::applyTransportTimestamp(uint64_t transportGuid, uint32_t timeMs,
@@ -617,6 +630,44 @@ std::optional<bool> TransportManager::isPointOverM2Footprint(
     if (!deck) return false;
     const float delta = render.z - *deck;
     return delta >= -rendering::movement::kMaxStepUp && delta <= 2.0f;
+}
+
+bool TransportManager::queryM2RiderSupport(
+    uint64_t transportGuid,
+    const glm::vec3& canonicalPosition,
+    bool& outWithinExpandedBounds,
+    bool& outHasDeckSupport) const {
+    if (!m2Renderer_) return false;
+    const auto it = transports_.find(transportGuid);
+    if (it == transports_.end() || !it->second.isM2 || it->second.wmoInstanceId == 0) {
+        return false;
+    }
+    glm::vec3 boundsMin, boundsMax;
+    if (!m2Renderer_->getInstanceWorldBounds(it->second.wmoInstanceId, boundsMin, boundsMax)) {
+        return false;
+    }
+    const glm::vec3 render = core::coords::canonicalToRender(canonicalPosition);
+    constexpr float kHorizMargin = 3.5f;
+    constexpr float kVertMarginDown = 3.0f;
+    constexpr float kVertMarginUp = 8.0f;
+    outWithinExpandedBounds =
+        render.x >= boundsMin.x - kHorizMargin && render.x <= boundsMax.x + kHorizMargin &&
+        render.y >= boundsMin.y - kHorizMargin && render.y <= boundsMax.y + kHorizMargin &&
+        render.z >= boundsMin.z - kVertMarginDown && render.z <= boundsMax.z + kVertMarginUp;
+    if (!outWithinExpandedBounds) {
+        outHasDeckSupport = false;
+        return true;
+    }
+    const auto deck = m2Renderer_->getInstanceFloorHeight(
+        it->second.wmoInstanceId, render.x, render.y,
+        render.z + rendering::movement::kMaxStepUp + 1.0f);
+    if (!deck) {
+        outHasDeckSupport = false;
+        return true;
+    }
+    const float delta = render.z - *deck;
+    outHasDeckSupport = (delta >= -1.5f && delta <= 4.5f);
+    return true;
 }
 
 std::optional<float> TransportManager::getTransportDeckFloorHeight(
@@ -861,7 +912,10 @@ void TransportManager::updateServerTransport(uint64_t guid, const glm::vec3& pos
         transport->lastServerUpdate = elapsedTime_;
         transport->basePosition = position;
         transport->position = position;
-        transport->rotation = glm::angleAxis(orientation, glm::vec3(0.0f, 0.0f, 1.0f));
+        const float placementYaw = core::coords::normalizeAngleRad(
+            orientation + (transport->isM2 ? glm::half_pi<float>() : 0.0f));
+        transport->spawnYaw = placementYaw;
+        transport->rotation = glm::angleAxis(placementYaw, glm::vec3(0.0f, 0.0f, 1.0f));
         updateTransformMatrices(*transport);
         pushTransform(*transport);
         return;
@@ -877,6 +931,8 @@ void TransportManager::updateServerTransport(uint64_t guid, const glm::vec3& pos
         transport->useClientAnimation = true;
         transport->clientAnimationReverse = false;
         transport->hasServerClock = false;
+        transport->spawnYaw = core::coords::normalizeAngleRad(
+            orientation + glm::half_pi<float>());
         const glm::vec3 baseDelta = position - transport->basePosition;
         const bool stationEcho = glm::dot(baseDelta, baseDelta) < 4.0f;
         if (firstUpdate || stationEcho) {
@@ -885,7 +941,7 @@ void TransportManager::updateServerTransport(uint64_t guid, const glm::vec3& pos
                 transport->position = position;
                 transport->localClockMs = 0;
                 transport->hasServerYaw = false;
-                transport->rotation = glm::angleAxis(orientation, glm::vec3(0.0f, 0.0f, 1.0f));
+                transport->rotation = glm::angleAxis(transport->spawnYaw, glm::vec3(0.0f, 0.0f, 1.0f));
             }
         }
         if (transport->serverUpdateCount <= 3) {

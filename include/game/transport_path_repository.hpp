@@ -4,6 +4,7 @@
 // Separated from TransportManager for SOLID-S (single responsibility).
 #pragma once
 
+#include "core/coordinates.hpp"
 #include "math/spline.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include <string>
 #include <utility>
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 namespace wowee::pipeline {
     class AssetManager;
@@ -74,9 +76,10 @@ constexpr bool isOceanGoingTransportDisplay(uint32_t displayId) {
 struct PathEntry {
     math::CatmullRomSpline spline;
     uint32_t pathId = 0;
-    bool zOnly = false;       // Elevator/bobbing - no meaningful XY travel
-    bool fromDBC = false;     // Loaded from TransportAnimation.dbc
-    bool worldCoords = false; // TaxiPathNode absolute world positions (not local offsets)
+    bool zOnly = false;                // Elevator/bobbing - no meaningful XY travel
+    bool fromDBC = false;              // Loaded from TransportAnimation.dbc
+    bool worldCoords = false;          // TaxiPathNode absolute world positions (not local offsets)
+    bool localAnimationCoords = false; // Authored TransportAnimation.dbc local (X, Y, Z) offsets (GO type 11)
     std::shared_ptr<const TaxiRouteSchedule> taxiSchedule;
     uint32_t taxiMapId = 0;
 
@@ -103,6 +106,32 @@ struct PathEntry {
     PathEntry(math::CatmullRomSpline s, uint32_t id, bool zo, bool dbc, bool wc)
         : spline(std::move(s)), pathId(id), zOnly(zo), fromDBC(dbc), worldCoords(wc) {}
 };
+
+/// Transform a local TransportAnimation.dbc keyframe offset into canonical
+/// world-space delta using the GameObject's placement rotation in server space,
+/// matching CMaNGOS ElevatorTransport::Update:
+///   currentPos = Matrix3(localRot)^T * rawOffset;
+///   currentPos.y = -currentPos.y;
+///   serverWorldPos = stationaryServerPos + currentPos;
+[[nodiscard]] inline glm::vec3 transformTransportAnimationOffset(
+    const glm::vec3& localOffset,
+    const glm::quat& serverPlacementRot) {
+    const float lenSq = glm::dot(serverPlacementRot, serverPlacementRot);
+    const glm::quat q = (lenSq > 1e-8f)
+        ? glm::normalize(serverPlacementRot)
+        : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    glm::vec3 serverOffset = glm::conjugate(q) * localOffset;
+    serverOffset.y = -serverOffset.y;
+    return core::coords::serverToCanonical(serverOffset);
+}
+
+[[nodiscard]] inline glm::vec3 transformTransportAnimationOffset(
+    const glm::vec3& localOffset,
+    float serverPlacementYaw) {
+    return transformTransportAnimationOffset(
+        localOffset,
+        glm::angleAxis(serverPlacementYaw, glm::vec3(0.0f, 0.0f, 1.0f)));
+}
 
 /// One node of a taxi route, as TaxiPathNode.dbc authored it.
 struct TaxiRouteNode {

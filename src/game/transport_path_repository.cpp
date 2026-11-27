@@ -169,19 +169,6 @@ bool isDeeprunTramPath(uint32_t transportEntry) {
     return transportEntry >= 176080u && transportEntry <= 176085u;
 }
 
-glm::vec3 transportAnimationOffsetToCanonical(uint32_t transportEntry, const glm::vec3& pos) {
-    if (isDeeprunTramPath(transportEntry)) {
-        // Deeprun's TransportAnimation rows are local subway-car offsets, not
-        // server/world coordinates. Raw X is the tunnel travel axis; swapping it
-        // through serverToCanonical makes the cars drive perpendicular to the rails.
-        return glm::vec3(pos.x, pos.y, pos.z);
-    }
-
-    // TransportAnimation.dbc local offsets use a coordinate system where the travel
-    // axis is negated relative to server world coords for ship/zeppelin-style paths.
-    return core::coords::serverToCanonical(glm::vec3(-pos.x, -pos.y, pos.z));
-}
-
 } // namespace
 
 // ── Simple lookup methods ──────────────────────────────────────
@@ -455,33 +442,7 @@ PathEntry TransportPathRepository::buildTransportAnimationPath(
     for (size_t idx = 0; idx < sortedWaypoints.size(); idx++) {
         const auto& [tMs, rawPos] = sortedWaypoints[idx];
         const glm::vec3 pos = tramNormalize(rawPos);
-
-        glm::vec3 canonical = transportAnimationOffsetToCanonical(transportEntry, pos);
-
-        // Skip waypoints where serverToCanonical zeroes nonzero inputs
-        if ((pos.x != 0.0f || pos.y != 0.0f || pos.z != 0.0f) &&
-            (canonical.x == 0.0f && canonical.y == 0.0f && canonical.z == 0.0f)) {
-            LOG_ERROR("serverToCanonical ZEROED - skipping waypoint! entry=", transportEntry,
-                      " server=(", pos.x, ",", pos.y, ",", pos.z, ")",
-                      " → canon=(", canonical.x, ",", canonical.y, ",", canonical.z, ")");
-            continue;
-        }
-
-        // Debug waypoint conversion for first transport (entry 2074)
-        if (transportEntry == 2074 && idx < 5) {
-            LOG_INFO("COORD CONVERT: entry=", transportEntry, " t=", tMs,
-                     " serverPos=(", pos.x, ", ", pos.y, ", ", pos.z, ")",
-                     " → canonical=(", canonical.x, ", ", canonical.y, ", ", canonical.z, ")");
-        }
-
-        // DIAGNOSTIC: Log ALL conversions for problematic ferries
-        if (transportEntry == 20655 || transportEntry == 20657 || transportEntry == 149046) {
-            LOG_INFO("CONVERT ", transportEntry, " t=", tMs,
-                     " server=(", pos.x, ",", pos.y, ",", pos.z, ")",
-                     " → canon=(", canonical.x, ",", canonical.y, ",", canonical.z, ")");
-        }
-
-        keys.push_back({.timeMs = tMs - t0, .position = canonical});  // Normalize: subtract first timeIndex
+        keys.push_back({.timeMs = tMs - t0, .position = pos});  // Normalize: subtract first timeIndex
     }
 
     // The cycle is the last key's time. Every TransportAnimation route ends
@@ -524,7 +485,9 @@ PathEntry TransportPathRepository::buildTransportAnimationPath(
              " midOffset=(", midOffset.x, ", ", midOffset.y, ", ", midOffset.z, ")",
              " lastOffset=(", lastOffset.x, ", ", lastOffset.y, ", ", lastOffset.z, ")");
 
-    return PathEntry(std::move(spline), transportEntry, isZOnly, true, false);
+    PathEntry entry(std::move(spline), transportEntry, isZOnly, true, false);
+    entry.localAnimationCoords = true;
+    return entry;
 }
 
 

@@ -58,6 +58,36 @@ inline constexpr float kTransportRenderHorizonYards = 2500.0f;
     return true;
 }
 
+/// Convert a wire/server passenger offset `(transOffsetX, transOffsetY, transOffsetZ)`
+/// on an M2 transport at `serverYaw` (`transO`) into a canonical world-space delta,
+/// matching CMaNGOS GenericTransport::CalculatePassengerPosition.
+[[nodiscard]] inline glm::vec3 m2ServerOffsetToCanonicalDelta(
+    const glm::vec3& serverOffset,
+    float serverYaw) noexcept {
+    const float c = std::cos(serverYaw);
+    const float sn = std::sin(serverYaw);
+    const glm::vec3 worldServerDelta(
+        serverOffset.x * c - serverOffset.y * sn,
+        serverOffset.x * sn + serverOffset.y * c,
+        serverOffset.z);
+    return core::coords::serverToCanonical(worldServerDelta);
+}
+
+/// Convert a canonical world-space delta `(playerCanonical - transport.position)`
+/// on an M2 transport at `serverYaw` (`transO`) into a wire/server passenger offset,
+/// matching CMaNGOS GenericTransport::CalculatePassengerOffset.
+[[nodiscard]] inline glm::vec3 m2CanonicalDeltaToServerOffset(
+    const glm::vec3& canonicalDelta,
+    float serverYaw) noexcept {
+    const glm::vec3 dSrv = core::coords::canonicalToServer(canonicalDelta);
+    const float c = std::cos(serverYaw);
+    const float sn = std::sin(serverYaw);
+    return glm::vec3(
+        dSrv.x * c + dSrv.y * sn,
+        -dSrv.x * sn + dSrv.y * c,
+        dSrv.z);
+}
+
 struct ActiveTransport {
     uint64_t guid;              // Entity GUID
     uint32_t wmoInstanceId;     // WMO renderer instance ID
@@ -85,9 +115,6 @@ struct ActiveTransport {
     }
 
     [[nodiscard]] float canonicalYawRad() const {
-        if (isM2) {
-            return hasServerYaw ? serverYaw : serverYawRad();
-        }
         return core::coords::serverToCanonicalYaw(serverYawRad());
     }
 
@@ -310,6 +337,14 @@ public:
     /// can keep its old test rather than refuse a board it cannot judge.
     [[nodiscard]] std::optional<bool> isPointOverM2Footprint(
         uint64_t transportGuid, const glm::vec3& canonicalPosition) const;
+    /// Evaluate whether `canonicalPosition` remains within an M2 transport's
+    /// expanded world collision bounds and has deck support directly underfoot.
+    /// Returns false when renderer collision bounds are unavailable (headless).
+    [[nodiscard]] bool queryM2RiderSupport(
+        uint64_t transportGuid,
+        const glm::vec3& canonicalPosition,
+        bool& outWithinExpandedBounds,
+        bool& outHasDeckSupport) const;
     void registerTransport(uint64_t guid,
                            uint32_t wmoInstanceId,
                            uint32_t pathId,

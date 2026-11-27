@@ -90,8 +90,46 @@ void TransportClockSync::processServerUpdate(
     const glm::vec3 prevPos = transport.position;
 
     const bool hasPath = (pathEntry != nullptr);
+    const bool isLocalAnimPath = (hasPath && pathEntry->localAnimationCoords && pathEntry->spline.durationMs() > 0);
     const bool isZOnlyPath = (hasPath && pathEntry->fromDBC && pathEntry->zOnly && pathEntry->spline.durationMs() > 0);
     const bool isWorldCoordPath = (hasPath && pathEntry->worldCoords && pathEntry->spline.durationMs() > 0);
+
+    if (isLocalAnimPath) {
+        // GAMEOBJECT_TYPE_TRANSPORT (type 11, TransportAnimation.dbc) create and
+        // visibility updates always carry the GameObject's stationary DB spawn
+        // position and placement orientation (UPDATEFLAG_TRANSPORT sends
+        // GetStationaryX/Y/Z/O plus m_pathProgress), never live moving world
+        // coordinates. Keep client animation active on the DBC path, preserve the
+        // stationary base anchor, and hold constant placement rotation.
+        transport.serverUpdateCount++;
+        transport.lastServerUpdate = elapsedTime;
+        transport.useClientAnimation = true;
+        transport.clientAnimationReverse = false;
+        transport.hasServerClock = false;
+
+        const float placementYaw = core::coords::normalizeAngleRad(
+            orientation + (transport.isM2 ? glm::half_pi<float>() : 0.0f));
+        transport.spawnYaw = placementYaw;
+        transport.serverYaw = placementYaw;
+        transport.hasServerYaw = true;
+
+        const glm::vec3 offset0 = transformTransportAnimationOffset(
+            pathEntry->spline.evaluatePosition(0), placementYaw);
+        transport.basePosition = position - offset0;
+
+        if (!hadPrevUpdate) {
+            const uint32_t seedDurationMs = TransportManager::isDeeprunTramTransport(transport)
+                ? TransportManager::deeprunTramSeedDurationMs(pathEntry->spline.durationMs())
+                : pathEntry->spline.durationMs();
+            transport.localClockMs = static_cast<uint32_t>(
+                TransportManager::nowEpochMs() % seedDurationMs);
+            const uint32_t initialMs = transport.localClockMs % pathEntry->spline.durationMs();
+            transport.position = transport.basePosition + transformTransportAnimationOffset(
+                pathEntry->spline.evaluatePosition(initialMs), placementYaw);
+        }
+        transport.rotation = glm::angleAxis(placementYaw, glm::vec3(0.0f, 0.0f, 1.0f));
+        return;
+    }
 
     // Don't let (0,0,0) server updates override a TaxiPathNode world-coordinate path
     if (isWorldCoordPath && glm::dot(position, position) < 1.0f) {

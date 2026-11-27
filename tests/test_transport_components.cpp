@@ -797,3 +797,100 @@ TEST_CASE("ActiveTransport yaw extraction stays continuous across +/-90 and +/-1
         CHECK(std::abs(canonicalRoundTripDiff) < 1e-3f);
     }
 }
+
+TEST_CASE("Telredor 183177 holds constant level placement orientation across climb and horizontal dock slide",
+          "[transport_animator][transport_clock_sync][telredor]") {
+    // Telredor mushroom elevator (entry 183177, displayId 7028) has both 123.25 yd
+    // vertical travel and 20.98 yd horizontal dock slide (zOnly == false).
+    // TBC 2.4.3 / CMaNGOS ElevatorTransport::Update holds constant placement
+    // orientation (serverO = -1.53589 rad) with zero pitch/roll across every phase.
+    CatmullRomSpline spline({
+        {0u,     glm::vec3(  0.0000f,  0.0000f,   0.0000f)},
+        {5000u,  glm::vec3(  0.0000f,  0.0000f,   0.0000f)},
+        {7000u,  glm::vec3(  3.7197f,  0.0000f,   0.0000f)},
+        {14800u, glm::vec3(  3.7197f,  0.0000f, 123.2260f)},
+        {18000u, glm::vec3(-17.1661f, -1.5646f, 123.2505f)},
+        {23667u, glm::vec3(-17.1661f, -1.5646f, 123.2505f)},
+        {27033u, glm::vec3(  3.7197f,  0.0000f, 123.2260f)},
+        {34667u, glm::vec3(  3.7197f,  0.0000f,   0.0000f)},
+        {36667u, glm::vec3(  0.0000f,  0.0000f,   0.0000f)},
+    }, /*timeClosed=*/false, SplineInterpolation::Linear);
+    PathEntry path(std::move(spline), 183177u, /*zOnly=*/false, /*fromDBC=*/true, /*worldCoords=*/false);
+    path.localAnimationCoords = true;
+
+    constexpr float kServerO = -1.53589f;
+    const float canonicalO = wowee::core::coords::serverToCanonicalYaw(kServerO);
+    const glm::vec3 spawnCanonical =
+        wowee::core::coords::serverToCanonical(glm::vec3(285.749f, 5918.210f, 26.1411f));
+
+    ActiveTransport t = makeTransport(0xf12002cb89005019ULL, 183177u);
+    t.entry = 183177u;
+    t.displayId = 7028u;
+    t.isM2 = true;
+    t.basePosition = spawnCanonical;
+    t.position = spawnCanonical;
+    t.spawnYaw = wowee::core::coords::normalizeAngleRad(canonicalO + glm::half_pi<float>());
+    t.rotation = glm::angleAxis(t.spawnYaw, glm::vec3(0.0f, 0.0f, 1.0f));
+
+    TransportAnimator animator;
+    for (uint32_t sampleMs : {0u, 6000u, 11000u, 16500u, 20000u, 24817u, 31000u, 35500u}) {
+        animator.evaluateAndApply(t, path, sampleMs);
+        INFO("sampleMs=" << sampleMs);
+        // Zero pitch/roll: local +Z remains world +Z (0, 0, 1).
+        const glm::vec3 worldUp = t.rotation * glm::vec3(0.0f, 0.0f, 1.0f);
+        CHECK(std::abs(worldUp.x) < 1e-5f);
+        CHECK(std::abs(worldUp.y) < 1e-5f);
+        CHECK(worldUp.z == Catch::Approx(1.0f).margin(1e-5f));
+        CHECK(std::abs(wowee::core::coords::normalizeAngleRad(t.serverYawRad() - kServerO)) < 1e-5f);
+        CHECK(std::abs(wowee::core::coords::normalizeAngleRad(t.canonicalYawRad() - canonicalO)) < 1e-5f);
+    }
+
+    // Verify top-dock position (t=20000ms) slides North to (286.71, 5935.42, 149.39).
+    animator.evaluateAndApply(t, path, 20000u);
+    const glm::vec3 topServer = wowee::core::coords::canonicalToServer(t.position);
+    CHECK(topServer.x == Catch::Approx(286.7135f).margin(0.02f));
+    CHECK(topServer.y == Catch::Approx(5935.4202f).margin(0.02f));
+    CHECK(topServer.z == Catch::Approx(149.3916f).margin(0.02f));
+
+    // Re-receiving CMaNGOS's stationary spawn echo while at the top of the 123 yd shaft
+    // must keep useClientAnimation=true, preserve basePosition, and retain placement yaw.
+    TransportClockSync sync;
+    t.serverUpdateCount = 1;
+    sync.processServerUpdate(t, &path, spawnCanonical, canonicalO, 15.0);
+    CHECK(t.useClientAnimation);
+    CHECK(glm::distance(t.basePosition, spawnCanonical) < 1e-3f);
+    CHECK(std::abs(wowee::core::coords::normalizeAngleRad(t.serverYawRad() - kServerO)) < 1e-5f);
+}
+
+TEST_CASE("M2 passenger offset helpers match CMaNGOS GenericTransport::CalculatePassengerPosition across all headings",
+          "[transport][telredor]") {
+    for (int deg = -180; deg <= 180; deg += 15) {
+        const float transServerO = glm::radians(static_cast<float>(deg));
+        const glm::vec3 transServerPos(285.749f, 5918.210f, 149.392f);
+        const glm::vec3 transCanonicalPos = wowee::core::coords::serverToCanonical(transServerPos);
+
+        // Rider standing 9.5 yd along X and -13.2 yd along Y on a large platform (e.g. Telredor).
+        const glm::vec3 riderCanonicalPos = transCanonicalPos + glm::vec3(9.5f, -13.2f, 1.85f);
+        const glm::vec3 canonicalDelta = riderCanonicalPos - transCanonicalPos;
+
+        const glm::vec3 wireLocal = m2CanonicalDeltaToServerOffset(canonicalDelta, transServerO);
+        // CMaNGOS GenericTransport::CalculatePassengerPosition (Transports.cpp:591-593):
+        const float reconstructedServerX =
+            transServerPos.x + wireLocal.x * std::cos(transServerO) - wireLocal.y * std::sin(transServerO);
+        const float reconstructedServerY =
+            transServerPos.y + wireLocal.y * std::cos(transServerO) + wireLocal.x * std::sin(transServerO);
+        const float reconstructedServerZ = transServerPos.z + wireLocal.z;
+
+        const glm::vec3 expectedRiderServer = wowee::core::coords::canonicalToServer(riderCanonicalPos);
+        INFO("deg=" << deg);
+        CHECK(reconstructedServerX == Catch::Approx(expectedRiderServer.x).margin(1e-4f));
+        CHECK(reconstructedServerY == Catch::Approx(expectedRiderServer.y).margin(1e-4f));
+        CHECK(reconstructedServerZ == Catch::Approx(expectedRiderServer.z).margin(1e-4f));
+
+        // Exact round-trip back to canonical delta on incoming SMSG_UPDATE_OBJECT / MSG_MOVE_*.
+        const glm::vec3 roundTripCanonical = m2ServerOffsetToCanonicalDelta(wireLocal, transServerO);
+        CHECK(roundTripCanonical.x == Catch::Approx(canonicalDelta.x).margin(1e-4f));
+        CHECK(roundTripCanonical.y == Catch::Approx(canonicalDelta.y).margin(1e-4f));
+        CHECK(roundTripCanonical.z == Catch::Approx(canonicalDelta.z).margin(1e-4f));
+    }
+}

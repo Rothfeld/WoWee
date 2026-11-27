@@ -2548,8 +2548,10 @@ void GameHandler::updateM2TransportBoarding(const glm::vec3& playerCanonical) {
             // car. Where it has none the radius stands, as before.
             const std::optional<bool> overDeck =
                 tm->isPointOverM2Footprint(guid, playerCanonical);
-            if (horizDistSq < maxHorizDistSq && vertDist < maxVertDist &&
-                overDeck.value_or(true)) {
+            const bool eligible = overDeck.has_value()
+                ? *overDeck
+                : (horizDistSq < maxHorizDistSq && vertDist < maxVertDist);
+            if (eligible) {
                 float score = horizDistSq + vertDist * vertDist;
                 if (score < bestScore) {
                     bestScore = score;
@@ -2583,6 +2585,7 @@ void GameHandler::updateM2TransportBoarding(const glm::vec3& playerCanonical) {
                 const glm::vec3 offset = tr->isM2
                     ? playerCanonical - tr->position
                     : glm::vec3(tr->invTransform * glm::vec4(playerRenderPos, 1.0f));
+                shipNoDeckSupportFrames_ = 0;
                 setPlayerOnTransport(bestGuid, offset);
                 if (isDeeprunTram) {
                     const bool attached = getPlayerTransportGuid() == bestGuid;
@@ -2734,6 +2737,24 @@ void GameHandler::updateM2TransportBoarding(const glm::vec3& playerCanonical) {
                         " localX=", local.x, " localY=", local.y, " vertDist=", std::abs(diff.z),
                         " player=(", playerCanonical.x, ",", playerCanonical.y, ",", playerCanonical.z, ")",
                         " tram=(", tr->position.x, ",", tr->position.y, ",", tr->position.z, ")");
+            clearPlayerTransport();
+            LOG_DEBUG("M2 transport disembark");
+        }
+        return;
+    }
+
+    bool withinExpandedBounds = false;
+    bool hasDeckSupport = false;
+    if (tm->queryM2RiderSupport(getPlayerTransportGuid(), playerCanonical,
+                                withinExpandedBounds, hasDeckSupport)) {
+        constexpr int kM2FramesOffDeck = 12;
+        if (hasDeckSupport) {
+            shipNoDeckSupportFrames_ = 0;
+        } else if (shipNoDeckSupportFrames_ < kM2FramesOffDeck) {
+            ++shipNoDeckSupportFrames_;
+        }
+        if (!withinExpandedBounds || shipNoDeckSupportFrames_ >= kM2FramesOffDeck) {
+            shipNoDeckSupportFrames_ = 0;
             clearPlayerTransport();
             LOG_DEBUG("M2 transport disembark");
         }
