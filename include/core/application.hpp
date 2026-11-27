@@ -174,6 +174,7 @@ public:
 
     // World loader access
     WorldLoader* getWorldLoader() { return worldLoader_.get(); }
+    void requestFramePacerReset() { postBlockingLoadReset_ = true; }
 
     // Audio coordinator access
     audio::AudioCoordinator* getAudioCoordinator() { return audioCoordinator_.get(); }
@@ -397,6 +398,7 @@ private:
     AppState state = AppState::AUTHENTICATION;
     bool running = false;
     bool renderingFrame_ = false;
+    bool postBlockingLoadReset_ = false;
     /// Which ticks draw a picture, and whether the tick now running does.
     core::DrawSchedule drawSchedule_;
     bool tickDraws_ = true;

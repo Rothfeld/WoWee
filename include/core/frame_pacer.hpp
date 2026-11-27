@@ -29,6 +29,14 @@ public:
     /// call establishes the baseline and returns 0.
     [[nodiscard]] std::int64_t tickNs();
 
+    /// Re-baseline the monotonic clock to now (e.g. after a blocking world
+    /// load) so the next tickNs() does not report the loading screen duration
+    /// as simulation delta time.
+    void reset() {
+        lastNs_ = nowNs();
+        started_ = true;
+    }
+
     /// Seconds since the last tickNs, capped so that a stall - a breakpoint,
     /// a swapchain rebuild, a machine coming back from sleep - does not
     /// teleport everything that integrates over it.

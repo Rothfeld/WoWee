@@ -2321,6 +2321,16 @@ void Application::run() {
                       ", dt=", deltaTime, "): ", e.what());
             throw;
         }
+        if (postBlockingLoadReset_) {
+            // A blocking cross-map world load ran inside update(); re-baseline
+            // the pacer and movement clock so loading-screen wall-clock time is
+            // never fed as simulation deltaTime into the next frame.
+            pacer.reset();
+            if (gameHandler && gameHandler->getMovementHandler()) {
+                gameHandler->getMovementHandler()->beginFrame();
+            }
+            postBlockingLoadReset_ = false;
+        }
         lap("loop/update");
         if (window->shouldClose()) {
             break;
@@ -5417,7 +5427,10 @@ void Application::update(float deltaTime) {
 
     // Process any pending world entry request via WorldLoader
     if (worldLoader_ && state != AppState::DISCONNECTED) {
-        worldLoader_->processPendingEntry();
+        if (worldLoader_->processPendingEntry()) {
+            postBlockingLoadReset_ = true;
+            deltaTime = 0.0f;
+        }
     }
 
     // Update renderer (camera, etc.) only when in-game

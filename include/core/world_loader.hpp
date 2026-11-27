@@ -43,8 +43,9 @@ public:
     // Main terrain loading - drives loading screen, WMO/ADT detection, player spawn
     void loadOnlineWorldTerrain(uint32_t mapId, float x, float y, float z);
 
-    // Process deferred world entry (called from Application::update each frame)
-    void processPendingEntry();
+    // Process deferred world entry (called from Application::update each frame).
+    // Returns true if a blocking world load ran.
+    bool processPendingEntry();
 
     // Map name utilities
     static const char* mapIdToName(uint32_t mapId);

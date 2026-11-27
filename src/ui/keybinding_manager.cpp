@@ -666,6 +666,13 @@ void KeybindingManager::updateInput() {
     }
     down_ = next;
 }
+void KeybindingManager::releaseHeldBindings() {
+    heldBindings_.clear();
+    pressedBindings_.clear();
+    pressedBindingMods_.clear();
+    virtualCommands_.clear();
+    virtualCommandPressed_.clear();
+}
 void KeybindingManager::setVirtualCommand(const std::string& command, const std::string& source, bool down) {
     if (command.empty() || (down && !inputFocused_)) return;
     auto& sources = virtualCommands_[command];

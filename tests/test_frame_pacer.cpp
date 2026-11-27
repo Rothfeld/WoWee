@@ -39,6 +39,17 @@ TEST_CASE("a tick measures the gap since the last one", "[pacing]") {
     CHECK(delta < 100'000'000);  // and not absurd
 }
 
+TEST_CASE("reset re-baselines the pacer after a blocking stall", "[pacing]") {
+    FramePacer pacer;
+    (void)pacer.tickNs();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    pacer.reset();
+    const std::int64_t delta = pacer.tickNs();
+    // The 30ms stall must not leak into the post-reset frame delta.
+    CHECK(delta >= 0);
+    CHECK(delta < 15'000'000);
+}
+
 TEST_CASE("the frame start is the reading the delta was taken against", "[pacing]") {
     FramePacer pacer;
     (void)pacer.tickNs();

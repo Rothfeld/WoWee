@@ -10,8 +10,10 @@
 #include "core/entity_spawner.hpp"
 #include "core/appearance_composer.hpp"
 #include "core/window.hpp"
+#include "core/input.hpp"
 #include "core/coordinates.hpp"
 #include "core/logger.hpp"
+#include "ui/keybinding_manager.hpp"
 #include "rendering/renderer.hpp"
 #include "rendering/water_renderer.hpp"
 #include "rendering/animation_controller.hpp"
@@ -267,8 +269,8 @@ const char* WorldLoader::mapIdToName(uint32_t mapId) {
         default: return "";
     }
 }
-void WorldLoader::processPendingEntry() {
-    if (!pendingWorldEntry_ || loadingWorld_) return;
+bool WorldLoader::processPendingEntry() {
+    if (!pendingWorldEntry_ || loadingWorld_) return false;
     auto entry = *pendingWorldEntry_;
     pendingWorldEntry_.reset();
     LOG_DEBUG("Processing deferred world entry: map ", entry.mapId);
@@ -284,6 +286,7 @@ void WorldLoader::processPendingEntry() {
         renderer_->getCameraController()->suspendGravityFor(10.0f);
     }
     loadOnlineWorldTerrain(entry.mapId, entry.x, entry.y, entry.z);
+    return true;
 }
 
 // Read the map's WDT, then load either its root WMO or its terrain tiles, and
@@ -759,6 +762,14 @@ bool pumpLoadingWindowEvents(core::Window* window, rendering::Renderer* renderer
             if (renderer && renderer->getCamera()) {
                 renderer->getCamera()->setAspectRatio(static_cast<float>(w) / h);
             }
+        }
+        // Keep keyboard/mouse/focus state synchronized while the loading screen
+        // owns the event pump so key releases during loading are never dropped.
+        if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
+            event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+            event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+            core::Input::getInstance().processEvent(event);
+            ui::KeybindingManager::getInstance().processInputEvent(event);
         }
     }
     return true;
@@ -1296,6 +1307,15 @@ void WorldLoader::loadOnlineWorldTerrain(uint32_t mapId, float x, float y, float
 
     // Only enter IN_GAME when this is the final map (no deferred entry pending).
     app_.setState(AppState::IN_GAME);
+    app_.requestFramePacerReset();
+    // Match Native TBC 2.4.3: crossing a map loading screen stops all active
+    // movement (held keys, autorun, LMB+RMB mouse-run) and requires a fresh
+    // press edge after the load completes.
+    ui::KeybindingManager::getInstance().releaseHeldBindings();
+    if (renderer_ && renderer_->getCameraController()) {
+        renderer_->getCameraController()->clearMovementInputs();
+        renderer_->getCameraController()->releaseMouseCapture();
+    }
     LOG_INFO("World terrain ready: map=", mapId);
 
     // Load addons once per session on first world entry

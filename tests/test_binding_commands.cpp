@@ -399,3 +399,40 @@ TEST_CASE_METHOD(Fixture,
     REQUIRE(manager.setBinding("ALT-SHIFT-;", "RESETVIEW3"));
     CHECK(manager.resolveCommand("ALT-CTRL-SHIFT-;") == "RESETVIEW2");
 }
+
+TEST_CASE_METHOD(Fixture,
+                 "releaseHeldBindings stops held movement until a fresh release and press edge",
+                 "[bindings][world-transfer]") {
+    // Hold W (MOVEFORWARD) and a virtual command before entering a cross-map loading screen.
+    manager.beginInputFrame();
+    event(SDL_SCANCODE_W, true);
+    manager.setVirtualCommand("STRAFELEFT", "pad-stick", true);
+    CHECK(manager.isCommandPressed("MOVEFORWARD"));
+    CHECK(manager.isCommandDown("MOVEFORWARD"));
+    CHECK(manager.isCommandDown("STRAFELEFT"));
+
+    // Cross-map loading screen completes: releaseHeldBindings() clears latched and virtual commands
+    // while keeping physical down_ intact so held keys do not resume until released and pressed again.
+    manager.releaseHeldBindings();
+    CHECK_FALSE(manager.isCommandPressed("MOVEFORWARD"));
+    CHECK_FALSE(manager.isCommandDown("MOVEFORWARD"));
+    CHECK_FALSE(manager.isCommandDown("STRAFELEFT"));
+
+    // Key repeat while W remains physically held must not re-latch MOVEFORWARD.
+    manager.beginInputFrame();
+    SDL_Event repeat{};
+    repeat.type = SDL_EVENT_KEY_DOWN;
+    repeat.key.scancode = SDL_SCANCODE_W;
+    repeat.key.repeat = true;
+    manager.processInputEvent(repeat);
+    CHECK_FALSE(manager.isCommandDown("MOVEFORWARD"));
+
+    // Releasing W and pressing it again produces a fresh press edge and resumes movement.
+    manager.beginInputFrame();
+    event(SDL_SCANCODE_W, false);
+    CHECK_FALSE(manager.isCommandDown("MOVEFORWARD"));
+    event(SDL_SCANCODE_W, true);
+    CHECK(manager.isCommandPressed("MOVEFORWARD"));
+    CHECK(manager.isCommandDown("MOVEFORWARD"));
+    event(SDL_SCANCODE_W, false);
+}

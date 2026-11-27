@@ -91,6 +91,10 @@ public:
     void beginInputFrame();
     void processInputEvent(const SDL_Event& event);
     void updateInput();
+    // Clear active latched/virtual bindings (e.g. across a cross-map loading
+    // screen) while keeping physical key-down state intact so held keys require
+    // a fresh release + press edge before re-activating.
+    void releaseHeldBindings();
     // Source identifies the physical producer; release the command chosen at down.
     void setVirtualCommand(const std::string& command, const std::string& source, bool down);
 
