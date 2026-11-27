@@ -2228,7 +2228,8 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             }
             TransparentBatchDraw draw;
             draw.sortKey.priorityPlane = batch.priorityPlane;
-            draw.sortKey.viewDepth = (modelView * point).z;
+            draw.sortKey.viewDepth = m2TransparentBatchSortDepth(
+                skyMode_, (modelView * point).z, batch.skyShellRadius, instance.scale);
             draw.instanceIndex = entry.index;
             draw.modelId = entry.modelId;
             draw.batchIndex = bi;

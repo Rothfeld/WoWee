@@ -2006,6 +2006,18 @@ bool M2Renderer::loadModel(const pipeline::M2Model& model, uint32_t modelId, boo
             bgpu.priorityPlane = batch.priorityPlane;
             bgpu.sortBone = batch.centerBoneIndex;
             bgpu.sortCenter = batch.sortCenter;
+            bgpu.skyShellRadius = m2ComputeSkyShellRadius(
+                model.indices.data(),
+                static_cast<uint32_t>(model.indices.size()),
+                batch.indexStart,
+                batch.indexCount,
+                static_cast<uint32_t>(model.vertices.size()),
+                [&](uint16_t vi, float& vx, float& vy, float& vz) {
+                    const auto& pos = model.vertices[vi].position;
+                    vx = pos.x;
+                    vy = pos.y;
+                    vz = pos.z;
+                });
 
             // Store blend mode and flags from material
             if (batch.materialIndex < model.materials.size()) {

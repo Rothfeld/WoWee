@@ -111,6 +111,7 @@ struct M2ModelGPU {
         int8_t priorityPlane = 0;
         uint16_t sortBone = 0;
         glm::vec3 sortCenter{0.0f};
+        float skyShellRadius = 0.0f;        // Mean radial shell distance from model origin (skyMode Pass 2)
         float glowSize = 1.0f;              // Approx radius of batch geometry
 
         struct LightBoneAnchor {
