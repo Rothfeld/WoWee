@@ -936,3 +936,194 @@ TEST_CASE("TBC combat log filters, unitFlags target/focus/raidmark/reaction, SPE
     CHECK(unfiltered[6][10] == "4");
     CHECK(unfiltered[6][11] == "Invalid target");
 }
+
+#include "game/combat_handler.hpp"
+#include "game/tab_target.hpp"
+
+TEST_CASE("target death drops target with CMSG_SET_SELECTION 0, suppresses trailing UNIT_HEALTH('target'), and preserves TargetLastTarget",
+          "[replay][death][target][tbc]") {
+    using wowee::game::Opcode;
+    using wowee::game::wireOpcode;
+
+    Session s("tbc");
+    spawnAlivePlayer(s);
+    auto& gh = s.handler();
+
+    constexpr uint64_t kKobold = 0xF13000000659A0AFULL;
+    constexpr uint64_t kPartyMate = 0x0000000000000077ULL;
+    constexpr uint64_t kRabbit = 0xF1300002D159A0B1ULL;
+    constexpr uint64_t kNearbyWolf = 0xF13000012B013858ULL;
+
+    s.receive(UpdateObject().tbc().create(
+        kKobold, ObjectType::UNIT,
+        {{UF::OBJECT_FIELD_ENTRY, 6},
+         {UF::UNIT_FIELD_HEALTH, 42},
+         {UF::UNIT_FIELD_MAXHEALTH, 42},
+         {UF::UNIT_FIELD_FACTIONTEMPLATE, 14}}));
+
+    std::vector<std::pair<std::string, std::string>> targetEvents;
+    gh.setAddonEventCallback([&](const std::string& ev, const std::vector<std::string>& args) {
+        if (ev == "PLAYER_TARGET_CHANGED") {
+            targetEvents.emplace_back(ev, gh.getTargetGuid() != 0 ? "exists" : "nil");
+        } else if (ev.rfind("UNIT_", 0) == 0 && !args.empty()) {
+            targetEvents.emplace_back(ev, args[0]);
+        }
+    });
+
+    // 1. Selecting Kobold from empty target records lastTarget = 0; killing it drops
+    //    target with PLAYER_TARGET_CHANGED(nil), sends CMSG_SET_SELECTION(0), emits ZERO
+    //    trailing UNIT_HEALTH("target"), and remembers Kobold for TargetLastTarget/Enemy.
+    gh.setTarget(kKobold);
+    REQUIRE(gh.getTargetGuid() == kKobold);
+    targetEvents.clear();
+    const size_t sentBeforeKill = s.sent().all().size();
+
+    s.receive(UpdateObject().tbc().values(kKobold, {{UF::UNIT_FIELD_HEALTH, 0}}));
+    CHECK(gh.getTargetGuid() == 0);
+    REQUIRE(targetEvents.size() == 1);
+    CHECK(targetEvents[0] == std::make_pair(std::string("PLAYER_TARGET_CHANGED"), std::string("nil")));
+
+    bool sentClearSelection = false;
+    for (size_t i = sentBeforeKill; i < s.sent().all().size(); ++i) {
+        auto pkt = s.sent().all()[i];
+        if (pkt.getOpcode() == wireOpcode(Opcode::CMSG_SET_SELECTION)) {
+            CHECK(pkt.readUInt64() == 0u);
+            sentClearSelection = true;
+        }
+    }
+    CHECK(sentClearSelection);
+
+    // Redundant /cleartarget while already nil preserves remembered Kobold corpse
+    gh.clearTarget();
+    gh.targetLastTarget();
+    CHECK(gh.getTargetGuid() == kKobold);
+
+    // Toggling TargetLastTarget again swaps kKobold <-> 0 cleanly (matching Native 2.4.3)
+    gh.targetLastTarget();
+    CHECK(gh.getTargetGuid() == 0);
+    gh.targetLastEnemy();
+    CHECK(gh.getTargetGuid() == kKobold);
+
+    // Corpse despawn (SMSG_DESTROY_OBJECT) drops the selected corpse and stops TargetLast* from re-selecting it
+    {
+        wowee::network::Packet destroy(wireOpcode(Opcode::SMSG_DESTROY_OBJECT));
+        destroy.writeUInt64(kKobold);
+        s.receive(destroy);
+    }
+    CHECK(gh.getTargetGuid() == 0);
+    targetEvents.clear();
+    gh.targetLastTarget();
+    gh.targetLastEnemy();
+    CHECK(gh.getTargetGuid() == 0);
+    CHECK(targetEvents.empty());
+
+    // 2. Targeted party member dying drops "target" without firing UNIT_HEALTH("target"),
+    //    while still firing UNIT_HEALTH("party1") so PartyMemberFrame1 updates to Dead.
+    {
+        wowee::network::Packet roster(wireOpcode(Opcode::SMSG_GROUP_LIST));
+        roster.writeUInt8(0);
+        roster.writeUInt8(0);
+        roster.writeUInt8(0);
+        roster.writeUInt8(0);
+        roster.writeUInt64(1);
+        roster.writeUInt32(1);
+        roster.writeString("Edricp");
+        roster.writeUInt64(kPartyMate);
+        roster.writeUInt8(1);
+        roster.writeUInt8(0);
+        roster.writeUInt8(0);
+        roster.writeUInt64(kPartyMate);
+        s.receive(roster);
+        REQUIRE(gh.getPartyData().members.size() == 1);
+    }
+    s.receive(UpdateObject().tbc().create(
+        kPartyMate, ObjectType::PLAYER,
+        {{UF::UNIT_FIELD_HEALTH, 4694},
+         {UF::UNIT_FIELD_MAXHEALTH, 4694},
+         {UF::UNIT_FIELD_FACTIONTEMPLATE, 1}}));
+    std::static_pointer_cast<wowee::game::Unit>(gh.getEntityManager().getEntity(kPartyMate))->setHostile(false);
+
+    gh.setTarget(kPartyMate);
+    REQUIRE(gh.getTargetGuid() == kPartyMate);
+    targetEvents.clear();
+
+    s.receive(UpdateObject().tbc().values(kPartyMate, {{UF::UNIT_FIELD_HEALTH, 0}}));
+    CHECK(gh.getTargetGuid() == 0);
+    CHECK(std::find(targetEvents.begin(), targetEvents.end(),
+                    std::make_pair(std::string("PLAYER_TARGET_CHANGED"), std::string("nil"))) != targetEvents.end());
+    CHECK(std::find(targetEvents.begin(), targetEvents.end(),
+                    std::make_pair(std::string("UNIT_HEALTH"), std::string("target"))) == targetEvents.end());
+    CHECK(std::find(targetEvents.begin(), targetEvents.end(),
+                    std::make_pair(std::string("UNIT_HEALTH"), std::string("party1"))) != targetEvents.end());
+
+    // TargetLastFriend / TargetLastTarget can re-select the dead party member for Resurrection
+    gh.targetLastFriend();
+    CHECK(gh.getTargetGuid() == kPartyMate);
+
+    // 3. SMSG_CLEAR_TARGET fires PLAYER_TARGET_CHANGED(nil) without echoing CMSG_SET_SELECTION(0)
+    targetEvents.clear();
+    const size_t sentBeforeSrvClear = s.sent().all().size();
+    {
+        wowee::network::Packet clr(wireOpcode(Opcode::SMSG_CLEAR_TARGET));
+        clr.writeUInt64(kPartyMate);
+        s.receive(clr);
+    }
+    CHECK(gh.getTargetGuid() == 0);
+    REQUIRE(targetEvents.size() == 1);
+    CHECK(targetEvents[0] == std::make_pair(std::string("PLAYER_TARGET_CHANGED"), std::string("nil")));
+    CHECK(s.sent().all().size() == sentBeforeSrvClear);
+
+    // 4. Explicitly targeting a Critter (Rabbit 721, creatureType = 8) and calling
+    //    acquireAttackTarget(0) (/startattack) attacks the Rabbit instead of switching
+    //    to a nearby hostile Young Wolf, while findNearestEnemy() still skips critters.
+    gh.movementInfoRef().x = 0.0f;
+    gh.movementInfoRef().y = 0.0f;
+    gh.movementInfoRef().z = 0.0f;
+    gh.movementInfoRef().orientation = 0.0f;
+    {
+        wowee::network::Packet cq(wireOpcode(Opcode::SMSG_CREATURE_QUERY_RESPONSE));
+        cq.writeUInt32(721u);
+        cq.writeString("Rabbit");
+        for (int i = 0; i < 5; ++i) cq.writeString(""); // Name[1..3], SubName, IconName
+        cq.writeUInt32(0u);                             // CreatureTypeFlags
+        cq.writeUInt32(wowee::game::CREATURE_TYPE_CRITTER); // CreatureType = 8
+        cq.writeUInt32(0u);                             // Family
+        cq.writeUInt32(0u);                             // Rank
+        cq.writeUInt32(0u);                             // unk
+        cq.writeUInt32(0u);                             // PetSpellDataId
+        cq.writeUInt32(328u);                           // ModelId1
+        cq.writeUInt32(0u);                             // ModelId2
+        cq.writeUInt32(0u);                             // ModelId3
+        cq.writeUInt32(0u);                             // ModelId4
+        cq.writeFloat(1.0f);                            // HealthMultiplier
+        cq.writeFloat(1.0f);                            // PowerMultiplier
+        cq.writeUInt8(0u);                              // RacialLeader
+        s.receive(cq);
+    }
+    s.receive(UpdateObject().tbc().create(
+        kRabbit, ObjectType::UNIT,
+        {{UF::OBJECT_FIELD_ENTRY, 721},
+         {UF::UNIT_FIELD_HEALTH, 7},
+         {UF::UNIT_FIELD_MAXHEALTH, 7},
+         {UF::UNIT_FIELD_FACTIONTEMPLATE, 188}}));
+    s.receive(UpdateObject().tbc().create(
+        kNearbyWolf, ObjectType::UNIT,
+        {{UF::OBJECT_FIELD_ENTRY, 299},
+         {UF::UNIT_FIELD_HEALTH, 42},
+         {UF::UNIT_FIELD_MAXHEALTH, 42},
+         {UF::UNIT_FIELD_FACTIONTEMPLATE, 14}}));
+    gh.getEntityManager().getEntity(kRabbit)->setPosition(3.0f, 0.0f, 0.0f, 0.0f);
+    gh.getEntityManager().getEntity(kNearbyWolf)->setPosition(15.0f, 0.0f, 0.0f, 0.0f);
+    std::static_pointer_cast<wowee::game::Unit>(gh.getEntityManager().getEntity(kRabbit))->setHostile(false);
+    std::static_pointer_cast<wowee::game::Unit>(gh.getEntityManager().getEntity(kNearbyWolf))->setHostile(true);
+
+    // From no target, findNearestEnemy skips kRabbit (critter) and picks kNearbyWolf
+    gh.clearTarget();
+    REQUIRE(gh.getCombatHandler() != nullptr);
+    CHECK(gh.getCombatHandler()->findNearestEnemy() == kNearbyWolf);
+
+    // With kRabbit explicitly targeted, /startattack (acquireAttackTarget(0)) attacks kRabbit!
+    gh.setTarget(kRabbit);
+    CHECK(gh.acquireAttackTarget(0) == kRabbit);
+    CHECK(gh.getTargetGuid() == kRabbit);
+}

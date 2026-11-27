@@ -1449,15 +1449,19 @@ EntityController::UnitFieldUpdateResult EntityController::applyUnitFieldsOnUpdat
     // UPDATE_SHAPESHIFT_FORM; a level-up UNIT_HEALTH, UNIT_MANA, UNIT_MAXMANA
     // (pair 13). One event for the last power of the block left the others
     // unannounced - in Cat Form the mana ticks fired only UNIT_ENERGY.
-    const auto unitTokens = unitEventTokens(owner_, block.guid);
+    auto unitTokens = unitEventTokens(owner_, block.guid);
     auto emitForUnit = [&](const char* event) {
         for (const auto& uid : unitTokens) pendingEvents_.emit(event, {uid});
+    };
+    auto dropTargetFromBlock = [&]() {
+        owner_.clearTarget();
+        unitTokens = unitEventTokens(owner_, block.guid);
+        pendingEvents_.dropUnitToken("target");
     };
     for (const auto& [key, val] : block.fields) {
         if (key == ufi.health) {
             unit->setHealth(val);
             result.healthChanged = true;
-            emitForUnit("UNIT_HEALTH");
             if (block.guid == owner_.getPlayerGuid() && val != oldHealth) {
                 LOG_DEBUG("Player health from server: ", oldHealth, " -> ", val,
                           " max=", unit->getMaxHealth());
@@ -1467,17 +1471,16 @@ EntityController::UnitFieldUpdateResult EntityController::applyUnitFieldsOnUpdat
                     owner_.stopAutoAttack();
                 }
                 if (owner_.getCombatHandler()) owner_.getCombatHandler()->removeHostileAttacker(block.guid);
-                // The target dying drops it. Native 2.4.3 (pair 8): a targeted
-                // Vhel'kur killed with .die - lootable or not - and a targeted
-                // player killed the same way both leave the target frame at
-                // once; a corpse can still be selected afterwards, and shows
-                // "Dead". Only the moment of death clears it, so health
-                // arriving at 0 in a create block (a corpse coming into view)
-                // does not pass through here.
+                // The target dying drops it before UNIT_HEALTH is queued so
+                // Native 2.4.3's exact event sequence holds: PLAYER_TARGET_CHANGED
+                // (with UnitExists("target") == nil) fires once and no trailing
+                // UNIT_HEALTH("target") fires for a now-empty target slot, while
+                // group/focus/pet tokens on the same unit still receive UNIT_HEALTH.
                 if (oldHealth > 0 && block.guid == owner_.getTargetGuid() &&
                     block.guid != owner_.getPlayerGuid()) {
-                    owner_.clearTarget();
+                    dropTargetFromBlock();
                 }
+                emitForUnit("UNIT_HEALTH");
                 if (block.guid == owner_.getPlayerGuid()) {
                     markPlayerDead("health=0");
                     owner_.stopAutoAttack();
@@ -1492,25 +1495,28 @@ EntityController::UnitFieldUpdateResult EntityController::applyUnitFieldsOnUpdat
                     owner_.npcDeathCallbackRef()(block.guid, alreadyProneBeforeUpdate);
                     result.npcDeathNotified = true;
                 }
-            } else if (oldHealth == 0 && val > 0) {
-                if (block.guid == owner_.getPlayerGuid()) {
-                    bool wasGhost = owner_.releasedSpiritRef();
-                    owner_.playerDeadRef() = false;
-                    owner_.clearReleaseTimer();
-                    owner_.selfResAvailableRef() = false;
-                    owner_.selfResSpellIdRef() = 0;
-                    if (!wasGhost) {
-                        LOG_INFO("Player resurrected!");
-                        pendingEvents_.emit("PLAYER_ALIVE", {});
-                    } else {
-                        LOG_INFO("Player entered ghost form");
-                        owner_.releasedSpiritRef() = false;
-                        pendingEvents_.emit("PLAYER_UNGHOST", {});
+            } else {
+                emitForUnit("UNIT_HEALTH");
+                if (oldHealth == 0 && val > 0) {
+                    if (block.guid == owner_.getPlayerGuid()) {
+                        bool wasGhost = owner_.releasedSpiritRef();
+                        owner_.playerDeadRef() = false;
+                        owner_.clearReleaseTimer();
+                        owner_.selfResAvailableRef() = false;
+                        owner_.selfResSpellIdRef() = 0;
+                        if (!wasGhost) {
+                            LOG_INFO("Player resurrected!");
+                            pendingEvents_.emit("PLAYER_ALIVE", {});
+                        } else {
+                            LOG_INFO("Player entered ghost form");
+                            owner_.releasedSpiritRef() = false;
+                            pendingEvents_.emit("PLAYER_UNGHOST", {});
+                        }
                     }
-                }
-                if ((entity->getType() == ObjectType::UNIT || entity->getType() == ObjectType::PLAYER) && owner_.npcRespawnCallbackRef()) {
-                    owner_.npcRespawnCallbackRef()(block.guid);
-                    result.npcRespawnNotified = true;
+                    if ((entity->getType() == ObjectType::UNIT || entity->getType() == ObjectType::PLAYER) && owner_.npcRespawnCallbackRef()) {
+                        owner_.npcRespawnCallbackRef()(block.guid);
+                        result.npcRespawnNotified = true;
+                    }
                 }
             }
         // Specific fields checked BEFORE power/maxpower range checks
@@ -1539,7 +1545,7 @@ EntityController::UnitFieldUpdateResult EntityController::applyUnitFieldsOnUpdat
                 block.guid != owner_.getPlayerGuid() &&
                 (oldFlags & UNIT_FLAG_NOT_SELECTABLE) == 0 &&
                 (val & UNIT_FLAG_NOT_SELECTABLE) != 0) {
-                owner_.clearTarget();
+                dropTargetFromBlock();
             }
             // UNIT_FIELD_FLAGS is the server's authoritative combat state. Spell-only
             // attackers do not necessarily produce SMSG_ATTACKSTOP, so retaining them

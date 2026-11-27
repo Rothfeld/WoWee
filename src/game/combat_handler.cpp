@@ -2001,28 +2001,44 @@ bool CombatHandler::isSelectableUnit(uint64_t guid) const {
     return true;
 }
 
+void CombatHandler::rememberOutgoingTarget(uint64_t previous) {
+    owner_.lastTargetGuidRef() = previous;
+    if (previous == 0) return;
+    auto entity = owner_.getEntityManager().getEntity(previous);
+    if (auto* unit = dynamic_cast<Unit*>(entity.get())) {
+        const bool isFriendly =
+            !unit->isHostile() && !isAggressiveTowardPlayer(previous) &&
+            (previous == owner_.getPlayerGuid() ||
+             isGroupMemberGuid(previous) ||
+             owner_.isFriendlyFaction(unit->getFactionTemplate()));
+        if (!isFriendly) {
+            lastEnemyTargetGuid_ = previous;
+        } else {
+            lastFriendTargetGuid_ = previous;
+        }
+    } else if (previous == owner_.getPlayerGuid() || isGroupMemberGuid(previous)) {
+        lastFriendTargetGuid_ = previous;
+    }
+}
+
+bool CombatHandler::canRestoreRememberedTarget(uint64_t guid) const {
+    if (guid == 0) return false;
+    if (!owner_.getEntityManager().hasEntity(guid) && !owner_.isGroupMember(guid)) {
+        return false;
+    }
+    return isSelectableUnit(guid);
+}
+
 void CombatHandler::setTarget(uint64_t guid) {
+    if (guid == 0) {
+        clearTarget();
+        return;
+    }
     if (guid == owner_.getTargetGuid()) return;
     // Apply the same unit-selection rules as scene picking.
     if (!isSelectableUnit(guid)) return;
 
-    // Save previous target - once as "the last one whatever it was", which is
-    // what TargetLastTarget flips back to, and once under its kind, which is
-    // what makes TargetLastEnemy and TargetLastFriend worth having: a healer's
-    // last friendly target survives half a fight's worth of tab-targeting.
-    if (owner_.getTargetGuid() != 0) {
-        const uint64_t previous = owner_.getTargetGuid();
-        owner_.lastTargetGuidRef() = previous;
-        auto entity = owner_.getEntityManager().getEntity(previous);
-        if (auto* unit = dynamic_cast<Unit*>(entity.get())) {
-            if (!owner_.isFriendlyFaction(unit->getFactionTemplate()) ||
-                isAggressiveTowardPlayer(previous)) {
-                lastEnemyTargetGuid_ = previous;
-            } else {
-                lastFriendTargetGuid_ = previous;
-            }
-        }
-    }
+    const uint64_t previous = owner_.getTargetGuid();
 
     // Selecting something else gives up the corpse being looted. Original
     // 2.4.3 with corpse A's loot open: a right-click on corpse B sends
@@ -2032,6 +2048,10 @@ void CombatHandler::setTarget(uint64_t guid) {
     // answers neither, so the client must, and B's window opens on a frame
     // that has closed: LootFrame only rebuilds its buttons in OnShow.
     releaseLootOfTarget();
+
+    // Save previous target (including 0 when selecting from empty target) after
+    // any nested loot-release clear so A -> B with A's loot open still records A.
+    rememberOutgoingTarget(previous);
 
     // Stop Auto Attack On Target Change, which the panel offers and nothing
     // read. Changing target left the swing running - correct for the setting's
@@ -2061,7 +2081,7 @@ void CombatHandler::setTarget(uint64_t guid) {
     // (the new target's cast state is naturally fetched from spellHandler_->unitCastStates_ by GUID)
 
     // Inform server of target selection
-    if (owner_.isInWorld()) {
+    if (owner_.isInWorld() && owner_.getSocket()) {
         auto packet = SetSelectionPacket::build(guid);
         owner_.getSocket()->send(packet);
     }
@@ -2101,22 +2121,28 @@ void CombatHandler::releaseLootOfTarget() {
     }
 }
 
-void CombatHandler::clearTarget() {
+void CombatHandler::clearTarget(bool notifyServer) {
     // Deselecting the looted corpse (a click on empty ground) closes its loot
     // too. Original: CMSG_LOOT_RELEASE, then CMSG_SET_SELECTION 0 twice - the
     // release's own and the deselect's.
     releaseLootOfTarget();
     stopAutoAttack();
-    if (owner_.isInWorld()) {
+    if (notifyServer && owner_.isInWorld() && owner_.getSocket()) {
         auto packet = SetSelectionPacket::build(0);
         owner_.getSocket()->send(packet);
     }
-    if (owner_.getTargetGuid() != 0) {
+    const uint64_t previous = owner_.getTargetGuid();
+    if (previous != 0) {
         LOG_INFO("Target cleared");
+        rememberOutgoingTarget(previous);
         // Zero the GUID before firing the event so callbacks/addons that query
         // the current target see null (consistent with setTarget which updates
         // targetGuid before the event).
         owner_.setTargetGuidRaw(0);
+        if (auto* sh = owner_.getSpellHandler()) {
+            sh->onTargetChanged(0);
+            sh->restoreTargetAuras(0);
+        }
         owner_.fireAddonEvent("PLAYER_TARGET_CHANGED", {});
     } else {
         owner_.setTargetGuidRaw(0);
@@ -2172,14 +2198,19 @@ void CombatHandler::setMouseoverGuid(uint64_t guid) {
 }
 
 void CombatHandler::targetLastTarget() {
-    if (owner_.lastTargetGuidRef() == 0) {
+    const uint64_t current = owner_.getTargetGuid();
+    const uint64_t last = owner_.lastTargetGuidRef();
+    if (last == current) {
         return;
     }
-
-    // Swap current and last target
-    uint64_t temp = owner_.getTargetGuid();
-    setTarget(owner_.lastTargetGuidRef());
-    owner_.lastTargetGuidRef() = temp;
+    if (last == 0) {
+        clearTarget();
+        return;
+    }
+    if (!canRestoreRememberedTarget(last)) {
+        return;
+    }
+    setTarget(last);
 }
 
 void CombatHandler::cycleTarget(bool reverse,
@@ -2304,7 +2335,7 @@ uint64_t CombatHandler::acquireAttackTarget(uint64_t explicitTargetGuid) {
             owner_.errorGlobal("ERR_INVALID_ATTACK_TARGET");
             return 0;
         }
-        if (!isEnemyTarget(current, *unit)) {
+        if (!isAttackableTarget(current, *unit)) {
             // Assist Attack: when attacking a friendly unit that has a hostile
             // target, let startAutoAttack handle assistAttack if enabled.
             if (addons::storedCVarValue("assistAttack", "0") != "0") {
@@ -2337,6 +2368,15 @@ bool CombatHandler::isEnemyTarget(uint64_t guid, const Unit& unit) const {
                            isAggressiveTowardPlayer(guid),
                            owner_.getCreatureType(unit.getEntry()),
                            unit.getUnitFlags());
+}
+
+bool CombatHandler::isAttackableTarget(uint64_t guid, const Unit& unit) const {
+    constexpr uint32_t kUnattackable =
+        UNIT_FLAG_NOT_SELECTABLE | UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_IMMUNE_TO_PC;
+    if ((unit.getUnitFlags() & kUnattackable) != 0) return false;
+    if (unit.isHostile() || isAggressiveTowardPlayer(guid)) return true;
+    if (guid == owner_.getPlayerGuid() || isGroupMemberGuid(guid)) return false;
+    return !owner_.isFriendlyFaction(unit.getFactionTemplate());
 }
 
 void CombatHandler::targetFriend(bool reverse) {
@@ -2381,14 +2421,14 @@ void CombatHandler::targetNearestRaidMember(bool reverse) {
 }
 
 void CombatHandler::targetLastEnemy() {
-    if (lastEnemyTargetGuid_ == 0) {
+    if (!canRestoreRememberedTarget(lastEnemyTargetGuid_)) {
         return;
     }
     setTarget(lastEnemyTargetGuid_);
 }
 
 void CombatHandler::targetLastFriend() {
-    if (lastFriendTargetGuid_ == 0) {
+    if (!canRestoreRememberedTarget(lastFriendTargetGuid_)) {
         return;
     }
     setTarget(lastFriendTargetGuid_);

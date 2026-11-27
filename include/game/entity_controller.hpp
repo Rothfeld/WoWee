@@ -365,6 +365,16 @@ private:
         void emit(const std::string& name, const std::vector<std::string>& args = {}) {
             events.emplace_back(name, args);
         }
+        void dropUnitToken(std::string_view token) {
+            events.erase(
+                std::remove_if(events.begin(), events.end(),
+                               [token](const auto& ev) {
+                                   return (ev.first.rfind("UNIT_", 0) == 0 ||
+                                           ev.first == "PLAYER_FLAGS_CHANGED") &&
+                                          !ev.second.empty() && ev.second[0] == token;
+                               }),
+                events.end());
+        }
         void clear() { events.clear(); }
     };
     PendingEvents pendingEvents_;

@@ -733,14 +733,18 @@ void GameHandler::registerCoreOpcodes() {
         // GetPackGUID().size() and writes GetPackGUID(). Read as a uint64 the
         // guid never matched the target, so the target was never dropped.
         if (packet.hasRemaining(1)) {
-            uint64_t bGuid = packet.readPackedGuid();
-            if (bGuid == targetGuid) targetGuid = 0;
+            const uint64_t bGuid = packet.readPackedGuid();
+            if (bGuid != 0 && bGuid == targetGuid && combatHandler_) {
+                combatHandler_->clearTarget(/*notifyServer=*/false);
+            }
         }
     };
     dispatchTable_[Opcode::SMSG_CLEAR_TARGET] = [this](network::Packet& packet) {
         if (packet.hasRemaining(8)) {
-            uint64_t cGuid = packet.readUInt64();
-            if (cGuid == 0 || cGuid == targetGuid) targetGuid = 0;
+            const uint64_t cGuid = packet.readUInt64();
+            if ((cGuid == 0 || cGuid == targetGuid) && combatHandler_) {
+                combatHandler_->clearTarget(/*notifyServer=*/false);
+            }
         }
     };
 

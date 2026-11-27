@@ -147,7 +147,7 @@ public:
     /// those cannot be selected. Living units, players and non-units are always selectable.
     [[nodiscard]] bool isSelectableUnit(uint64_t guid) const;
     void setTarget(uint64_t guid);
-    void clearTarget();
+    void clearTarget(bool notifyServer = true);
     [[nodiscard]] std::shared_ptr<Entity> getTarget() const;
     void setFocus(uint64_t guid);
     void clearFocus();
@@ -215,13 +215,18 @@ private:
     /// target changes (see setTarget).
     void releaseLootOfTarget();
 
+    /// Record the outgoing target (including 0 when transitioning from empty
+    /// selection) for TargetLastTarget / TargetLastEnemy / TargetLastFriend.
+    void rememberOutgoingTarget(uint64_t previous);
+    [[nodiscard]] bool canRestoreRememberedTarget(uint64_t guid) const;
+
     // Last target-cycling press (steady-clock ms); a pause longer than
     // kTabCycleResetMs restarts the cycle at the nearest unit.
     uint64_t lastTabTargetMs_ = 0;
 
     // One remembered target of each kind, for targetLastEnemy/Friend. Written
-    // by setTarget as the old target is let go, so they are the target before
-    // this one rather than this one.
+    // by setTarget and clearTarget as the old target is let go, so they are
+    // the target before this one rather than this one.
     uint64_t lastEnemyTargetGuid_ = 0;
     uint64_t lastFriendTargetGuid_ = 0;
 
@@ -235,8 +240,10 @@ private:
     /// Whether a guid is in the player's group.
     [[nodiscard]] bool isGroupMemberGuid(uint64_t guid) const;
 
-    /// Whether Tab and TargetNearestEnemy may pick a living unit.
+    /// Whether Tab and TargetNearestEnemy may pick a living unit (excludes critters).
     [[nodiscard]] bool isEnemyTarget(uint64_t guid, const Unit& unit) const;
+    /// Whether an already-selected unit can be melee/auto-attacked (includes critters).
+    [[nodiscard]] bool isAttackableTarget(uint64_t guid, const Unit& unit) const;
 
     // --- Packet handlers ---
     void handleAttackStart(network::Packet& packet);
