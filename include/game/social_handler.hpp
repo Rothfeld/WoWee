@@ -116,6 +116,9 @@ public:
 
     // Battleground
     [[nodiscard]] bool hasPendingBgInvite() const;
+    [[nodiscard]] bool isBattlefieldWindowOpen() const { return battlefieldWindowOpen_; }
+    [[nodiscard]] uint64_t getActiveBattlemasterGuid() const { return activeBattlemasterGuid_; }
+    void closeBattlefieldWindow(bool announce = true);
     void acceptBattlefield(uint32_t queueSlot = 0xFFFFFFFF);
     void declineBattlefield(uint32_t queueSlot = 0xFFFFFFFF);
     void leaveBattlefield();
@@ -678,11 +681,11 @@ private:
     bool pendingDuelRequest_    = false;
     uint64_t duelChallengerGuid_= 0;
     uint64_t duelArbiterGuid_   = 0;   // the duel flag; both answers name it
-
-    // A join the server has not answered yet, and how long it has left.
-    uint32_t bgJoinPendingType_ = 0;
-    float bgJoinWaitSec_        = 0.0f;
     std::string duelChallengerName_;
+
+    // Battlemaster panel session (BattlefieldFrame / ArenaFrame)
+    bool battlefieldWindowOpen_ = false;
+    uint64_t activeBattlemasterGuid_ = 0;
 
     // Guild
     std::string guildName_;

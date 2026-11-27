@@ -2597,6 +2597,9 @@ uint64_t GameHandler::getInteractNpcGuid() const {
     if (isStableWindowOpen()) return getStableMasterGuid();
     if (isTabardDesignerOpen()) return getTabardVendorGuid();
     if (hasPetitionShowlist()) return getPetitionNpcGuid();
+    if (isBattlefieldWindowOpen()) {
+        if (const uint64_t bm = getActiveBattlemasterGuid()) return bm;
+    }
     if (questHandler_) {
         if (questHandler_->isQuestDetailsOpen()) return getQuestDetails().npcGuid;
         if (isQuestRequestItemsOpen()) return getQuestRequestItems().npcGuid;

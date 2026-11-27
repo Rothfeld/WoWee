@@ -1318,6 +1318,9 @@ void GameHandler::closeDistantNpcWindows() {
                        [this]{ closeTabardCreation(); }, "Tabard designer");
     closeIfUnavailable(isStableWindowOpen(), getStableMasterGuid(), 0,
                        [this]{ closeStableWindow(); }, "Stable master");
+    closeIfUnavailable(isBattlefieldWindowOpen(), getActiveBattlemasterGuid(),
+                       NPC_FLAG_BATTLEMASTER,
+                       [this]{ closeBattlefieldWindow(true); }, "Battlefield");
 }
 
 // ============================================================
@@ -3256,14 +3259,16 @@ const GameHandler::BattlemasterEntry* GameHandler::getBattlemasterInfo(uint32_t 
         auto dbc = am->loadDBC("BattlemasterList.dbc");
         const bool tbc = isActiveExpansion("tbc");
         auto mapDbc = tbc ? am->loadDBC("Map.dbc") : nullptr;
-        if (dbc && dbc->isLoaded() && dbc->getFieldCount() > 31) {
+        if (dbc && dbc->isLoaded() && dbc->getFieldCount() > (tbc ? 32u : 31u)) {
             for (uint32_t i = 0; i < dbc->getRecordCount(); ++i) {
                 const uint32_t id = dbc->getUInt32(i, 0);
                 if (id == 0) continue;
                 BattlemasterEntry e;
                 e.id           = id;
                 e.name         = dbc->getString(i, tbc ? 15 : 11);
-                e.maxGroupSize = dbc->getUInt32(i, tbc ? 12 : 28);
+                // TBC BattlemasterList.dbc puts maxPlayersPerTeam at field 12
+                // and maxGroupSize (5 for Alterac Valley, 40 otherwise) at field 32.
+                e.maxGroupSize = dbc->getUInt32(i, tbc ? 32 : 28);
                 e.minLevel     = dbc->getUInt32(i, tbc ? 10 : 30);
                 e.maxLevel     = dbc->getUInt32(i, tbc ? 11 : 31);
                 // Fields 1-8 are map ids: 0xFFFFFFFF (WotLK) or 0 (TBC) where
@@ -5075,6 +5080,18 @@ const std::vector<GameHandler::AvailableBgInfo>& GameHandler::getAvailableBgs() 
     if (socialHandler_) return socialHandler_->getAvailableBgs();
     static const std::vector<AvailableBgInfo> empty;
     return empty;
+}
+
+bool GameHandler::isBattlefieldWindowOpen() const {
+    return socialHandler_ ? socialHandler_->isBattlefieldWindowOpen() : false;
+}
+
+uint64_t GameHandler::getActiveBattlemasterGuid() const {
+    return socialHandler_ ? socialHandler_->getActiveBattlemasterGuid() : 0;
+}
+
+void GameHandler::closeBattlefieldWindow(bool announce) {
+    if (socialHandler_) socialHandler_->closeBattlefieldWindow(announce);
 }
 
 const GameHandler::BgScoreboardData* GameHandler::getBgScoreboard() const {

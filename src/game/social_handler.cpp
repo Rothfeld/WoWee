@@ -726,6 +726,9 @@ void SocialHandler::registerOpcodes(DispatchTable& table) {
         tabardVendorGuid_ = packet.readUInt64();
         tabardDesignerOpen_ = true;
         tabardSavePending_ = false;
+        if (owner_.isGossipWindowOpen()) {
+            owner_.closeGossip();
+        }
         LOG_INFO("MSG_TABARDVENDOR_ACTIVATE: vendor=0x", std::hex, tabardVendorGuid_, std::dec);
         if (owner_.addonEventCallbackRef()) {
             owner_.addonEventCallbackRef()("OPEN_TABARD_FRAME", {});
@@ -802,7 +805,6 @@ void SocialHandler::registerOpcodes(DispatchTable& table) {
     // third queue was reported as success and nothing appeared on the minimap.
     table[Opcode::SMSG_GROUP_JOINED_BATTLEGROUND] = [this](network::Packet& packet) {
         if (!packet.hasRemaining(4)) return;
-        bgJoinPendingType_ = 0;  // answered
         const int32_t result = static_cast<int32_t>(packet.readUInt32());
         // TBC: CMaNGOS BattleGroundGroupJoinStatus, each its GlobalStrings
         // line (not observed natively); success carries the bg type.
@@ -3553,6 +3555,9 @@ void SocialHandler::handlePetitionShowlist(network::Packet& packet) {
     petitionCharters_ = data.charters;
     showPetitionDialog_ = true;
     petitionIsGuildCharter_ = data.isGuildCharter();
+    if (owner_.isGossipWindowOpen()) {
+        owner_.closeGossip();
+    }
     // The vendor panel opens on this. showPetitionDialog_ is what this
     // client's own dialog reads, and the interface's version was told
     // nothing, so walking up to a guild master or an arena registrar opened
@@ -4243,7 +4248,6 @@ void SocialHandler::handleBattlefieldStatus(network::Packet& packet) {
         return;
     }
     const uint32_t queueSlot = status.queueSlot;
-    bgJoinPendingType_ = 0;  // answered
     const uint8_t arenaType = status.arenaType;
     const uint32_t bgTypeId = status.bgTypeId;
     const uint32_t statusId = status.statusId;
@@ -4340,10 +4344,30 @@ void SocialHandler::handleBattlefieldList(network::Packet& packet) {
         info.instanceIds.push_back(packet.readUInt32());
     }
     // Lua's battlemaster panel reads the most recently received offering.
+    const uint64_t battlemasterGuid = info.battlemasterGuid;
     std::erase_if(availableBgs_, [&](const auto& existing) { return existing.bgTypeId == info.bgTypeId; });
     availableBgs_.push_back(std::move(info));
-    if (isTbc && owner_.addonEventCallbackRef()) {
-        owner_.addonEventCallbackRef()("BATTLEFIELDS_SHOW", {});
+    if (isTbc) {
+        if (owner_.isGossipWindowOpen()) {
+            owner_.closeGossip();
+        }
+        battlefieldWindowOpen_ = true;
+        activeBattlemasterGuid_ =
+            (battlemasterGuid != 0 && battlemasterGuid != owner_.getPlayerGuid())
+                ? battlemasterGuid
+                : 0;
+        if (owner_.addonEventCallbackRef()) {
+            owner_.addonEventCallbackRef()("BATTLEFIELDS_SHOW", {});
+        }
+    }
+}
+
+void SocialHandler::closeBattlefieldWindow(bool announce) {
+    if (!battlefieldWindowOpen_) return;
+    battlefieldWindowOpen_ = false;
+    activeBattlemasterGuid_ = 0;
+    if (announce && owner_.addonEventCallbackRef()) {
+        owner_.addonEventCallbackRef()("BATTLEFIELDS_CLOSED", {});
     }
 }
 
@@ -4382,8 +4406,6 @@ void SocialHandler::joinBattlefield(uint64_t battlemasterGuid, uint32_t bgTypeId
     packet.writeUInt32(instanceId);
     packet.writeUInt8(asGroup ? 1 : 0);
     owner_.getSocket()->send(packet);
-    bgJoinPendingType_ = bgTypeId;
-    bgJoinWaitSec_ = 5.0f;
 }
 
 void SocialHandler::joinArena(uint64_t battlemasterGuid, uint8_t arenaSlot,
@@ -4392,8 +4414,6 @@ void SocialHandler::joinArena(uint64_t battlemasterGuid, uint8_t arenaSlot,
     network::Packet packet =
         BattlemasterJoinArenaPacket::build(battlemasterGuid, arenaSlot, asGroup, isRated);
     owner_.getSocket()->send(packet);
-    bgJoinPendingType_ = 6; // BATTLEGROUND_AA (All Arenas)
-    bgJoinWaitSec_ = 5.0f;
 }
 
 // CMSG_BATTLEFIELD_LIST: ask which instances of one battleground are running.
@@ -5702,24 +5722,6 @@ void SocialHandler::onPlayerNameResolved(uint64_t guid, const std::string& name,
 }
 
 void SocialHandler::updateLogoutCountdown(float deltaTime) {
-    // A queue request the server let pass without a word. A realm that keeps
-    // a battleground back - ChromieCraft opens the random one at level sixty,
-    // and only through a command of its own - drops the join unanswered, and
-    // the panel then did nothing at all when its button was pressed.
-    if (bgJoinPendingType_ != 0) {
-        bgJoinWaitSec_ -= deltaTime;
-        if (bgJoinWaitSec_ <= 0.0f) {
-            std::string name = "that battleground";
-            for (const auto& kv : kBgNames)
-                if (kv.first == bgJoinPendingType_) { name = kv.second; break; }
-            const std::string msg = "The server did not answer the request to queue for " +
-                                    name + " - this realm may not offer it to you.";
-            LOG_WARNING("Battleground join unanswered: type ", bgJoinPendingType_);
-            owner_.addUIError(msg);
-            owner_.addSystemChatMessage(msg);
-            bgJoinPendingType_ = 0;
-        }
-    }
     if (loggingOut_ && logoutCountdown_ > 0.0f) {
         logoutCountdown_ -= deltaTime;
         if (logoutCountdown_ < 0.0f) logoutCountdown_ = 0.0f;
@@ -5752,6 +5754,7 @@ void SocialHandler::respondInstanceLock(bool accept) {
 }
 
 void SocialHandler::resetTransferState() {
+    closeBattlefieldWindow(true);
     instanceLock_ = InstanceLockPrompt{};
     encounterUnitGuids_.fill(0);
     raidTargetGuids_.fill(0);

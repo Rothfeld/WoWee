@@ -4872,8 +4872,22 @@ static int lua_IsArenaTeamCaptain(lua_State* L) {
 
 // Closing the battlemaster's window, which is a client-side dismissal.
 static int lua_CloseBattlefield(lua_State* L) {
+    if (auto* gh = getGameHandler(L)) gh->closeBattlefieldWindow(true);
+    return 0;
+}
+
+// ShowBattlefieldList(queueIndex) - ask the server for the running instances
+// of a queued battleground so MiniMapBattlefieldDropDown's "Change Instance"
+// opens BattlefieldFrame remotely.
+static int lua_ShowBattlefieldList(lua_State* L) {
     auto* gh = getGameHandler(L);
-    if (gh && gh->addonEventCallbackRef()) gh->addonEventCallbackRef()("BATTLEFIELDS_CLOSED", {});
+    if (!gh) return 0;
+    const int idx = static_cast<int>(luaL_optnumber(L, 1, 0));
+    const auto& queues = gh->getBgQueues();
+    if (idx < 1 || idx > static_cast<int>(queues.size())) return 0;
+    const auto& slot = queues[static_cast<size_t>(idx - 1)];
+    if (slot.statusId == 0 || slot.bgTypeId == 0) return 0;
+    gh->requestBattlefieldList(slot.bgTypeId);
     return 0;
 }
 
@@ -5537,9 +5551,10 @@ static int lua_JoinBattlefield(lua_State* L) {
     // done standing anywhere, and the guid then belongs to whoever was last
     // spoken to - a vendor, a flight master - which is not a battlemaster and
     // is not what the real client sends. Nought is.
-    const uint64_t battlemaster = tbc && !bgs.empty()
-        ? bgs.back().battlemasterGuid
-        : (gh->isGossipWindowOpen() ? gh->getCurrentGossip().npcGuid : 0);
+    const uint64_t battlemaster = gh->isBattlefieldWindowOpen()
+        ? gh->getActiveBattlemasterGuid()
+        : ((tbc && !bgs.empty()) ? bgs.back().battlemasterGuid
+           : (gh->isGossipWindowOpen() ? gh->getCurrentGossip().npcGuid : 0));
 
     const auto* bmInfo = gh->getBattlemasterInfo(bgTypeId);
     if (bmInfo && bmInfo->instanceType == 4) {
@@ -6521,6 +6536,7 @@ void registerSystemLuaAPI(lua_State* L) {
                 {"CloseArenaTeamRoster",         lua_CloseArenaTeamRoster},
                 {"IsArenaTeamCaptain",           lua_IsArenaTeamCaptain},
                 {"CloseBattlefield",             lua_CloseBattlefield},
+                {"ShowBattlefieldList",          lua_ShowBattlefieldList},
                 {"CanExitVehicle",               lua_CanExitVehicle},
                 {"IsVehicleAimAngleAdjustable",  lua_IsVehicleAimAngleAdjustable},
                 {"HasKey",                       lua_HasKey},

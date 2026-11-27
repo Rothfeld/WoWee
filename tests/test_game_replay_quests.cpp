@@ -933,3 +933,201 @@ TEST_CASE("TBC auto-complete quest (Method 0, icon 4) routes via CMSG_QUESTGIVER
         CHECK(p.readUInt32() == kMedallionQuestId);
     }
 }
+
+TEST_CASE("TBC battlemaster gossip/list/join/close lifecycle restores interaction partner and suppresses false timeout",
+          "[replay][battleground][gossip][facing]") {
+    Session s("tbc");
+    ScopedLua lua(s);
+    wowee::addons::registerSocialLuaAPI(lua.L);
+
+    std::vector<std::string> events;
+    s.handler().setAddonEventCallback(
+        [&](const std::string& name, const std::vector<std::string>&) {
+            events.push_back(name);
+        });
+
+    constexpr uint64_t kWolfSisterMaka = 0xF130004F34011941ull;  // GOSSIP | BATTLEMASTER (0x100001)
+    constexpr uint64_t kJihiPureBm     = 0xF130004EF60117C5ull;  // BATTLEMASTER only (0x100000)
+    constexpr uint64_t kRegistrarNpc   = 0xF130004F00012001ull;
+    constexpr uint64_t kTabardNpc      = 0xF130004F00012002ull;
+
+    s.receive(UpdateObject().tbc().create(
+        Session::kPlayerGuid, wowee::game::ObjectType::PLAYER,
+        {{UF::UNIT_FIELD_HEALTH, 1000}, {UF::UNIT_FIELD_MAXHEALTH, 1000},
+         {UF::UNIT_FIELD_LEVEL, 70}, {UF::UNIT_FIELD_FACTIONTEMPLATE, 1610},
+         {UF::UNIT_FIELD_COMBATREACH, 0x3FC00000u}},  // 1.5f
+        true));
+    s.receive(UpdateObject().tbc().create(
+        kWolfSisterMaka, wowee::game::ObjectType::UNIT,
+        {{UF::UNIT_FIELD_HEALTH, 4000}, {UF::UNIT_FIELD_MAXHEALTH, 4000},
+         {UF::UNIT_NPC_FLAGS, 0x00100001u},
+         {UF::UNIT_FIELD_FACTIONTEMPLATE, 714},
+         {UF::UNIT_FIELD_COMBATREACH, 0x3FC00000u}}));
+    s.receive(UpdateObject().tbc().create(
+        kJihiPureBm, wowee::game::ObjectType::UNIT,
+        {{UF::UNIT_FIELD_HEALTH, 4000}, {UF::UNIT_FIELD_MAXHEALTH, 4000},
+         {UF::UNIT_NPC_FLAGS, 0x00100000u},
+         {UF::UNIT_FIELD_FACTIONTEMPLATE, 1514},
+         {UF::UNIT_FIELD_COMBATREACH, 0x3FC00000u}}));
+    s.handler().setPosition(0.0f, 0.0f, 0.0f);
+
+    auto buildBattlefieldList = [](uint64_t bmGuid, uint32_t bgTypeId) {
+        Packet pkt(wireOpcode(Opcode::SMSG_BATTLEFIELD_LIST));
+        pkt.writeUInt64(bmGuid);
+        pkt.writeUInt32(bgTypeId);
+        pkt.writeUInt8(0);
+        pkt.writeUInt32(1);   // 1 running instance
+        pkt.writeUInt32(14);  // instance #14
+        return pkt;
+    };
+
+    auto buildSingleServiceGossip = [](uint64_t npcGuid, uint8_t icon, const char* text) {
+        Packet gos(wireOpcode(Opcode::SMSG_GOSSIP_MESSAGE));
+        gos.writeUInt64(npcGuid);
+        gos.writeUInt32(7200);
+        gos.writeUInt32(8400);
+        gos.writeUInt32(1);        // 1 option
+        gos.writeUInt32(0);        // id = 0
+        gos.writeUInt8(icon);      // non-zero service icon (9 = battlefield)
+        gos.writeUInt8(0);         // isCoded
+        gos.writeUInt32(0);        // boxMoney
+        gos.writeString(text);
+        gos.writeString("");
+        gos.writeUInt32(0);        // 0 quests
+        return gos;
+    };
+
+    // 1) Gossip + Battlemaster (Wolf-Sister Maka): gossip auto-selects option 0,
+    // server replies with SMSG_BATTLEFIELD_LIST (no SMSG_GOSSIP_COMPLETE).
+    s.receive(buildSingleServiceGossip(kWolfSisterMaka, 9, "I would like to go to the battleground."));
+    REQUIRE(s.handler().isGossipWindowOpen());
+    CHECK(s.handler().getInteractNpcGuid() == kWolfSisterMaka);
+
+    s.handler().selectGossipOption(0);
+    REQUIRE(s.sent().of(Opcode::CMSG_GOSSIP_SELECT_OPTION).size() == 1);
+    REQUIRE(s.handler().isGossipWindowOpen());
+
+    events.clear();
+    s.receive(buildBattlefieldList(kWolfSisterMaka, 1));  // Alterac Valley
+    CHECK_FALSE(s.handler().isGossipWindowOpen());
+    CHECK(s.handler().isBattlefieldWindowOpen());
+    CHECK(s.handler().getActiveBattlemasterGuid() == kWolfSisterMaka);
+    CHECK(s.handler().getInteractNpcGuid() == kWolfSisterMaka);
+    CHECK(std::find(events.begin(), events.end(), "GOSSIP_CLOSED") != events.end());
+    CHECK(std::find(events.begin(), events.end(), "BATTLEFIELDS_SHOW") != events.end());
+
+    // JoinBattlefield + CloseBattlefield (as BattlefieldFrame OnClick + OnHide run):
+    events.clear();
+    REQUIRE(luaL_dostring(lua.L, "JoinBattlefield(0); CloseBattlefield()") == 0);
+    const auto joinPkts = s.sent().of(Opcode::CMSG_BATTLEMASTER_JOIN);
+    REQUIRE(joinPkts.size() == 1);
+    {
+        Packet jp = joinPkts[0];
+        CHECK(jp.readUInt64() == kWolfSisterMaka);
+        CHECK(jp.readUInt32() == 1u);
+    }
+    CHECK_FALSE(s.handler().isBattlefieldWindowOpen());
+    CHECK(s.handler().getActiveBattlemasterGuid() == 0);
+    CHECK(s.handler().getInteractNpcGuid() == 0);
+    CHECK(std::count(events.begin(), events.end(), "BATTLEFIELDS_CLOSED") == 1);
+
+    // Calling CloseBattlefield() again when already closed is idempotent.
+    events.clear();
+    REQUIRE(luaL_dostring(lua.L, "CloseBattlefield()") == 0);
+    CHECK(events.empty());
+
+    // Queue status 1 arrives for Alterac Valley; ShowBattlefieldList(1) sends CMSG_BATTLEFIELD_LIST(1).
+    {
+        Packet st(wireOpcode(Opcode::SMSG_BATTLEFIELD_STATUS));
+        st.writeUInt32(0);        // queueSlot 0
+        st.writeUInt8(0);         // arenaType 0
+        st.writeUInt8(0x0D);
+        st.writeUInt32(1);        // bgTypeId 1 (Alterac Valley)
+        st.writeUInt16(0x1F90);
+        st.writeUInt32(0);        // instanceId 0
+        st.writeUInt8(0);         // isRated 0
+        st.writeUInt32(1);        // STATUS_WAIT_QUEUE
+        st.writeUInt32(60000);    // avgWaitMs
+        st.writeUInt32(1000);     // timeInQueueMs
+        s.receive(st);
+    }
+    REQUIRE(luaL_dostring(lua.L, "ShowBattlefieldList(1)") == 0);
+    const auto bfListReqs = s.sent().of(Opcode::CMSG_BATTLEFIELD_LIST);
+    REQUIRE(bfListReqs.size() == 1);
+    {
+        Packet req = bfListReqs[0];
+        CHECK(req.readUInt32() == 1u);
+    }
+
+    // Remote SMSG_BATTLEFIELD_LIST (battlemasterGuid == playerGuid) sets no NPC facing partner
+    // and stays open when moving far from NPCs.
+    s.receive(buildBattlefieldList(Session::kPlayerGuid, 1));
+    CHECK(s.handler().isBattlefieldWindowOpen());
+    CHECK(s.handler().getActiveBattlemasterGuid() == 0);
+    CHECK(s.handler().getInteractNpcGuid() == 0);
+    s.handler().setPosition(50.0f, 50.0f, 0.0f);
+    wowee::game::GameHandlerTestAccess::closeDistantNpcWindows(s.handler());
+    CHECK(s.handler().isBattlefieldWindowOpen());
+    s.handler().closeBattlefieldWindow(false);
+
+    // 2) Repeat Join Battle while already queued (server sends no reply):
+    // advancing > 5 seconds produces zero UI error and zero "did not answer" chat line.
+    s.handler().setPosition(0.0f, 0.0f, 0.0f);
+    s.receive(buildSingleServiceGossip(kWolfSisterMaka, 9, "I would like to go to the battleground."));
+    s.handler().selectGossipOption(0);
+    s.receive(buildBattlefieldList(kWolfSisterMaka, 1));
+    events.clear();
+    REQUIRE(luaL_dostring(lua.L, "JoinBattlefield(0); CloseBattlefield()") == 0);
+    CHECK(s.handler().getInteractNpcGuid() == 0);
+    REQUIRE(s.handler().getSocialHandler() != nullptr);
+    for (int tick = 0; tick < 20; ++tick) {
+        s.handler().getSocialHandler()->updateLogoutCountdown(0.5f);
+    }
+    CHECK_FALSE(chatMentions(s, "did not answer"));
+    CHECK(std::find(events.begin(), events.end(), "UI_ERROR_MESSAGE") == events.end());
+
+    // 3) Pure NPC_FLAG_BATTLEMASTER (Jihi, no gossip): turns toward player while open,
+    // and auto-closes + clears facing on walk-away past interaction range.
+    s.receive(buildBattlefieldList(kJihiPureBm, 2));  // Warsong Gulch
+    CHECK(s.handler().isBattlefieldWindowOpen());
+    CHECK(s.handler().getInteractNpcGuid() == kJihiPureBm);
+    events.clear();
+    s.handler().setPosition(20.0f, 0.0f, 0.0f);
+    wowee::game::GameHandlerTestAccess::closeDistantNpcWindows(s.handler());
+    CHECK_FALSE(s.handler().isBattlefieldWindowOpen());
+    CHECK(s.handler().getInteractNpcGuid() == 0);
+    CHECK(std::find(events.begin(), events.end(), "BATTLEFIELDS_CLOSED") != events.end());
+
+    // 4) Petition registrar & tabard vendor opened from gossip also clear gossipWindowOpen_.
+    s.handler().setPosition(0.0f, 0.0f, 0.0f);
+    s.receive(buildSingleServiceGossip(kRegistrarNpc, 8, "How do I form a guild?"));
+    REQUIRE(s.handler().isGossipWindowOpen());
+    {
+        Packet pet(wireOpcode(Opcode::SMSG_PETITION_SHOWLIST));
+        pet.writeUInt64(kRegistrarNpc);
+        pet.writeUInt8(1);
+        pet.writeUInt32(1);
+        pet.writeUInt32(5863);  // Guild Charter
+        pet.writeUInt32(16161);
+        pet.writeUInt32(1000);
+        pet.writeUInt32(0);
+        pet.writeUInt32(9);
+        s.receive(pet);
+    }
+    CHECK_FALSE(s.handler().isGossipWindowOpen());
+    CHECK(s.handler().getInteractNpcGuid() == kRegistrarNpc);
+    s.handler().closePetitionVendor();
+    CHECK(s.handler().getInteractNpcGuid() == 0);
+
+    s.receive(buildSingleServiceGossip(kTabardNpc, 6, "I want to create a guild crest."));
+    REQUIRE(s.handler().isGossipWindowOpen());
+    {
+        Packet tab(wireOpcode(Opcode::MSG_TABARDVENDOR_ACTIVATE));
+        tab.writeUInt64(kTabardNpc);
+        s.receive(tab);
+    }
+    CHECK_FALSE(s.handler().isGossipWindowOpen());
+    CHECK(s.handler().getInteractNpcGuid() == kTabardNpc);
+    s.handler().closeTabardCreation();
+    CHECK(s.handler().getInteractNpcGuid() == 0);
+}

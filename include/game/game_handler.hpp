@@ -768,6 +768,9 @@ public:
 
     // Battleground
     bool hasPendingBgInvite() const override;
+    bool isBattlefieldWindowOpen() const;
+    uint64_t getActiveBattlemasterGuid() const;
+    void closeBattlefieldWindow(bool announce = true);
     void acceptBattlefield(uint32_t queueSlot = 0xFFFFFFFF) override;
     void declineBattlefield(uint32_t queueSlot = 0xFFFFFFFF) override;
     void leaveBattlefield();
