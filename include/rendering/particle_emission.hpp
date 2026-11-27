@@ -753,6 +753,40 @@ inline std::pair<uint32_t, bool> decodeParticleTileAndFogMode(float encoded) noe
     return {static_cast<uint32_t>(std::floor(raw + 0.5f)), interiorFog};
 }
 
+/// Resolve whether a server-spawned GameObject M2 instance (and its particles/ribbons)
+/// uses interior WMO `MFOG` (`true`) or outdoor `Light.dbc` fog (`false`).
+/// When `sampleFloorLight` hits an interior WMO floor (`hasCustomRig == true`),
+/// `floorInteriorFog` (`sample->exteriorBlend < 1.0f`) is authoritative so open
+/// outdoor-blended foyers (`exteriorBlend == 1.0f`) keep outdoor fog. When
+/// `sampleFloorLight` finds no floor within `sampleHeight` (`hasCustomRig == false`,
+/// e.g. Ironforge `FORGELAVAA.m2` / `FORGELAVAB.m2` or Molten Core `LavaSteam.m2` /
+/// `LavaParticleSplash.m2` suspended above a deep lava chasm) while `interiorRoomAt`
+/// confirmed `wmoRoomInstance != 0`, preserve interior WMO fog (`true`).
+inline constexpr bool resolveIndoorGameObjectFog(bool floorInteriorFog,
+                                                 bool hasCustomRig,
+                                                 uint32_t wmoRoomInstance) noexcept {
+    return floorInteriorFog || (!hasCustomRig && wmoRoomInstance != 0u);
+}
+
+/// Pack a `[0, 1]` ribbon or geometry-particle vertex alpha and `interiorFog`
+/// into the 9-float ribbon vertex's `aAlpha` slot (`v[6]`) without changing the
+/// 36-byte vertex stride: non-negative `[0, 1]` carries interior-fog vertices,
+/// while `[-2, -1]` (`-clamped - 1.0f`) carries outdoor-fog vertices.
+inline constexpr float encodeRibbonAlphaAndFogMode(float alpha, bool interiorFog) noexcept {
+    const float clamped = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
+    return interiorFog ? clamped : (-clamped - 1.0f);
+}
+
+inline std::pair<float, bool> decodeRibbonAlphaAndFogMode(float encoded) noexcept {
+    const bool interiorFog = (encoded >= 0.0f);
+    const float raw = interiorFog ? encoded : (-encoded - 1.0f);
+    return {std::clamp(raw, 0.0f, 1.0f), interiorFog};
+}
+
+/// Push-constant `blendMode` sentinel for `SpellChainEffects.dbc` `ModAdd`
+/// (`DST_COLOR, ONE`) on `ribbonModAddPipeline_` (`M2Blend` occupies `0..6`).
+inline constexpr uint8_t kRibbonBlendChainModAdd = 7u;
+
 struct ParticleFogTerms {
     float visibility = 1.0f;
     glm::vec3 inscatter{0.0f};
@@ -835,6 +869,64 @@ inline ParticleFragmentEval evaluateParticleFragment(
     }
     if (blendMode == 6) {
         return {.discarded = false, .outColor = glm::vec4(glm::mix(glm::vec3(0.5f), rgb, foggedAlpha), 1.0f)};
+    }
+    return {
+        .discarded = false,
+        .outColor = glm::vec4(rgb * fog.visibility + fog.inscatter, baseAlpha),
+    };
+}
+
+/// Fragment-stage M2Blend + fog evaluation for an M2 ribbon, SpellChainEffects
+/// beam, or weapon trail (mirrors m2_ribbon.frag.glsl):
+/// - M2Blend 0/1/2 (Opaque / AlphaKey / Alpha, pipeline SRC_ALPHA, ONE_MINUS_SRC_ALPHA):
+///   fogs RGB toward the active interior/outdoor fog color (`rgb * visibility + inscatter`)
+///   while keeping `baseAlpha`, so distant alpha ribbons (`Shadowbolt_Missile.m2`,
+///   `Banish_Chest.m2`, `StonesOfBinding.m2`) blend into fog rather than darkening to black.
+/// - M2Blend 3/4 (NoAlphaAdd / Add, pipeline SRC_ALPHA, ONE): attenuates additive
+///   contribution toward black via `outColor = (rgb, foggedAlpha)`.
+/// - M2Blend 5/6 (Mod / Mod2x, pipelines `DST_COLOR, ZERO` / `DST_COLOR, SRC_COLOR`):
+///   fades RGB toward neutral `1.0` / `0.5` by `foggedAlpha` (`ShadowWordFumble_Head.m2`,
+///   `ShadowWordDominate_Chest.m2`, and `SpellChainEffects` Mod chains).
+/// - `kRibbonBlendChainModAdd` (7, pipeline `DST_COLOR, ONE`): scales `rgb` by
+///   `texSample.a * fog.visibility` (`vertexColor` already carries `strip.color * vertAlpha`).
+inline ParticleFragmentEval evaluateRibbonFragment(
+    int blendMode,
+    const glm::vec4& texSample,
+    const glm::vec3& vertexColor,
+    float vertexAlpha,
+    const ParticleFogTerms& fog) noexcept {
+    if (fog.culledPastOutdoorFogEnd || fog.visibility < 0.0f) {
+        return {.discarded = true, .outColor = glm::vec4(0.0f)};
+    }
+    glm::vec4 tex = texSample;
+    if (blendMode == 1 && tex.a < 224.0f / 255.0f) {
+        return {.discarded = true, .outColor = glm::vec4(0.0f)};
+    }
+    if (blendMode == 0 || blendMode == 1 || blendMode == 3) {
+        tex.a = 1.0f;
+    }
+    const float baseAlpha = tex.a * vertexAlpha;
+    const float foggedAlpha = baseAlpha * fog.visibility;
+    const glm::vec3 rgb = glm::vec3(tex) * vertexColor;
+
+    if (blendMode == 5) {
+        if (foggedAlpha < 0.001f) return {.discarded = true, .outColor = glm::vec4(0.0f)};
+        return {.discarded = false, .outColor = glm::vec4(glm::mix(glm::vec3(1.0f), rgb, foggedAlpha), 1.0f)};
+    }
+    if (blendMode == 6) {
+        if (foggedAlpha < 0.001f) return {.discarded = true, .outColor = glm::vec4(0.0f)};
+        return {.discarded = false, .outColor = glm::vec4(glm::mix(glm::vec3(0.5f), rgb, foggedAlpha), 1.0f)};
+    }
+    if (blendMode == static_cast<int>(kRibbonBlendChainModAdd)) {
+        if (foggedAlpha < 0.001f) return {.discarded = true, .outColor = glm::vec4(0.0f)};
+        return {.discarded = false, .outColor = glm::vec4(rgb * (tex.a * fog.visibility), foggedAlpha)};
+    }
+    if (blendMode == 3 || blendMode == 4) {
+        if (foggedAlpha < 0.001f) return {.discarded = true, .outColor = glm::vec4(0.0f)};
+        return {.discarded = false, .outColor = glm::vec4(rgb, foggedAlpha)};
+    }
+    if (baseAlpha < 0.004f) {
+        return {.discarded = true, .outColor = glm::vec4(0.0f)};
     }
     return {
         .discarded = false,

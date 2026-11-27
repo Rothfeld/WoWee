@@ -528,9 +528,15 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
             // could drift.
             if (ribbonPipelineLayout_ == VK_NULL_HANDLE) {
                 VkDescriptorSetLayout ribLayouts[] = {perFrameLayout, particleTexLayout_};
+                VkPushConstantRange pcRange{};
+                pcRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+                pcRange.offset = 0;
+                pcRange.size = sizeof(int);
                 VkPipelineLayoutCreateInfo lci{.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
                 lci.setLayoutCount = 2;
                 lci.pSetLayouts = ribLayouts;
+                lci.pushConstantRangeCount = 1;
+                lci.pPushConstantRanges = &pcRange;
                 vkCreatePipelineLayout(device, &lci, nullptr, &ribbonPipelineLayout_);
             }
 
@@ -563,12 +569,15 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
                     .build(device, vkCtx_->getPipelineCache());
             };
 
+            VkPipelineColorBlendAttachmentState mod2xBlend = modBlend;
+            mod2xBlend.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
             VkPipelineColorBlendAttachmentState modAddBlend = modBlend;
             modAddBlend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
 
             ribbonPipeline_         = buildRibbonPipeline(PipelineBuilder::blendAlpha());
             ribbonAdditivePipeline_ = buildRibbonPipeline(PipelineBuilder::blendAdditive());
             ribbonModPipeline_      = buildRibbonPipeline(modBlend);
+            ribbonMod2xPipeline_    = buildRibbonPipeline(mod2xBlend);
             ribbonModAddPipeline_   = buildRibbonPipeline(modAddBlend);
 
             rendering::VkShaderModule meshFrag;
@@ -1109,6 +1118,7 @@ void M2Renderer::shutdown() {
     destroyPipeline(ribbonPipeline_);
     destroyPipeline(ribbonAdditivePipeline_);
     destroyPipeline(ribbonModPipeline_);
+    destroyPipeline(ribbonMod2xPipeline_);
     destroyPipeline(ribbonModAddPipeline_);
     destroyPipeline(particleMeshPipeline_);
     destroyPipeline(particleMeshAdditivePipeline_);

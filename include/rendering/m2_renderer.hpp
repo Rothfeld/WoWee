@@ -1233,10 +1233,11 @@ private:
     VkPipeline particleMod2xPipeline_ = VK_NULL_HANDLE;    // M2Blend 6
     VkPipelineLayout particlePipelineLayout_ = VK_NULL_HANDLE;
 
-    // Ribbon pipelines (additive + alpha-blend)
-    VkPipeline ribbonPipeline_ = VK_NULL_HANDLE;          // Alpha-blend ribbons
-    VkPipeline ribbonAdditivePipeline_ = VK_NULL_HANDLE;  // Additive ribbons
-    VkPipeline ribbonModPipeline_ = VK_NULL_HANDLE;       // Mod (multiply) ribbons (SpellChainEffects blendMode 4)
+    // Ribbon pipelines (additive + alpha-blend + mod/mod2x)
+    VkPipeline ribbonPipeline_ = VK_NULL_HANDLE;          // Alpha-blend ribbons (M2Blend 0..2)
+    VkPipeline ribbonAdditivePipeline_ = VK_NULL_HANDLE;  // Additive ribbons (M2Blend 3..4)
+    VkPipeline ribbonModPipeline_ = VK_NULL_HANDLE;       // Mod (multiply) ribbons (M2Blend 5 / SpellChainEffects 4)
+    VkPipeline ribbonMod2xPipeline_ = VK_NULL_HANDLE;     // Mod2x (dst*src*2) ribbons (M2Blend 6)
     VkPipeline ribbonModAddPipeline_ = VK_NULL_HANDLE;    // ModAdd (dst*src + dst) ribbons (SpellChainEffects blendMode 6)
     // Geometry-model particles: ribbon vertex layout, triangle lists, M2Blend push constant.
     VkPipeline particleMeshPipeline_ = VK_NULL_HANDLE;

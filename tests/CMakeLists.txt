@@ -504,6 +504,22 @@ wowee_add_test(test_taxi_map_projection
     SOURCES test_taxi_map_projection.cpp
             ${CMAKE_SOURCE_DIR}/src/rendering/world_map/coordinate_projection.cpp)
 
+# -- test_sidedisc6_m2_wood_particles --------------------------
+# Suspended indoor GameObject MFOG resolution (Ironforge FORGELAVAA/B, Molten Core
+# LavaSteam/LavaParticleSplash), M2 ribbon M2Blend 0..6 + interior/outdoor fog, and
+# shipped TBC barrel/lava/ribbon asset invariants.
+add_executable(test_sidedisc6_m2_wood_particles
+    test_sidedisc6_m2_wood_particles.cpp
+    ${CMAKE_SOURCE_DIR}/src/pipeline/m2_loader.cpp
+    ${TEST_COMMON_SOURCES}
+)
+target_include_directories(test_sidedisc6_m2_wood_particles PRIVATE ${TEST_INCLUDE_DIRS})
+target_include_directories(test_sidedisc6_m2_wood_particles SYSTEM PRIVATE ${TEST_SYSTEM_INCLUDE_DIRS})
+target_link_libraries(test_sidedisc6_m2_wood_particles PRIVATE catch2_main)
+wowee_test_link_glm(test_sidedisc6_m2_wood_particles)
+add_test(NAME sidedisc6_m2_wood_particles COMMAND test_sidedisc6_m2_wood_particles)
+register_test_target(test_sidedisc6_m2_wood_particles)
+
 # ── test_inventory_slots ─────────────────────────────────────────
 # Where the bank, its bags and the keyring sit. A wrong slot here moves an
 # item somewhere real that nobody asked for, so the numbers are pinned.

@@ -22,6 +22,7 @@
 #include "rendering/frustum.hpp"
 #include "rendering/render_constants.hpp"
 #include "rendering/m2_view_distance.hpp"
+#include "rendering/particle_emission.hpp"
 #include "pipeline/asset_manager.hpp"
 #include "pipeline/blp_loader.hpp"
 #include "core/logger.hpp"
@@ -507,7 +508,8 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
                 const float sampleHeight = std::max(0.5f * (instance.worldBoundsMax.z - instance.worldBoundsMin.z), 0.5f);
                 const auto res = objectLightQuery_(lightPos, sampleHeight);
                 instance.outdoorShadowed = res.outdoorShadowed;
-                instance.interiorFog = res.interiorFog;
+                instance.interiorFog = resolveIndoorGameObjectFog(
+                    res.interiorFog, res.customRig.has_value(), instance.wmoRoomInstance);
                 instance.customLightRig = res.customRig;
                 if (res.particleLight) {
                     const auto rgb = glm::uvec3(glm::round(glm::clamp(*res.particleLight, 0.0f, 1.0f) * 255.0f));

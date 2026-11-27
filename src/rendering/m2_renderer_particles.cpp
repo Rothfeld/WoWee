@@ -662,7 +662,7 @@ void M2Renderer::renderParticleMeshes(VkCommandBuffer cmd, VkDescriptorSet perFr
                 float* v = dst + written * 9;
                 v[0] = world.x; v[1] = world.y; v[2] = world.z;
                 v[3] = color.r; v[4] = color.g; v[5] = color.b;
-                v[6] = alpha;
+                v[6] = encodeRibbonAlphaAndFogMode(alpha, inst.interiorFog);
                 v[7] = mesh.uvs[index].x; v[8] = mesh.uvs[index].y;
                 ++written;
             }
@@ -785,9 +785,22 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
             const uint16_t blendMode = gpu.ribbonBlendModes.at(ri);
             if (ribbonDrawsBeforeTransparent(blendMode) != before) continue;
 
-            // Select blend pipeline based on material blend mode
-            const bool additive = blendMode >= 3;
-            VkPipeline pipe = additive ? ribbonAdditivePipeline_ : ribbonPipeline_;
+            // Select blend pipeline based on M2Blend mode (0..2 Alpha, 3..4 Additive, 5 Mod, 6 Mod2x)
+            VkPipeline pipe = ribbonPipeline_;
+            switch (particleBlendPipeline(static_cast<uint8_t>(blendMode))) {
+                case ParticleBlendPipeline::Alpha:
+                    pipe = ribbonPipeline_;
+                    break;
+                case ParticleBlendPipeline::Additive:
+                    pipe = ribbonAdditivePipeline_;
+                    break;
+                case ParticleBlendPipeline::Mod:
+                    if (ribbonModPipeline_) pipe = ribbonModPipeline_;
+                    break;
+                case ParticleBlendPipeline::Mod2x:
+                    if (ribbonMod2xPipeline_) pipe = ribbonMod2xPipeline_;
+                    break;
+            }
 
             // M2 material flag 0x01 is Unlit. Lit ribbons (e.g. Spells\ChargeTrail.m2
             // and Spells\InterveneTrail.m2, flags=0x16) are modulated by scene
@@ -824,7 +837,7 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
             // Emit triangle strip: 2 verts per edge (top + bottom)
             auto emitRibbonEdge = [&](const M2Instance::RibbonEdge& e) {
                 assert(written + 2 <= ribbonVertexCapacity_[frame]);
-                float a = e.alpha * inst.fade;
+                float a = encodeRibbonAlphaAndFogMode(e.alpha * inst.fade, inst.interiorFog);
                 float u = ribbonEdgeU(e.age, edgeLifetime);
 
                 // In TBC M2 ribbons, the -heightBelow edge (-localY) carries v=0
@@ -865,7 +878,9 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
 
             uint32_t vertCount = static_cast<uint32_t>(written) - firstVert;
             if (vertCount >= 4) {
-                draws.push_back({.texSet = texSet, .pipeline = pipe, .firstVertex = firstVert, .vertexCount = vertCount});
+                draws.push_back({.texSet = texSet, .pipeline = pipe,
+                                 .firstVertex = firstVert, .vertexCount = vertCount,
+                                 .blendMode = static_cast<uint8_t>(blendMode)});
             } else {
                 // Rollback if too few verts
                 written = firstVert;
@@ -900,12 +915,13 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
             // scale RGB by alpha/pulse fade so fading strands attenuate cleanly to dst.
             const glm::vec3 vertColor = (blendKind == ChainBlendPipeline::ModAdd)
                 ? strip.color * vertAlpha : strip.color;
+            const float encodedAlpha = encodeRibbonAlphaAndFogMode(vertAlpha, true);
             for (int edge = 0; edge < 2; ++edge) {
                 const glm::vec3 v = p + side * (edge == 0 ? halfWidth : -halfWidth);
                 float* out = dst + written * 9;
                 out[0] = v.x; out[1] = v.y; out[2] = v.z;
                 out[3] = vertColor.r; out[4] = vertColor.g; out[5] = vertColor.b;
-                out[6] = vertAlpha;
+                out[6] = encodedAlpha;
                 out[7] = strip.u[i];
                 out[8] = strip.taperEnds
                              ? chainEndTexV(i, strip.spine.size(), edge)
@@ -916,14 +932,27 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
         const uint32_t vertCount = static_cast<uint32_t>(written) - firstVert;
         if (vertCount >= 4) {
             VkPipeline pipe = ribbonAdditivePipeline_;
+            uint8_t ribBlend = 4;
             switch (blendKind) {
-                case ChainBlendPipeline::Alpha: pipe = ribbonPipeline_; break;
-                case ChainBlendPipeline::Mod:   if (ribbonModPipeline_) pipe = ribbonModPipeline_; break;
-                case ChainBlendPipeline::ModAdd: if (ribbonModAddPipeline_) pipe = ribbonModAddPipeline_; break;
-                case ChainBlendPipeline::Add:   break;
+                case ChainBlendPipeline::Alpha:
+                    pipe = ribbonPipeline_;
+                    ribBlend = 2;
+                    break;
+                case ChainBlendPipeline::Mod:
+                    if (ribbonModPipeline_) pipe = ribbonModPipeline_;
+                    ribBlend = 5;
+                    break;
+                case ChainBlendPipeline::ModAdd:
+                    if (ribbonModAddPipeline_) pipe = ribbonModAddPipeline_;
+                    ribBlend = kRibbonBlendChainModAdd;
+                    break;
+                case ChainBlendPipeline::Add:
+                    ribBlend = 4;
+                    break;
             }
             draws.push_back({.texSet = texSet, .pipeline = pipe,
-                             .firstVertex = firstVert, .vertexCount = vertCount});
+                             .firstVertex = firstVert, .vertexCount = vertCount,
+                             .blendMode = ribBlend});
         } else {
             written = firstVert;
         }
@@ -939,24 +968,26 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
                 const uint32_t firstVert = static_cast<uint32_t>(written);
                 for (const auto& edge : strip.edges) {
                     assert(written + 2 <= ribbonVertexCapacity_[frame]);
+                    const float encodedEdgeAlpha = encodeRibbonAlphaAndFogMode(edge.alpha, true);
                     float* out0 = dst + written * 9;
                     out0[0] = edge.base.x; out0[1] = edge.base.y; out0[2] = edge.base.z;
                     out0[3] = strip.color.r; out0[4] = strip.color.g; out0[5] = strip.color.b;
-                    out0[6] = edge.alpha;
+                    out0[6] = encodedEdgeAlpha;
                     out0[7] = 0.5f; out0[8] = 0.5f;
                     ++written;
 
                     float* out1 = dst + written * 9;
                     out1[0] = edge.tip.x; out1[1] = edge.tip.y; out1[2] = edge.tip.z;
                     out1[3] = strip.color.r; out1[4] = strip.color.g; out1[5] = strip.color.b;
-                    out1[6] = edge.alpha;
+                    out1[6] = encodedEdgeAlpha;
                     out1[7] = 0.5f; out1[8] = 0.5f;
                     ++written;
                 }
                 const uint32_t vertCount = static_cast<uint32_t>(written) - firstVert;
                 if (vertCount >= 4) {
                     draws.push_back({.texSet = whiteSet, .pipeline = ribbonPipeline_,
-                                     .firstVertex = firstVert, .vertexCount = vertCount});
+                                     .firstVertex = firstVert, .vertexCount = vertCount,
+                                     .blendMode = 2});
                 } else {
                     written = firstVert;
                 }
@@ -1012,6 +1043,9 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
         }
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                 ribbonPipelineLayout_, 1, 1, &dc.texSet, 0, nullptr);
+        const int blendMode = static_cast<int>(dc.blendMode);
+        vkCmdPushConstants(cmd, ribbonPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0, sizeof(blendMode), &blendMode);
         VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &ribbonVB_[frame], &offset);
         vkCmdDraw(cmd, dc.vertexCount, 1, dc.firstVertex, 0);
