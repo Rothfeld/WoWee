@@ -784,6 +784,7 @@ void EntitySpawner::applyPlayerEquipmentToInstance(uint64_t guid,
 
         bool appendedCustomTabard = false;
         for (int region = 0; region < 8; region++) {
+            if (!pipeline::itemPaintsRegion(inventoryTypes[s], region)) continue;
             std::string texName = displayInfoDbc->getString(
                 static_cast<uint32_t>(recIdx), texRegionFields[region]);
             if (texName.empty()) continue;
@@ -2268,6 +2269,7 @@ void EntitySpawner::applyCharacterAppearanceToCreatureInstance(
             if (recIdx < 0) continue;
             bool appendedCustomTabard = false;
             for (int region = 0; region < 8; ++region) {
+                if (!pipeline::itemPaintsRegion(inventoryTypes[s], region)) continue;
                 const std::string texName = displayInfoDbc->getString(
                     static_cast<uint32_t>(recIdx), texRegionFields[region]);
                 if (texName.empty()) continue;

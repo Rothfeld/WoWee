@@ -57,6 +57,65 @@ inline const char* itemComponentDir(int region) {
     return kDirs[region];
 }
 
+/// The skin-atlas regions a worn item of this InventoryType paints, as a bit
+/// mask over the region numbering above (bit 0 ArmUpper .. bit 7 Foot).
+///
+/// ItemDisplayInfo does not answer this on its own. Over 1,600 TBC items carry
+/// leftover texture names in columns their slot never draws - the art team's
+/// mannequin outfit left in the row. Cowl of Nature's Breath (28803, display
+/// 44896) names a black leather chest, sleeves and bracers; Dreadnaught
+/// Gauntlets (22421) name a whole plate suit; Primalstrike Vest (29525) names
+/// a boot shin. Painting every column put that outfit on whoever tried the
+/// item on.
+///
+/// Measured on native 2.4.3 (build 8606, pair 17, DressUpModel:TryOn on a
+/// naked tauren, _experiments/20261127T232340Z.helmet_preview_wrong/):
+/// - head, neck, shoulders, cloak, rings, trinkets, weapons: nothing
+/// - shirt 2248: ArmUpper, ArmLower, TorsoUpper, TorsoLower (its pants dropped)
+/// - chest 29525 / 29515, robe 23085: shirt's four plus LegUpper and LegLower
+///   (29525's Boot_LL shin is drawn; 29515's Glove_HA and Boot_FO are not)
+/// - belt 22422: LegUpper only (its Chest_TL is dropped)
+/// - legs 12429: LegUpper, LegLower
+/// - boots 21333: LegLower, Foot
+/// - bracers 22423: ArmLower
+/// - gloves 22421: ArmLower, Hand
+/// - tabard: TorsoUpper, TorsoLower (every TBC tabard names only those two)
+///
+/// Raw InventoryType numbers, as the item query sends them: pipeline does not
+/// see game::InvType.
+constexpr uint8_t itemTextureRegionMask(uint8_t inventoryType) {
+    constexpr uint8_t kArmUpper = 1u << 0, kArmLower = 1u << 1, kHand = 1u << 2,
+                      kTorsoUpper = 1u << 3, kTorsoLower = 1u << 4,
+                      kLegUpper = 1u << 5, kLegLower = 1u << 6, kFoot = 1u << 7;
+    switch (inventoryType) {
+        case 4:  return kArmUpper | kArmLower | kTorsoUpper | kTorsoLower;            // shirt
+        case 5:                                                                    // chest
+        case 20: return kArmUpper | kArmLower | kTorsoUpper | kTorsoLower |
+                        kLegUpper | kLegLower;                                     // robe
+        case 6:  return kLegUpper;                                                 // waist
+        case 7:  return kLegUpper | kLegLower;                                     // legs
+        case 8:  return kLegLower | kFoot;                                         // feet
+        case 9:  return kArmLower;                                                 // wrists
+        case 10: return kArmLower | kHand;                                         // hands
+        case 19: return kTorsoUpper | kTorsoLower;                                 // tabard
+        default: return 0;
+    }
+}
+
+/// Whether an item of this InventoryType paints `region` of the skin atlas.
+constexpr bool itemPaintsRegion(uint8_t inventoryType, int region) {
+    return region >= 0 && region < kItemTextureRegionCount &&
+           (itemTextureRegionMask(inventoryType) & (1u << region)) != 0;
+}
+
+/// The InventoryType a CreatureDisplayInfoExtra equipment column stands for:
+/// helm, shoulder, shirt, cuirass, belt, legs, boots, wrist, gloves, tabard,
+/// cape - the column order of the 2.4.3 file.
+constexpr uint8_t npcEquipSlotInventoryType(int eqSlot) {
+    constexpr uint8_t kTypes[11] = {1, 3, 4, 5, 6, 7, 8, 9, 10, 19, 16};
+    return (eqSlot >= 0 && eqSlot < 11) ? kTypes[eqSlot] : 0;
+}
+
 /// The path to one region's art for this wearer, or empty if none of the three
 /// spellings is on disk.
 ///

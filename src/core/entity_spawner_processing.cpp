@@ -718,7 +718,7 @@ void EntitySpawner::processPlayerSpawnQueue() {
 
 std::vector<std::string> EntitySpawner::resolveEquipmentTexturePaths(uint64_t guid,
     const std::array<uint32_t, 19>& displayInfoIds,
-    const std::array<uint8_t, 19>& /*inventoryTypes*/) const {
+    const std::array<uint8_t, 19>& inventoryTypes) const {
     std::vector<std::string> paths;
 
     auto it = onlinePlayerAppearance_.find(guid);
@@ -747,6 +747,7 @@ std::vector<std::string> EntitySpawner::resolveEquipmentTexturePaths(uint64_t gu
         int32_t recIdx = displayInfoDbc->findRecordById(did);
         if (recIdx < 0) continue;
         for (int region = 0; region < 8; region++) {
+            if (!pipeline::itemPaintsRegion(inventoryTypes[s], region)) continue;
             std::string texName = displayInfoDbc->getString(
                 static_cast<uint32_t>(recIdx), texRegionFields[region]);
             if (texName.empty()) continue;

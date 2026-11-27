@@ -299,6 +299,14 @@ wowee_add_test(test_geoset_rules
             ${CMAKE_SOURCE_DIR}/src/pipeline/m2_loader.cpp
             ${TEST_COMMON_SOURCES})
 
+# ── test_item_texture_regions ───────────────────────────────
+# Which skin-atlas regions a worn item paints per InventoryType, against the
+# shipped TBC ItemDisplayInfo.dbc leftover mannequin columns.
+wowee_add_test(test_item_texture_regions
+    SOURCES test_item_texture_regions.cpp
+            ${CMAKE_SOURCE_DIR}/src/pipeline/dbc_loader.cpp
+            ${TEST_COMMON_SOURCES})
+
 # ── test_framexml ───────────────────────────────────────────
 add_executable(test_framexml
     test_framexml.cpp

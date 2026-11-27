@@ -1015,6 +1015,7 @@ bool CharacterPreview::applyEquipment(const std::vector<game::EquipmentItem>& eq
 
         bool appendedCustomTabard = false;
         for (int region = 0; region < 8; region++) {
+            if (!pipeline::itemPaintsRegion(it.inventoryType, region)) continue;
             std::string texName = displayInfoDbc->getString(static_cast<uint32_t>(recIdx), texRegionFields[region]);
             if (texName.empty()) continue;
 

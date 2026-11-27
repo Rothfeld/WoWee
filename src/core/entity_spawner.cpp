@@ -3389,12 +3389,15 @@ void EntitySpawner::applyCreatureDisplayTextures(uint32_t displayId, uint32_t mo
                         // rather than skin, they name no regions to begin with,
                         // and a helm painting a face would be worse than a helm
                         // that does not paint at all.
+                        //
+                        // What a column may paint is the same per-slot rule
+                        // the player paths use (pipeline/item_textures.hpp):
+                        // the items name leftover mannequin art in columns
+                        // their slot never draws, and native 2.4.3 draws
+                        // only the slot's own regions.
                         auto regionAllowedForNpcSlot = [](int eqSlot, int region) -> bool {
-                            (void)region;
-                            switch (eqSlot) {
-                                case 0: case 1: case 10: return false;
-                                default: return true;
-                            }
+                            return pipeline::itemPaintsRegion(
+                                pipeline::npcEquipSlotInventoryType(eqSlot), region);
                         };
 
                         for (int eqSlot = 0; eqSlot < 11; eqSlot++) {
