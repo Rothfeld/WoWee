@@ -765,20 +765,34 @@ void GameHandler::updateTimers(float deltaTime) {
 }
 
 bool GameHandler::isWithinInteractRange(uint64_t guid) const {
-    // Units: 5.5 yards plus both combat reaches, in 3D.
-    // Gameobjects always count as in range.
     if (guid == 0) return true;
     auto ent = getEntityManager().getEntity(guid);
-    auto me = getEntityManager().getEntity(playerGuid);
-    if (!ent || !me || !ent->isUnit() || !me->isUnit()) return true;
-    constexpr float kInteractionDistance = 5.5f;
-    const float range = kInteractionDistance
-        + static_cast<const Unit*>(ent.get())->getCombatReach()
-        + static_cast<const Unit*>(me.get())->getCombatReach();
-    const float dx = ent->getX() - me->getX();
-    const float dy = ent->getY() - me->getY();
-    const float dz = ent->getZ() - me->getZ();
-    return dx * dx + dy * dy + dz * dz <= range * range;
+    if (!ent) return true;
+    if (ent->isUnit()) {
+        const auto* unit = static_cast<const Unit*>(ent.get());
+        if (isUnitCorpseState(unit->getHealth(), unit->getMaxHealth(), unit->getDynamicFlags())) {
+            const auto& cCache = getCreatureInfoCache();
+            const auto cIt = cCache.find(unit->getEntry());
+            const bool interactWhileDead =
+                cIt != cCache.end() && creatureInteractableWhileDead(cIt->second.typeFlags);
+            return interactWhileDead ? unitWithinInteractionReach(*unit)
+                                     : unitWithinLootReach(*unit);
+        }
+        return unitWithinInteractionReach(*unit);
+    }
+    if (ent->getType() == ObjectType::GAMEOBJECT) {
+        const auto* go = static_cast<const GameObject*>(ent.get());
+        if (isPlayerGhost() || gameObjectReactionToPlayer(*go) < 4) return false;
+        const uint16_t flagsField = fieldIndex(UF::GAMEOBJECT_FLAGS);
+        if (flagsField != 0xFFFF && (go->getField(flagsField) & 0x10u) != 0) return false;
+        if (const auto inReach = isGameObjectInRange(guid)) return *inReach;
+        const glm::vec3 offset(go->getX() - movementInfo.x,
+                               go->getY() - movementInfo.y,
+                               go->getZ() - movementInfo.z);
+        constexpr float kDefaultObjectReach = 5.5555553f;
+        return glm::dot(offset, offset) <= kDefaultObjectReach * kDefaultObjectReach;
+    }
+    return true;
 }
 
 std::optional<spellclass::SpellRangeCheck> GameHandler::unitSpellRange(uint32_t spellId,
@@ -1198,126 +1212,173 @@ void GameHandler::updateAreaSpiritHealer(float deltaTime) {
     }
 }
 
-// NPC dialogs share the same lifetime while the player stays within reach.
-void GameHandler::closeDistantNpcWindows() {
-    if (readingGameObjectGuid_ != 0) {
-        const auto object = getEntityManager().getEntity(readingGameObjectGuid_);
-        const float distance = object ? glm::length(glm::vec3(
-            movementInfo.x - object->getX(), movementInfo.y - object->getY(),
-            movementInfo.z - object->getZ())) : 0.0f;
-        // CMaNGOS TEXT interaction distance (GameObject::GetInteractionDistance).
-        if (!object || distance > 5.5555553f) {
-            clearBook();
-            fireAddonEvent("ITEM_TEXT_CLOSED", {});
-        }
-    }
-    auto closeIfUnavailable = [&](bool windowOpen, uint64_t npcGuid, uint32_t requiredNpcFlags,
-                                  auto closeFn, const char* label) {
-        if (!windowOpen || npcGuid == 0) return;
-        auto npc = entityController_->getEntityManager().getEntity(npcGuid);
-        if (!npc) {
-            // Inventory items (HIGHGUID_ITEM = 0x4000, e.g. Blackhand's Command) and
-            // quest-sharing party members (HIGHGUID_PLAYER = 0x0000) need not have a
-            // live world entity. World NPCs and GameObjects that despawn or leave
-            // visibility (e.g. Karazhan Grandmother ForcedDespawn when transforming
-            // into The Big Bad Wolf) must close their open interaction window.
-            const uint16_t hi16 = static_cast<uint16_t>(npcGuid >> 48);
-            if (hi16 != 0x4000u && hi16 != 0x0000u) {
-                closeFn();
-                LOG_WARNING(label, " closed: NPC despawned or left visibility");
-            }
-            return;
-        }
-        // An item that starts a quest (Blackhand's Command) is the giver of its
-        // quest window and has no place in the world; only units and game
-        // objects have a distance to keep. Measuring to its origin closed the
-        // details the moment they opened.
-        const auto type = npc->getType();
-        if (type != ObjectType::UNIT && type != ObjectType::PLAYER &&
-            type != ObjectType::GAMEOBJECT) return;
-        if (type == ObjectType::UNIT) {
-            if (auto unit = std::dynamic_pointer_cast<Unit>(npc)) {
-                if (unit->getMaxHealth() > 0 && unit->getHealth() == 0) {
-                    closeFn();
-                    LOG_WARNING(label, " closed: NPC died");
-                    return;
-                }
-                if (requiredNpcFlags != 0 && (unit->getNpcFlags() & requiredNpcFlags) == 0) {
-                    closeFn();
-                    LOG_WARNING(label, " closed: NPC lost required interaction flag (flags=0x",
-                                std::hex, unit->getNpcFlags(), ", required=0x", requiredNpcFlags,
-                                std::dec, ")");
-                    return;
-                }
-                if (hasUnitFactionReactionContext(unit->getFactionTemplate()) &&
-                    (unit->isHostile() || unitReactionToPlayer(*unit) < 4)) {
-                    closeFn();
-                    LOG_WARNING(label, " closed: NPC is hostile or unfriendly");
-                    return;
-                }
-            }
-        }
-        float dx = movementInfo.x - npc->getX();
-        float dy = movementInfo.y - npc->getY();
-        const float dz = movementInfo.z - npc->getZ();
-        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-        // CMaNGOS interaction range is five yards plus both units' reach.
-        float maxDistance = 5.0f;
-        if (auto unit = std::dynamic_pointer_cast<Unit>(npc))
-            maxDistance += unit->getCombatReach();
-        if (auto player = std::dynamic_pointer_cast<Unit>(
-                entityController_->getEntityManager().getEntity(playerGuid)))
-            maxDistance += player->getCombatReach();
-        if (distance >= maxDistance) {
-            closeFn();
-            // Warning: a window closing by itself is a report waiting to
-            // happen, and the client is the one deciding.
-            LOG_WARNING(label, " closed: ", distance, " yards from the NPC, past ",
-                        maxDistance);
-        }
-    };
+std::array<GameHandler::ActiveInteractionWindow, 17> GameHandler::activeInteractionWindows() const {
     const uint32_t gossipRequiredFlags =
         (questHandler_ && questHandler_->isQuestGreetingOpen())
             ? NPC_FLAG_QUESTGIVER
             : NPC_FLAG_GOSSIP;
     constexpr uint32_t kAnyTrainerFlags = NPC_FLAG_TRAINER | 0x00000020u | 0x00000040u;
-    closeIfUnavailable(isVendorWindowOpen(), getVendorItems().vendorGuid,
-                       NPC_FLAG_ANY_VENDOR | NPC_FLAG_REPAIR,
-                       [this]{ closeVendor(); }, "Vendor");
-    closeIfUnavailable(isGossipWindowOpen(), getCurrentGossip().npcGuid,
-                       gossipRequiredFlags,
-                       [this]{ closeGossip(); }, "Gossip");
-    closeIfUnavailable(isQuestDetailsOpen(), getQuestDetails().npcGuid,
-                       NPC_FLAG_QUESTGIVER | NPC_FLAG_GOSSIP,
-                       [this]{ declineQuest(); }, "Quest details");
-    closeIfUnavailable(isQuestRequestItemsOpen(), getQuestRequestItems().npcGuid,
-                       NPC_FLAG_QUESTGIVER | NPC_FLAG_GOSSIP,
-                       [this]{ closeQuestRequestItems(); }, "Quest progress");
-    closeIfUnavailable(isQuestOfferRewardOpen(), getQuestOfferReward().npcGuid,
-                       NPC_FLAG_QUESTGIVER | NPC_FLAG_GOSSIP,
-                       [this]{ closeQuestOfferReward(); }, "Quest reward");
-    // The movement handler's guid, not a copy of it: the one this class
-    // kept was never assigned, so this asked about guid 0, found no NPC and
-    // returned - the only one of these four windows that stayed open when
-    // the player walked away from it.
-    closeIfUnavailable(isTaxiWindowOpen(),
-                       movementHandler_ ? movementHandler_->getTaxiNpcGuid() : 0,
-                       NPC_FLAG_FLIGHT_MASTER,
-                       [this]{ closeTaxi(); }, "Taxi window");
-    closeIfUnavailable(isTrainerWindowOpen(), getTrainerSpells().trainerGuid,
-                       kAnyTrainerFlags,
-                       [this]{ closeTrainer(); }, "Trainer");
-    closeIfUnavailable(isGuildBankOpen(), getGuildBankerGuid(), 0,
-                       [this]{ closeGuildBank(); }, "Guild bank");
-    closeIfUnavailable(hasPetitionShowlist(), getPetitionNpcGuid(), 0,
-                       [this]{ closePetitionVendor(); }, "Petition registrar");
-    closeIfUnavailable(isTabardDesignerOpen(), getTabardVendorGuid(), 0,
-                       [this]{ closeTabardCreation(); }, "Tabard designer");
-    closeIfUnavailable(isStableWindowOpen(), getStableMasterGuid(), 0,
-                       [this]{ closeStableWindow(); }, "Stable master");
-    closeIfUnavailable(isBattlefieldWindowOpen(), getActiveBattlemasterGuid(),
-                       NPC_FLAG_BATTLEMASTER,
-                       [this]{ closeBattlefieldWindow(true); }, "Battlefield");
+    const uint64_t petitionOwnerGuid = getPetitionInfo().ownerGuid;
+    const bool offeredPetitionOpen =
+        hasPetitionSignaturesUI() && petitionOwnerGuid != 0 && petitionOwnerGuid != playerGuid;
+
+    return {{
+        {InteractionWindowId::Vendor, "Vendor", isVendorWindowOpen(),
+         getVendorItems().vendorGuid, NPC_FLAG_ANY_VENDOR | NPC_FLAG_REPAIR, true},
+        {InteractionWindowId::Trainer, "Trainer", isTrainerWindowOpen(),
+         getTrainerSpells().trainerGuid, kAnyTrainerFlags, true},
+        {InteractionWindowId::Taxi, "Taxi window",
+         movementHandler_ && movementHandler_->isTaxiWindowOpen(),
+         movementHandler_ ? movementHandler_->getTaxiNpcGuid() : 0, NPC_FLAG_FLIGHT_MASTER, true},
+        {InteractionWindowId::Bank, "Bank", isBankOpen(),
+         getBankerGuid(), NPC_FLAG_BANKER, true},
+        {InteractionWindowId::AuctionHouse, "Auction house", isAuctionHouseOpen(),
+         getAuctioneerGuid(), NPC_FLAG_AUCTIONEER, true},
+        {InteractionWindowId::Stable, "Stable master", isStableWindowOpen(),
+         getStableMasterGuid(), 0, true},
+        {InteractionWindowId::Tabard, "Tabard designer", isTabardDesignerOpen(),
+         getTabardVendorGuid(), 0, true},
+        {InteractionWindowId::PetitionRegistrar, "Petition registrar", hasPetitionShowlist(),
+         getPetitionNpcGuid(), 0, true},
+        {InteractionWindowId::Battlefield, "Battlefield", isBattlefieldWindowOpen(),
+         getActiveBattlemasterGuid(), NPC_FLAG_BATTLEMASTER, true},
+        {InteractionWindowId::GuildBank, "Guild bank", isGuildBankOpen(),
+         getGuildBankerGuid(), 0, false},
+        {InteractionWindowId::Mailbox, "Mailbox", isMailboxOpen(),
+         getMailboxGuid(), 0, false},
+        {InteractionWindowId::PetitionSignatures, "Petition signatures", offeredPetitionOpen,
+         petitionOwnerGuid, 0, false},
+        {InteractionWindowId::QuestDetails, "Quest details",
+         questHandler_ && questHandler_->isQuestDetailsOpen(),
+         getQuestDetails().npcGuid, NPC_FLAG_QUESTGIVER | NPC_FLAG_GOSSIP, true},
+        {InteractionWindowId::QuestProgress, "Quest progress", isQuestRequestItemsOpen(),
+         getQuestRequestItems().npcGuid, NPC_FLAG_QUESTGIVER | NPC_FLAG_GOSSIP, true},
+        {InteractionWindowId::QuestReward, "Quest reward", isQuestOfferRewardOpen(),
+         getQuestOfferReward().npcGuid, NPC_FLAG_QUESTGIVER | NPC_FLAG_GOSSIP, true},
+        {InteractionWindowId::Gossip, "Gossip", isGossipWindowOpen(),
+         getCurrentGossip().npcGuid, gossipRequiredFlags, true},
+        {InteractionWindowId::WorldText, "World text", readingGameObjectGuid_ != 0,
+         readingGameObjectGuid_, 0, false},
+    }};
+}
+
+void GameHandler::closeInteractionWindow(InteractionWindowId id) {
+    switch (id) {
+        case InteractionWindowId::Vendor:             closeVendor(); break;
+        case InteractionWindowId::Trainer:            closeTrainer(); break;
+        case InteractionWindowId::Taxi:               closeTaxi(); break;
+        case InteractionWindowId::Bank:               closeBank(); break;
+        case InteractionWindowId::AuctionHouse:       closeAuctionHouse(); break;
+        case InteractionWindowId::Stable:             closeStableWindow(); break;
+        case InteractionWindowId::Tabard:             closeTabardCreation(); break;
+        case InteractionWindowId::PetitionRegistrar:  closePetitionVendor(); break;
+        case InteractionWindowId::Battlefield:        closeBattlefieldWindow(true); break;
+        case InteractionWindowId::GuildBank:          closeGuildBank(); break;
+        case InteractionWindowId::Mailbox:            closeMailbox(); break;
+        case InteractionWindowId::PetitionSignatures: closePetitionSignaturesUI(); break;
+        case InteractionWindowId::QuestDetails:       declineQuest(); break;
+        case InteractionWindowId::QuestProgress:      closeQuestRequestItems(); break;
+        case InteractionWindowId::QuestReward:        closeQuestOfferReward(); break;
+        case InteractionWindowId::Gossip:             closeGossip(); break;
+        case InteractionWindowId::WorldText:
+            clearBook();
+            fireAddonEvent("ITEM_TEXT_CLOSED", {});
+            break;
+    }
+}
+
+// NPC and world-object interaction windows share one session-availability and range law.
+void GameHandler::closeDistantNpcWindows() {
+    for (const auto& win : activeInteractionWindows()) {
+        if (!win.open || win.sourceGuid == 0) continue;
+        auto source = entityController_->getEntityManager().getEntity(win.sourceGuid);
+        if (!source) {
+            // Inventory items (HIGHGUID_ITEM = 0x4000, e.g. Blackhand's Command) and
+            // quest-sharing party members (HIGHGUID_PLAYER = 0x0000) need not have a
+            // live world entity. World NPCs, GameObjects, and offered-petition owners
+            // that despawn or leave visibility must close their open window.
+            const uint16_t hi16 = static_cast<uint16_t>(win.sourceGuid >> 48);
+            if (win.id == InteractionWindowId::PetitionSignatures ||
+                (hi16 != 0x4000u && hi16 != 0x0000u)) {
+                closeInteractionWindow(win.id);
+                LOG_WARNING(win.label, " closed: NPC or object despawned or left visibility");
+            }
+            continue;
+        }
+        const auto type = source->getType();
+        if (type != ObjectType::UNIT && type != ObjectType::PLAYER &&
+            type != ObjectType::GAMEOBJECT) {
+            continue;
+        }
+        const float dx = movementInfo.x - source->getX();
+        const float dy = movementInfo.y - source->getY();
+        const float dz = movementInfo.z - source->getZ();
+        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+
+        if (type == ObjectType::UNIT) {
+            auto unit = std::static_pointer_cast<Unit>(source);
+            const auto& cCache = getCreatureInfoCache();
+            const auto cIt = cCache.find(unit->getEntry());
+            const bool interactWhileDead =
+                cIt != cCache.end() && creatureInteractableWhileDead(cIt->second.typeFlags);
+            if (!interactWhileDead && unit->getMaxHealth() > 0 && unit->getHealth() == 0) {
+                closeInteractionWindow(win.id);
+                LOG_WARNING(win.label, " closed: NPC died");
+                continue;
+            }
+            if (win.requiredNpcFlags != 0 && (unit->getNpcFlags() & win.requiredNpcFlags) == 0) {
+                closeInteractionWindow(win.id);
+                LOG_WARNING(win.label, " closed: NPC lost required interaction flag (flags=0x",
+                            std::hex, unit->getNpcFlags(), ", required=0x", win.requiredNpcFlags,
+                            std::dec, ")");
+                continue;
+            }
+            if (hasUnitFactionReactionContext(unit->getFactionTemplate()) &&
+                (unit->isHostile() || unitReactionToPlayer(*unit) < 4)) {
+                closeInteractionWindow(win.id);
+                LOG_WARNING(win.label, " closed: NPC is hostile or unfriendly");
+                continue;
+            }
+            if (!unitWithinInteractionReach(*unit)) {
+                closeInteractionWindow(win.id);
+                LOG_WARNING(win.label, " closed: ", distance,
+                            " yards from the NPC, past 5.5555553");
+            }
+            continue;
+        }
+
+        if (type == ObjectType::GAMEOBJECT) {
+            auto go = std::static_pointer_cast<GameObject>(source);
+            const uint16_t flagsField = fieldIndex(UF::GAMEOBJECT_FLAGS);
+            if (isPlayerGhost() || gameObjectReactionToPlayer(*go) < 4 ||
+                (flagsField != 0xFFFF && (go->getField(flagsField) & 0x10u) != 0)) {
+                closeInteractionWindow(win.id);
+                LOG_WARNING(win.label, " closed: game object unavailable");
+                continue;
+            }
+            const auto inReach = isGameObjectInRange(win.sourceGuid);
+            constexpr float kDefaultObjectReach = 5.5555553f;
+            if (inReach ? !*inReach : (distance > kDefaultObjectReach)) {
+                closeInteractionWindow(win.id);
+                LOG_WARNING(win.label, " closed: ", distance, " yards from the game object");
+            }
+            continue;
+        }
+
+        // ObjectType::PLAYER: party quest share (CMSG_PUSHQUESTTOPARTY) allows 10 yards,
+        // while player-offered petition signing uses standard 5-yard interaction range.
+        float maxPlayerDistance = (win.id == InteractionWindowId::QuestDetails) ? 10.0f : 5.0f;
+        if (auto peer = std::dynamic_pointer_cast<Unit>(source))
+            maxPlayerDistance += peer->getCombatReach();
+        if (auto self = std::dynamic_pointer_cast<Unit>(
+                entityController_->getEntityManager().getEntity(playerGuid)))
+            maxPlayerDistance += self->getCombatReach();
+        if (distance >= maxPlayerDistance) {
+            closeInteractionWindow(win.id);
+            LOG_WARNING(win.label, " closed: ", distance, " yards from player, past ",
+                        maxPlayerDistance);
+        }
+    }
 }
 
 // ============================================================
@@ -5372,6 +5433,10 @@ const GameHandler::PetitionInfo& GameHandler::getPetitionInfo() const {
 
 void GameHandler::clearPetitionSignaturesUI() {
     if (socialHandler_) socialHandler_->clearPetitionSignaturesUI();
+}
+
+void GameHandler::closePetitionSignaturesUI() {
+    if (socialHandler_) socialHandler_->closePetitionSignaturesUI();
 }
 
 const GameHandler::PetitionInfo* GameHandler::queryPetitionItem(uint64_t itemGuid) {

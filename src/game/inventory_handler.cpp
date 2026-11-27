@@ -3409,10 +3409,13 @@ void InventoryHandler::trainSpell(uint32_t spellId) {
 }
 
 void InventoryHandler::closeTrainer() {
+    const bool wasOpen = trainerWindowOpen_;
     trainerWindowOpen_ = false;
-    if (owner_.addonEventCallbackRef()) owner_.addonEventCallbackRef()("TRAINER_CLOSED", {});
     currentTrainerList_ = TrainerListData{};
     trainerTabs_.clear();
+    if (wasOpen && owner_.addonEventCallbackRef()) {
+        owner_.addonEventCallbackRef()("TRAINER_CLOSED", {});
+    }
 }
 
 void InventoryHandler::categorizeTrainerSpells() {
@@ -3577,10 +3580,12 @@ void InventoryHandler::selectDefaultStationery() {
 }
 
 void InventoryHandler::closeMailbox() {
+    const bool wasOpen = mailboxOpen_;
     mailboxOpen_ = false;
     mailboxGuid_ = 0;
     showMailCompose_ = false;
     clearMailAttachments();
+    if (!wasOpen) return;
     if (owner_.addonEventCallbackRef()) owner_.addonEventCallbackRef()("MAIL_CLOSED", {});
     queryNextMailTime();
 }
@@ -4093,13 +4098,17 @@ void InventoryHandler::openBank(uint64_t guid) {
         effectiveBankSlots_ = 28;
         effectiveBankBagSlots_ = 7;
     }
+    owner_.closeGossip();
     if (owner_.addonEventCallbackRef()) owner_.addonEventCallbackRef()("BANKFRAME_OPENED", {});
 }
 
 void InventoryHandler::closeBank() {
+    const bool wasOpen = bankOpen_;
     bankOpen_ = false;
     bankerGuid_ = 0;
-    if (owner_.addonEventCallbackRef()) owner_.addonEventCallbackRef()("BANKFRAME_CLOSED", {});
+    if (wasOpen && owner_.addonEventCallbackRef()) {
+        owner_.addonEventCallbackRef()("BANKFRAME_CLOSED", {});
+    }
 }
 
 void InventoryHandler::buyBankSlot() {
@@ -4209,9 +4218,12 @@ void InventoryHandler::openGuildBank(uint64_t guid) {
 }
 
 void InventoryHandler::closeGuildBank() {
+    const bool wasOpen = guildBankOpen_;
     guildBankOpen_ = false;
     guildBankerGuid_ = 0;
-    if (owner_.addonEventCallbackRef()) owner_.addonEventCallbackRef()("GUILDBANKFRAME_CLOSED", {});
+    if (wasOpen && owner_.addonEventCallbackRef()) {
+        owner_.addonEventCallbackRef()("GUILDBANKFRAME_CLOSED", {});
+    }
 }
 
 void InventoryHandler::queryGuildBankTab(uint8_t tabId) {
@@ -4372,13 +4384,17 @@ void InventoryHandler::openAuctionHouse(uint64_t guid) {
     auctioneerGuid_ = guid;
     auctionOpen_ = true;
     auctionActiveTab_ = 0;
+    owner_.closeGossip();
     if (owner_.addonEventCallbackRef()) owner_.addonEventCallbackRef()("AUCTION_HOUSE_SHOW", {});
 }
 
 void InventoryHandler::closeAuctionHouse() {
+    const bool wasOpen = auctionOpen_;
     auctionOpen_ = false;
     auctioneerGuid_ = 0;
-    if (owner_.addonEventCallbackRef()) owner_.addonEventCallbackRef()("AUCTION_HOUSE_CLOSED", {});
+    if (wasOpen && owner_.addonEventCallbackRef()) {
+        owner_.addonEventCallbackRef()("AUCTION_HOUSE_CLOSED", {});
+    }
 }
 
 void InventoryHandler::auctionSearch(const std::string& name, uint8_t levelMin, uint8_t levelMax,

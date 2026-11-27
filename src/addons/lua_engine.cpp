@@ -9960,16 +9960,15 @@ void LuaEngine::registerCoreAPI() {
         "end)\n"
         "destroyFrame:Hide()\n");
 
-    // The pet's talent reset, which staticpopup.lua declares nothing for. The
-    // server asks with SMSG_PET_UNLEARN_CONFIRM and the cost; the answer goes
-    // back through ConfirmPetUnlearn and CancelPetUnlearn. Written when shown,
-    // for the reason the disenchant prompt is: staticpopup.lua assigns
-    // StaticPopupDialogs after this runs.
+    // WotLK 3.3.5a removed CONFIRM_PET_UNLEARN from StaticPopup.lua and UIParent.lua;
+    // TBC 2.4.3 already defines StaticPopupDialogs["CONFIRM_PET_UNLEARN"] (with
+    // OnUpdate -> CheckPetUntrainerDist) and handles CONFIRM_PET_UNLEARN in UIParent.
     bootstrap(
         "local petUnlearnFrame = CreateFrame('Frame', '__WoweePetUnlearnConfirm')\n"
         "petUnlearnFrame:RegisterEvent('CONFIRM_PET_UNLEARN')\n"
         "petUnlearnFrame:SetScript('OnEvent', function(self, event, cost)\n"
         "    if not StaticPopupDialogs or not StaticPopup_Show then return end\n"
+        "    if StaticPopupDialogs['CONFIRM_PET_UNLEARN'] then return end\n"
         "    StaticPopupDialogs['CONFIRM_PET_UNLEARN'] = {\n"
         "        text = 'Reset your pet\\'s talents? All pet talent points will be refunded.',\n"
         "        button1 = ACCEPT or 'Accept', button2 = CANCEL or 'Cancel',\n"

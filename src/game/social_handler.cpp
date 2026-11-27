@@ -1943,6 +1943,14 @@ void SocialHandler::clearPetitionSignaturesUI() {
     }
 }
 
+void SocialHandler::closePetitionSignaturesUI() {
+    if (!petitionInfo_.showUI) return;
+    clearPetitionSignaturesUI();
+    if (owner_.addonEventCallbackRef()) {
+        owner_.addonEventCallbackRef()("PETITION_CLOSED", {});
+    }
+}
+
 void SocialHandler::closeTabardCreation() {
     if (!tabardDesignerOpen_) return;
     tabardDesignerOpen_ = false;

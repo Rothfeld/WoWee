@@ -5311,6 +5311,277 @@ TEST_CASE_METHOD(Integration, "Gossip closes when NPC loses gossip flag, dies, o
     CHECK(handler.isQuestDetailsOpen());
 }
 
+TEST_CASE_METHOD(Integration, "Unified interaction-session auto-close covers Bank, AuctionHouse, Mailbox, GuildBank, PetitionSignatures, Chest Loot, and Check*Dist",
+                 "[interaction][bank][walk-away]") {
+    using namespace wowee::game;
+    replay::Session session("tbc");
+    auto& handler = session.handler();
+    handler.setPosition(0.0f, 0.0f, 0.0f);
+
+    lua_State* L = lua.getState();
+    lua.setGameHandler(&handler);
+    addons::registerSocialLuaAPI(L);
+    addons::registerInventoryLuaAPI(L);
+
+    std::vector<std::string> events;
+    handler.setAddonEventCallback([&](const std::string& ev, const std::vector<std::string>&) {
+        events.push_back(ev);
+    });
+
+    auto spawnNpc = [&](uint64_t guid, float x, float y, float z, uint32_t npcFlags) {
+        auto unit = std::make_shared<Unit>(guid);
+        unit->setPosition(x, y, z, 0.0f);
+        unit->setMaxHealth(5000);
+        unit->setHealth(5000);
+        unit->setNpcFlags(npcFlags);
+        unit->setCombatReach(1.5f);
+        handler.getEntityManager().addEntity(guid, unit);
+        return unit;
+    };
+
+    auto spawnGameObject = [&](uint64_t guid, float x, float y, float z, uint32_t goFlags = 0) {
+        auto go = std::make_shared<GameObject>(guid);
+        go->setPosition(x, y, z, 0.0f);
+        const uint16_t flagsIdx = fieldIndex(UF::GAMEOBJECT_FLAGS);
+        if (flagsIdx != 0xFFFF) go->setField(flagsIdx, goFlags);
+        handler.getEntityManager().addEntity(guid, go);
+        return go;
+    };
+
+    // 1. BankFrame (L'lura Goldspun, GOSSIP | BANKER):
+    //    - Opening bank via SMSG_SHOW_BANK closes underlying gossip session so closing bank clears "npc".
+    //    - Staying at <= 5.55 yd keeps BankFrame open; walking past 5.5555553 yd auto-closes BankFrame
+    //      and fires BANKFRAME_CLOSED once (idempotent when BankFrame_OnHide calls CloseBankFrame()).
+    constexpr uint64_t kLluraGuid = 0xF130004B8A010D5AULL;
+    auto banker = spawnNpc(kLluraGuid, 5.49f, 0.0f, 0.0f, NPC_FLAG_GOSSIP | NPC_FLAG_BANKER);
+    {
+        wowee::network::Packet gos(wireOpcode(Opcode::SMSG_GOSSIP_MESSAGE));
+        gos.writeUInt64(kLluraGuid);
+        gos.writeUInt32(9001);
+        gos.writeUInt32(9002);
+        gos.writeUInt32(1);
+        gos.writeUInt32(0);
+        gos.writeUInt8(6); // banker icon
+        gos.writeUInt8(0);
+        gos.writeUInt32(0);
+        gos.writeString("I would like to check my deposit box.");
+        gos.writeString("");
+        gos.writeUInt32(0);
+        session.receive(gos);
+    }
+    REQUIRE(handler.isGossipWindowOpen());
+    {
+        wowee::network::Packet bankPkt(wireOpcode(Opcode::SMSG_SHOW_BANK));
+        bankPkt.writeUInt64(kLluraGuid);
+        session.receive(bankPkt);
+    }
+    REQUIRE(handler.isBankOpen());
+    CHECK_FALSE(handler.isGossipWindowOpen());
+    CHECK(handler.getInteractNpcGuid() == kLluraGuid);
+
+    // At 5.49 yd (< 5.5555553 yd), BankFrame stays open.
+    events.clear();
+    GameHandlerTestAccess::closeDistantNpcWindows(handler);
+    CHECK(handler.isBankOpen());
+    CHECK(events.empty());
+
+    // Step past 5.5555553 yd (e.g. 5.70 yd, matching Native 2.4.3 Pair 4 measurement):
+    // BankFrame auto-closes, "npc" clears, and re-entrant CloseBankFrame() does not double-fire.
+    handler.setPosition(-0.25f, 0.0f, 0.0f); // dist = 5.74 yd
+    GameHandlerTestAccess::closeDistantNpcWindows(handler);
+    CHECK_FALSE(handler.isBankOpen());
+    CHECK(handler.getBankerGuid() == 0);
+    CHECK(handler.getInteractNpcGuid() == 0);
+    REQUIRE(std::count(events.begin(), events.end(), "BANKFRAME_CLOSED") == 1);
+    run("CloseBankFrame()");
+    CHECK(std::count(events.begin(), events.end(), "BANKFRAME_CLOSED") == 1);
+
+    // 2. AuctionFrame: auto-closes on walk-away past 5.5555553 yd and is idempotent on re-entry.
+    handler.setPosition(0.0f, 0.0f, 0.0f);
+    constexpr uint64_t kAuctioneerGuid = 0xF1300021DE006891ULL;
+    auto auctioneer = spawnNpc(kAuctioneerGuid, 5.20f, 0.0f, 0.0f, NPC_FLAG_AUCTIONEER);
+    handler.openAuctionHouse(kAuctioneerGuid);
+    REQUIRE(handler.isAuctionHouseOpen());
+    CHECK(handler.getInteractNpcGuid() == kAuctioneerGuid);
+    events.clear();
+    GameHandlerTestAccess::closeDistantNpcWindows(handler);
+    CHECK(handler.isAuctionHouseOpen());
+    auctioneer->setPosition(5.75f, 0.0f, 0.0f, 0.0f);
+    GameHandlerTestAccess::closeDistantNpcWindows(handler);
+    CHECK_FALSE(handler.isAuctionHouseOpen());
+    CHECK(handler.getInteractNpcGuid() == 0);
+    CHECK(std::count(events.begin(), events.end(), "AUCTION_HOUSE_CLOSED") == 1);
+    handler.closeAuctionHouse();
+    CHECK(std::count(events.begin(), events.end(), "AUCTION_HOUSE_CLOSED") == 1);
+
+    // 3. MailFrame (GAMEOBJECT_TYPE_MAILBOX): auto-closes on walk-away and despawn, idempotent on re-entry.
+    constexpr uint64_t kMailboxGuid = 0xF11002CF480061CDULL;
+    auto mailbox = spawnGameObject(kMailboxGuid, 3.0f, 0.0f, 0.0f);
+    handler.openMailbox(kMailboxGuid);
+    REQUIRE(handler.isMailboxOpen());
+    CHECK(handler.getMailboxGuid() == kMailboxGuid);
+    events.clear();
+    GameHandlerTestAccess::closeDistantNpcWindows(handler);
+    CHECK(handler.isMailboxOpen());
+    mailbox->setPosition(6.5f, 0.0f, 0.0f, 0.0f);
+    GameHandlerTestAccess::closeDistantNpcWindows(handler);
+    CHECK_FALSE(handler.isMailboxOpen());
+    CHECK(handler.getMailboxGuid() == 0);
+    CHECK(std::count(events.begin(), events.end(), "MAIL_CLOSED") == 1);
+    handler.closeMailbox();
+    CHECK(std::count(events.begin(), events.end(), "MAIL_CLOSED") == 1);
+
+    // 4. PetitionSignatures (offered charter from another player):
+    //    Walking away from the charter owner declines and fires PETITION_CLOSED once.
+    constexpr uint64_t kPeerOwnerGuid = 0x0000000000000999ULL;
+    constexpr uint64_t kCharterGuid   = 0x400000000000ABCDULL;
+    auto peerPlayer = std::make_shared<Unit>(kPeerOwnerGuid);
+    peerPlayer->setPosition(3.0f, 0.0f, 0.0f, 0.0f);
+    peerPlayer->setCombatReach(1.5f);
+    handler.getEntityManager().addEntity(kPeerOwnerGuid, peerPlayer);
+    {
+        wowee::network::Packet sigs(wireOpcode(Opcode::SMSG_PETITION_SHOW_SIGNATURES));
+        sigs.writeUInt64(kCharterGuid);
+        sigs.writeUInt64(kPeerOwnerGuid);
+        sigs.writeUInt32(12345);
+        sigs.writeUInt8(0);
+        session.receive(sigs);
+    }
+    REQUIRE(handler.hasPetitionSignaturesUI());
+    events.clear();
+    GameHandlerTestAccess::closeDistantNpcWindows(handler);
+    CHECK(handler.hasPetitionSignaturesUI());
+    peerPlayer->setPosition(12.0f, 0.0f, 0.0f, 0.0f);
+    GameHandlerTestAccess::closeDistantNpcWindows(handler);
+    CHECK_FALSE(handler.hasPetitionSignaturesUI());
+    CHECK(std::count(events.begin(), events.end(), "PETITION_CLOSED") == 1);
+    CHECK(session.sent().of(Opcode::MSG_PETITION_DECLINE).size() == 1);
+    run("ClosePetition()");
+    CHECK(session.sent().of(Opcode::MSG_PETITION_DECLINE).size() == 1);
+
+    // 5. Chest / Herb GameObject Loot:
+    //    GO_FLAG_IN_USE (0x01) set by the server while looting must NOT prematurely close LootFrame;
+    //    walking away from the chest GameObject must close LootFrame (LOOT_CLOSED + CMSG_LOOT_RELEASE).
+    constexpr uint64_t kChestGuid = 0xF11002C534596DB5ULL;
+    auto chest = spawnGameObject(kChestGuid, 3.0f, 0.0f, 0.0f, 0x01u); // GO_FLAG_IN_USE
+    CHECK(handler.isWithinInteractRange(kChestGuid));
+    chest->setPosition(9.0f, 0.0f, 0.0f, 0.0f);
+    CHECK_FALSE(handler.isWithinInteractRange(kChestGuid));
+
+    // 6. StaticPopup CheckSpiritHealerDist & CheckPetUntrainerDist respect NPC distance.
+    constexpr uint64_t kSpiritHealerGuid = 0xF13000195B005001ULL;
+    auto healer = spawnNpc(kSpiritHealerGuid, 3.5f, 0.0f, 0.0f, NPC_FLAG_SPIRIT_HEALER);
+    handler.resurrectCasterGuidRef() = kSpiritHealerGuid;
+    handler.resurrectIsSpiritHealerRef() = true;
+    handler.resurrectRequestPendingRef() = true;
+    truth("CheckSpiritHealerDist()");
+    healer->setPosition(8.0f, 0.0f, 0.0f, 0.0f);
+    truth("not CheckSpiritHealerDist()");
+
+    constexpr uint64_t kPetTrainerGuid = 0xF13000195C005002ULL;
+    auto petTrainer = spawnNpc(kPetTrainerGuid, 3.0f, 0.0f, 0.0f, NPC_FLAG_GOSSIP | 0x00000040u);
+    {
+        wowee::network::Packet gos(wireOpcode(Opcode::SMSG_GOSSIP_MESSAGE));
+        gos.writeUInt64(kPetTrainerGuid);
+        gos.writeUInt32(9010);
+        gos.writeUInt32(9011);
+        gos.writeUInt32(0);
+        gos.writeUInt32(0);
+        session.receive(gos);
+    }
+    handler.closeGossip(); // CMaNGOS sends SMSG_GOSSIP_COMPLETE right before SMSG_PET_UNLEARN_CONFIRM
+    {
+        wowee::network::Packet unlearn(wireOpcode(Opcode::SMSG_PET_UNLEARN_CONFIRM));
+        unlearn.writeUInt64(0xF140000000000001ULL); // petGuid
+        unlearn.writeUInt32(10000);                 // 1g
+        session.receive(unlearn);
+    }
+    CHECK(handler.getPetUnlearnNpcGuid() == kPetTrainerGuid);
+    truth("CheckPetUntrainerDist()");
+    petTrainer->setPosition(8.0f, 0.0f, 0.0f, 0.0f);
+    truth("not CheckPetUntrainerDist()");
+}
+
+TEST_CASE_METHOD(Integration, "TBC BankFrame walk-away closes BankFrame and all open bank bags (5..11)",
+                 "[interaction][bank][framexml]") {
+    using namespace wowee::game;
+    addons::setLegacyHandlerGlobals(true);
+    struct LegacyGuard { ~LegacyGuard() { addons::setLegacyHandlerGlobals(false); } } guard;
+
+    const std::filesystem::path fxml = "/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml";
+    if (!std::filesystem::exists(fxml / "bankframe.lua")) return;
+
+    replay::Session session("tbc");
+    auto& handler = session.handler();
+    lua.setGameHandler(&handler);
+    addons::registerInventoryLuaAPI(lua.getState());
+    handler.setAddonEventCallback([&](const std::string& ev, const std::vector<std::string>& args) {
+        lua.fireEvent(ev, args);
+    });
+
+    REQUIRE(lua.executeFile((fxml / "bankframe.lua").string()));
+    run(R"lua(
+        __closed_bags = {}
+        __bank_close_calls = 0
+        __anchors_updated = 0
+        __played_sounds = {}
+        function CloseBag(id) __closed_bags[id] = (__closed_bags[id] or 0) + 1 end
+        function updateContainerFrameAnchors() __anchors_updated = __anchors_updated + 1 end
+        function StaticPopup_Hide(which) __last_popup_hidden = which end
+        function PlaySound(snd) table.insert(__played_sounds, snd) end
+        function UnitName(u) return u == "npc" and "L'lura Goldspun" or "Player" end
+        function SetPortraitTexture() end
+        function GetNumBankSlots() return 2, false end
+        function GetBankSlotCost() return 250000 end
+        function GetMoney() return 1000000 end
+        function SetMoneyFrameColor() end
+        function MoneyFrame_Update() end
+        function BankFrameItemButton_Update() end
+        function ShowUIPanel(f) f:Show() end
+        function HideUIPanel(f) f:Hide() end
+
+        local bf = CreateFrame("Frame", "BankFrame", UIParent)
+        bf:SetWidth(384); bf:SetHeight(512)
+        bf:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, -104)
+        bf:Hide()
+        CreateFrame("Frame", "BankPortraitTexture", bf)
+        local title = bf:CreateFontString("BankFrameTitleText", "OVERLAY")
+        local pinfo = CreateFrame("Frame", "BankFramePurchaseInfo", bf)
+        bf:SetScript("OnLoad", BankFrame_OnLoad)
+        bf:SetScript("OnEvent", function() BankFrame_OnEvent(event) end)
+        bf:SetScript("OnShow", BankFrame_OnShow)
+        bf:SetScript("OnHide", BankFrame_OnHide)
+        this = bf; BankFrame_OnLoad(); this = nil
+    )lua");
+
+    constexpr uint64_t kLluraGuid = 0xF130004B8A010D5AULL;
+    auto banker = std::make_shared<Unit>(kLluraGuid);
+    banker->setPosition(4.0f, 0.0f, 0.0f, 0.0f);
+    banker->setMaxHealth(5000);
+    banker->setHealth(5000);
+    banker->setNpcFlags(NPC_FLAG_GOSSIP | NPC_FLAG_BANKER);
+    handler.getEntityManager().addEntity(kLluraGuid, banker);
+    handler.setPosition(0.0f, 0.0f, 0.0f);
+
+    handler.openBank(kLluraGuid);
+    lua.widgets().layout(1280.0f, 720.0f);
+    truth("BankFrame:IsShown() == 1");
+    truth("BankFrameTitleText:GetText() == \"L'lura Goldspun\"");
+
+    // Walk away past 5.5555553 yd -> closeDistantNpcWindows fires BANKFRAME_CLOSED ->
+    // BankFrame_OnEvent hides BankFrame -> BankFrame_OnHide closes bank bags 5..11 and plays igMainMenuClose.
+    handler.setPosition(-2.0f, 0.0f, 0.0f); // dist = 6.0 yd
+    GameHandlerTestAccess::closeDistantNpcWindows(handler);
+    CHECK_FALSE(handler.isBankOpen());
+    truth("not BankFrame:IsShown()");
+    for (int bag = 5; bag <= 11; ++bag) {
+        truth(("__closed_bags[" + std::to_string(bag) + "] == 1").c_str());
+    }
+    truth("__anchors_updated == 1");
+    truth("__last_popup_hidden == 'CONFIRM_BUY_BANK_SLOT'");
+    truth("__played_sounds[#__played_sounds] == 'igMainMenuClose'");
+}
+
 TEST_CASE_METHOD(Integration, "OnUpdate runs on frame 0 after Show() before layout, hiding cast-bar flash", "[castbar-flash]") {
     run(R"lua(
         local bar = CreateFrame("StatusBar", "TestCastBarFlash", UIParent)

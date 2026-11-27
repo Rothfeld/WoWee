@@ -1353,6 +1353,9 @@ void SpellHandler::registerOpcodes(DispatchTable& table) {
         if (packet.hasRemaining(12)) {
             packet.readUInt64();   // the pet's guid; the cost is what is asked for
             petUnlearnCost_ = packet.readUInt32();
+            const uint64_t activeGossipNpc = owner_.getCurrentGossip().npcGuid;
+            petUnlearnNpcGuid_ = activeGossipNpc != 0 ? activeGossipNpc
+                                                      : owner_.getLastClosedGossipNpcGuid();
             petUnlearnPending_ = true;
             owner_.fireAddonEvent("CONFIRM_PET_UNLEARN", {std::to_string(petUnlearnCost_)});
         }
@@ -3016,6 +3019,7 @@ void SpellHandler::confirmPetUnlearn() {
     network::Packet pkt(wireOpcode(Opcode::CMSG_PET_UNLEARN_TALENTS));
     owner_.getSocket()->send(pkt);
     LOG_INFO("confirmPetUnlearn: sent CMSG_PET_UNLEARN_TALENTS");
+    petUnlearnNpcGuid_ = 0;
     petUnlearnCost_ = 0;
 }
 

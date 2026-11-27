@@ -365,6 +365,40 @@ public:
     /// player walks out of range, which is the only thing these answer.
     uint64_t getBinderGuid() const { return binderGuid_; }
     uint64_t getTalentWipeNpcGuid() const;
+    uint64_t getPetUnlearnNpcGuid() const;
+    uint64_t getLastClosedGossipNpcGuid() const { return lastClosedGossipNpcGuid_; }
+
+    enum class InteractionWindowId : uint8_t {
+        Vendor,
+        Trainer,
+        Taxi,
+        Bank,
+        AuctionHouse,
+        Stable,
+        Tabard,
+        PetitionRegistrar,
+        Battlefield,
+        GuildBank,
+        Mailbox,
+        PetitionSignatures,
+        QuestDetails,
+        QuestProgress,
+        QuestReward,
+        Gossip,
+        WorldText,
+    };
+
+    struct ActiveInteractionWindow {
+        InteractionWindowId id = InteractionWindowId::Gossip;
+        const char* label = "";
+        bool open = false;
+        uint64_t sourceGuid = 0;
+        uint32_t requiredNpcFlags = 0;
+        bool exposesNpcToken = false;
+    };
+
+    [[nodiscard]] std::array<ActiveInteractionWindow, 17> activeInteractionWindows() const;
+    void closeInteractionWindow(InteractionWindowId id);
 
     /// What another player is visibly wearing, by ItemDisplayInfo id and
     /// inventory type, indexed by equipment slot. False when nothing is known
@@ -1030,6 +1064,7 @@ public:
     const PetitionInfo* queryPetitionItem(uint64_t itemGuid);
     bool hasPetitionSignaturesUI() const;
     void clearPetitionSignaturesUI();
+    void closePetitionSignaturesUI();
     void signPetition(uint64_t petitionGuid);
     void turnInPetition(uint64_t petitionGuid);
     void turnInArenaPetition(uint64_t petitionGuid, uint32_t backgroundColor,
@@ -2641,7 +2676,7 @@ public:
 
     // NPC Gossip
     void interactWithNpc(uint64_t guid);
-    std::optional<bool> isGameObjectInRange(uint64_t guid);
+    std::optional<bool> isGameObjectInRange(uint64_t guid) const;
     /// Whether the player carries a spell's tool: item `id` (Totem0/1), or
     /// with `category` an item serving as TotemCategory.dbc row `id`. nullopt
     /// while a carried item's details are still being asked for.
@@ -3989,6 +4024,7 @@ public:
     void acceptSockets();
 
     bool isMailboxOpen() const;
+    uint64_t getMailboxGuid() const;
     const std::vector<MailMessage>& getMailInbox() const;
     std::string getMailDisplaySubject(const MailMessage& mail);
     int getSelectedMailIndex() const;
@@ -5368,6 +5404,7 @@ private:
     /// The innkeeper that asked "make this your home?". SMSG_BINDER_CONFIRM
     /// names it and the answer has to go back to the same one.
     uint64_t binderGuid_ = 0;
+    uint64_t lastClosedGossipNpcGuid_ = 0;
     bool onlineEquipDirty_ = false;
     std::array<uint32_t, 19> lastEquipDisplayIds_{};
 

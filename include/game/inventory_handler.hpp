@@ -380,6 +380,7 @@ public:
         [[nodiscard]] bool occupied() const { return itemGuid != 0; }
     };
     bool isMailboxOpen() const { return mailboxOpen_; }
+    uint64_t getMailboxGuid() const { return mailboxGuid_; }
     const std::vector<MailMessage>& getMailInbox() const { return mailInbox_; }
     /// Writable, for the backfill that fills in a mail's sender once the name
     /// packet for that guid arrives.

@@ -376,8 +376,9 @@ public:
     void cancelTalentWipe() { talentWipePending_ = false; }
 
     // Pet talent respec confirm
+    [[nodiscard]] uint64_t getPetUnlearnNpcGuid() const { return petUnlearnNpcGuid_; }
     void confirmPetUnlearn();
-    void cancelPetUnlearn() { petUnlearnPending_ = false; }
+    void cancelPetUnlearn() { petUnlearnPending_ = false; petUnlearnNpcGuid_ = 0; }
 
     // Item use
 
@@ -782,6 +783,7 @@ private:
 
     // Pet talent respec confirm dialog
     bool petUnlearnPending_ = false;
+    uint64_t petUnlearnNpcGuid_ = 0;
     uint32_t petUnlearnCost_ = 0;
 };
 

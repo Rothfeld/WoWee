@@ -305,6 +305,7 @@ public:
     const PetitionInfo* queryPetitionItem(uint64_t itemGuid);
     [[nodiscard]] bool hasPetitionSignaturesUI() const { return petitionInfo_.showUI; }
     void clearPetitionSignaturesUI();
+    void closePetitionSignaturesUI();
     void signPetition(uint64_t petitionGuid);
     void declinePetition(uint64_t petitionGuid);
     void turnInPetition(uint64_t petitionGuid);

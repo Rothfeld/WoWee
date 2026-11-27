@@ -3100,7 +3100,8 @@ void registerSocialLuaAPI(lua_State* L) {
                 {"CheckSpiritHealerDist", [](lua_State* L) -> int {
             auto* gh = getGameHandler(L);
             lua_pushboolean(L, gh && gh->resurrectRequestPendingRef() &&
-                                gh->resurrectIsSpiritHealerRef() ? 1 : 0);
+                                gh->resurrectIsSpiritHealerRef() &&
+                                npcWithinInteractRange(gh, gh->resurrectCasterGuidRef()) ? 1 : 0);
             return 1;
         }},
                 // GetResSicknessDuration() → how long the sickness lasts, as
@@ -3701,6 +3702,15 @@ void registerSocialLuaAPI(lua_State* L) {
             auto* gh = getGameHandler(L);
             lua_pushboolean(L,
                 gh && npcWithinInteractRange(gh, gh->getTalentWipeNpcGuid()) ? 1 : 0);
+            return 1;
+        }},
+                {"CheckPetUntrainerDist", [](lua_State* L) -> int {
+            auto* gh = getGameHandler(L);
+            if (gh && npcWithinInteractRange(gh, gh->getPetUnlearnNpcGuid())) {
+                lua_pushnumber(L, 1);
+            } else {
+                lua_pushnil(L);
+            }
             return 1;
         }},
                 // ---- Reached through FrameXML's own calls, not directly ----

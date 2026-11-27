@@ -1536,6 +1536,9 @@ void GameHandler::acceptSockets() {
 bool GameHandler::isMailboxOpen() const {
     return inventoryHandler_ ? inventoryHandler_->isMailboxOpen() : mailboxOpen_;
 }
+uint64_t GameHandler::getMailboxGuid() const {
+    return inventoryHandler_ ? inventoryHandler_->getMailboxGuid() : 0u;
+}
 const std::vector<MailMessage>& GameHandler::getMailInbox() const {
     if (inventoryHandler_) return inventoryHandler_->getMailInbox();
     return mailInbox_;
@@ -1897,6 +1900,10 @@ void GameHandler::queryServerTime(bool announce) {
 
 uint64_t GameHandler::getTalentWipeNpcGuid() const {
     return spellHandler_ ? spellHandler_->getTalentWipeNpcGuid() : 0u;
+}
+
+uint64_t GameHandler::getPetUnlearnNpcGuid() const {
+    return spellHandler_ ? spellHandler_->getPetUnlearnNpcGuid() : 0u;
 }
 
 uint32_t GameHandler::getSecondsUntilDailyReset() const {
@@ -2569,42 +2576,11 @@ bool GameHandler::applyInventoryFields(const FlatFieldMap& fields) {
 uint64_t GameHandler::getInteractNpcGuid() const {
     if (inventoryHandler_) {
         if (const uint64_t peer = inventoryHandler_->getTradePeerGuid()) return peer;
-        if (isVendorWindowOpen()) return getVendorGuid();
     }
-    // The trainer, which the list above this function has always named and
-    // this function never asked.
-    //
-    // Nothing else answers for it either: SMSG_TRAINER_LIST closes the gossip
-    // that led to the trainer, so by the time the panel is up the gossip row
-    // below returns 0 as well. With no unit to render, the portrait kept the
-    // stand-in SetPortraitTexture stamps when it cannot get a face - which is
-    // a class circle, and a tailoring trainer was drawn as a warrior's sword.
-    //
-    // Above the gossip for the same reason the vendor is: a trainer is a window
-    // opened from a gossip and covering it.
-    if (isTrainerWindowOpen()) {
-        if (const uint64_t trainer = getTrainerSpells().trainerGuid) return trainer;
-    }
-    // From the movement handler, which owns both. GameHandler kept members of
-    // the same two names that the decomposition left behind unwritten, so this
-    // read false forever and the flight master had no portrait in the taxi
-    // frame.
-    if (movementHandler_ && movementHandler_->isTaxiWindowOpen()) {
-        if (const uint64_t taxiNpc = movementHandler_->getTaxiNpcGuid()) return taxiNpc;
-    }
-    if (isBankOpen()) return getBankerGuid();
-    if (isAuctionHouseOpen()) return getAuctioneerGuid();
-    if (isStableWindowOpen()) return getStableMasterGuid();
-    if (isTabardDesignerOpen()) return getTabardVendorGuid();
-    if (hasPetitionShowlist()) return getPetitionNpcGuid();
-    if (isBattlefieldWindowOpen()) {
-        if (const uint64_t bm = getActiveBattlemasterGuid()) return bm;
-    }
-    if (questHandler_) {
-        if (questHandler_->isQuestDetailsOpen()) return getQuestDetails().npcGuid;
-        if (isQuestRequestItemsOpen()) return getQuestRequestItems().npcGuid;
-        if (isQuestOfferRewardOpen()) return getQuestOfferReward().npcGuid;
-        if (isGossipWindowOpen()) return getCurrentGossip().npcGuid;
+    for (const auto& win : activeInteractionWindows()) {
+        if (win.exposesNpcToken && win.open && win.sourceGuid != 0) {
+            return win.sourceGuid;
+        }
     }
     return 0;
 }
@@ -3575,7 +3551,7 @@ void GameHandler::queueAreaSpiritHeal() {
     LOG_INFO("CMSG_AREA_SPIRIT_HEALER_QUEUE: 0x", std::hex, areaSpiritHealerGuid_, std::dec);
 }
 
-std::optional<bool> GameHandler::isGameObjectInRange(uint64_t guid) {
+std::optional<bool> GameHandler::isGameObjectInRange(uint64_t guid) const {
     const auto entity = getEntityManager().getEntity(guid);
     if (!entity || entity->getType() != ObjectType::GAMEOBJECT) return std::nullopt;
     const auto go = std::static_pointer_cast<GameObject>(entity);
@@ -4451,7 +4427,12 @@ void GameHandler::closeQuestOfferReward(bool announce) {
 }
 
 void GameHandler::closeGossip() {
-    if (questHandler_) questHandler_->closeGossip();
+    if (questHandler_) {
+        if (const uint64_t guid = questHandler_->getCurrentGossip().npcGuid; guid != 0) {
+            lastClosedGossipNpcGuid_ = guid;
+        }
+        questHandler_->closeGossip();
+    }
 }
 
 void GameHandler::offerQuestFromItem(uint64_t itemGuid, uint32_t questId) {
