@@ -2309,8 +2309,8 @@ std::vector<rendering::UnitShadowBlob> EntitySpawner::collectUnitShadows() const
         const uint32_t ground = groundInstanceIdForGuid(guid);
         glm::vec3 drawnPosition;
         if (drawn == 0 || ground == 0 || !characters->getInstancePosition(drawn, drawnPosition)) continue;
-        float opacity = 1.0f;
-        if (!characters->isInstanceDrawnVisible(drawn, opacity) || characters->isInstanceRoomHidden(drawn)) continue;
+        const float effectiveOpacity = characters->getInstanceEffectiveOpacity(drawn);
+        if (effectiveOpacity <= 0.0f) continue;
         ModelGeoBox box;
         float scale = 1.0f;
         if (!getUnitGeoBoxForGuid(guid, box, scale)) continue;
@@ -2326,8 +2326,10 @@ std::vector<rendering::UnitShadowBlob> EntitySpawner::collectUnitShadows() const
         }
         blob.axisX = {std::cos(yaw), std::sin(yaw)};
         blob.halfExtent = glm::vec2(box.max - box.min) * (0.5f * scale);
-        blob.reach = (box.max.z - box.min.z) * scale * rendering::kUnitShadowReachPerBoxHeight;
-        if (blob.halfExtent.x <= 0.0f || blob.halfExtent.y <= 0.0f) continue;
+        blob.boxHeight = (box.max.z - box.min.z) * scale;
+        blob.reach = blob.boxHeight * rendering::kUnitShadowReachPerBoxHeight;
+        blob.opacity = effectiveOpacity;
+        if (blob.halfExtent.x <= 0.0f || blob.halfExtent.y <= 0.0f || blob.boxHeight <= 0.0f) continue;
         blobs.push_back(blob);
     }
     return blobs;

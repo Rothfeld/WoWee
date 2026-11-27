@@ -442,8 +442,8 @@ struct UnitShadowPush {
     glm::mat4 model{1.0f};
     glm::vec4 centreAxis;  // unit position x, y; facing x, y
     glm::vec4 halfAndZ;    // half extent along facing, across; lowest and highest z drawn
-    glm::vec4 camera;      // camera position; unused
-    glm::vec4 fog;         // fog start, end; unused
+    glm::vec4 camera;      // camera position x, y, z; unit position z
+    glm::vec4 fog;         // fog start, end; scaled GeoBox height, unit opacity
 };
 static_assert(sizeof(UnitShadowPush) == 128, "must match unit_shadow's push block");
 
@@ -532,8 +532,8 @@ void OverlaySystem::renderUnitShadows(VkDescriptorSet perFrameSet,
         Draw draw{};
         draw.push.centreAxis = glm::vec4(p.x, p.y, axis.x, axis.y);
         draw.push.halfAndZ = glm::vec4(blob.halfExtent, boxMin.z, boxMax.z);
-        draw.push.camera = glm::vec4(cameraPos, 0.0f);
-        draw.push.fog = glm::vec4(fogStart, fogEnd, 0.0f, 0.0f);
+        draw.push.camera = glm::vec4(cameraPos, p.z);
+        draw.push.fog = glm::vec4(fogStart, fogEnd, blob.boxHeight, blob.opacity);
         draw.firstBatch = firstBatch;
         draw.batchCount = triangles.batches.size() - firstBatch;
         draws.push_back(draw);

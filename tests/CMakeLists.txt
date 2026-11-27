@@ -1988,6 +1988,10 @@ wowee_add_test(test_character_emitters SOURCES test_character_emitters.cpp)
 # Corpse fade-out opacity ahead of removal.
 wowee_add_test(test_unit_fade SOURCES test_unit_fade.cpp)
 
+# -- test_unit_shadow -------------------------------------------
+# TBC 2.4.3 ground blob shadow height D3DTOP_ADD fade and unit opacity scaling.
+wowee_add_test(test_unit_shadow SOURCES test_unit_shadow.cpp)
+
 # ── test_guild_charter_tabard ────────────────────────────────
 # TBC 2.4.3 petition/charter wire layouts, tabard emblem compositing, and guild update fields.
 wowee_add_packet_test(test_guild_charter_tabard

@@ -12,8 +12,8 @@ layout(push_constant) uniform Push {
     mat4 model;
     vec4 centreAxis;    // unit position x, y; facing x, y
     vec4 halfAndZ;      // half extent along facing, across; lowest and highest z drawn
-    vec4 cameraFog;     // camera x, y, z; unused
-    vec4 fog;           // fog start, end; unused
+    vec4 cameraFog;     // camera x, y, z; unit position z
+    vec4 fog;           // fog start, end; scaled GeoBox height, unit opacity
 } push;
 layout(location = 0) in vec3 aPos;
 layout(location = 0) out vec3 worldPos;
