@@ -1230,7 +1230,7 @@ bool GameScreen::drawVendorCursor(game::GameHandler& gameHandler,
     const auto cIt = cCache.find(unit->getEntry());
     const bool interactWhileDead = cIt != cCache.end() &&
                                    game::creatureInteractableWhileDead(cIt->second.typeFlags);
-    const bool inReach = (alive || (interactWhileDead && unit->getNpcFlags() != 0))
+    const bool inReach = (alive || (interactWhileDead && gameHandler.canInteractWithNpc(*unit)))
         ? gameHandler.unitWithinInteractionReach(*unit)
         : gameHandler.unitWithinLootReach(*unit);
     const std::string path = ui::unitCursorPath(
@@ -2350,20 +2350,10 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
                         gameHandler.prepareLoot(target->getGuid(), autoLootMod);
                         gameHandler.lootTarget(target->getGuid());
                     } else {
-                        // Service flags describe interaction, not permission to attack.
-                        // The service flags alone (CMaNGOS UNIT_NPC_FLAG_SPIRITHEALER
-                        // 0x4000, SPIRITGUIDE 0x8000). Every spirit healer and
-                        // battleground spirit guide carries one; the name match
-                        // this also did only added Ancient Grimtotem Spirit
-                        // Guide, a quest creature with no service at all.
-                        auto isSpiritNpc = [&]() -> bool {
-                            constexpr uint32_t NPC_FLAG_SPIRIT_HEALER = 0x00004000;
-                            constexpr uint32_t NPC_FLAG_SPIRIT_GUIDE = 0x00008000;
-                            return (unit->getNpcFlags() & (NPC_FLAG_SPIRIT_HEALER | NPC_FLAG_SPIRIT_GUIDE)) != 0;
-                        };
-                        bool allowSpiritInteract = (gameHandler.isPlayerDead() || gameHandler.isPlayerGhost()) && isSpiritNpc();
-                        bool canInteractNpc = unit->isInteractable() || allowSpiritInteract;
-                        if (!unit->isHostile() && canInteractNpc) {
+                        // Service flags describe interaction, not permission to attack;
+                        // canInteractWithNpc gates on NPC flags (Spirit Healer/Guide when
+                        // dead/ghost), non-hostility, and UnitReaction >= 4 (Neutral+).
+                        if (gameHandler.canInteractWithNpc(*unit)) {
                             gameHandler.interactWithNpc(target->getGuid());
                         } else if (gameHandler.canPlayerAttackUnit(*unit)) {
                             gameHandler.startAutoAttack(target->getGuid());

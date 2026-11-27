@@ -307,6 +307,42 @@ TEST_CASE("Innkeeper vendor and battlemaster cursors retain service priority", "
         QuestGiverStatus::NONE)) == "Interface\\Cursor\\Speak.blp");
 }
 
+TEST_CASE("Hostile and unfriendly non-attackable NPCs show Point cursor instead of service cursors", "[npc-cursor]") {
+    using namespace wowee::game;
+    using wowee::ui::unitCursorPath;
+
+    // Shattrath Silverwing / Warsong Emissaries (NPC_FLAG_BATTLEMASTER | NPC_FLAG_GOSSIP,
+    // UNIT_FLAG_IMMUNE_TO_PC -> attackable == false, reaction 1 Hated / 2 Hostile) and
+    // Nagrand Kurenai Caregiver Isel / Trader Narasu (Unfriendly -> reaction 3, attackable == false).
+    for (const int reaction : {1, 2, 3}) {
+        for (const bool inReach : {true, false}) {
+            CHECK(unitCursorPath(true, 0, reaction, NPC_FLAG_BATTLEMASTER | NPC_FLAG_GOSSIP,
+                                 QuestGiverStatus::NONE, {}, false, 0, false, false, inReach) ==
+                  "Interface\\Cursor\\Point.blp");
+            CHECK(unitCursorPath(true, 0, reaction, NPC_FLAG_INNKEEPER | NPC_FLAG_ANY_VENDOR | NPC_FLAG_GOSSIP,
+                                 QuestGiverStatus::AVAILABLE, "Directions", false, 0, false, false, inReach) ==
+                  "Interface\\Cursor\\Point.blp");
+            CHECK(unitCursorPath(true, 0, reaction, NPC_FLAG_REPAIR | NPC_FLAG_ANY_TRAINER | NPC_FLAG_FLIGHT_MASTER |
+                                 NPC_FLAG_BANKER | NPC_FLAG_AUCTIONEER | NPC_FLAG_PETITIONER | NPC_FLAG_TABARDDESIGNER,
+                                 QuestGiverStatus::REWARD, "Buy", false, 0, false, false, inReach) ==
+                  "Interface\\Cursor\\Point.blp");
+            // Dead hostile/unfriendly NPC with interactWhileDead also gets Point (or Pickup if lootable), never Speak.
+            CHECK(unitCursorPath(false, 0, reaction, NPC_FLAG_GOSSIP,
+                                 QuestGiverStatus::NONE, {}, false, 0, false, false, inReach, true) ==
+                  "Interface\\Cursor\\Point.blp");
+        }
+    }
+
+    // At Neutral (reaction 4) with attackable == false (e.g. Lower City / Steamwheedle not At War),
+    // service cursors ARE shown.
+    CHECK(unitCursorPath(true, 0, 4, NPC_FLAG_BATTLEMASTER | NPC_FLAG_GOSSIP,
+                         QuestGiverStatus::NONE, {}, false, 0, false, false, true) ==
+          "Interface\\Cursor\\Speak.blp");
+    CHECK(unitCursorPath(true, 0, 4, NPC_FLAG_VENDOR,
+                         QuestGiverStatus::NONE, {}, false, 0, false, false, true) ==
+          "Interface\\Cursor\\Pickup.blp");
+}
+
 TEST_CASE("Conditional quest objects require server activation", "[quest-object]") {
     using wowee::game::gameObjectInteractionEnabled;
     CHECK_FALSE(gameObjectInteractionEnabled(0x04, 0)); // Beached Sea Creature, quest inactive

@@ -1249,6 +1249,15 @@ void GameHandler::closeDistantNpcWindows() {
                                 std::dec, ")");
                     return;
                 }
+                const uint32_t ft = unit->getFactionTemplate();
+                const bool hasFactionContext =
+                    ft != 0 || !factionHostileMap_.empty() || !factionFriendlyMap_.empty() ||
+                    !factionTemplateRepList_.empty() || forcedReactionRank(ft).has_value();
+                if (hasFactionContext && (unit->isHostile() || unitReactionToPlayer(*unit) < 4)) {
+                    closeFn();
+                    LOG_WARNING(label, " closed: NPC is hostile or unfriendly");
+                    return;
+                }
             }
         }
         float dx = movementInfo.x - npc->getX();
@@ -3872,6 +3881,38 @@ bool GameHandler::canInteractWithGameObject(const GameObject& object) const {
     if (isPlayerGhost()) return false;
     // ReputationRank > REP_UNFRIENDLY, in UnitReaction numbering.
     return gameObjectReactionToPlayer(object) >= 4;
+}
+
+bool GameHandler::canInteractWithNpc(const Unit& unit) const {
+    if (unit.getType() != ObjectType::UNIT) return false;
+    if ((unit.getUnitFlags() & UNIT_FLAG_NOT_SELECTABLE) != 0) return false;
+    const uint32_t npcFlags = unit.getNpcFlags();
+    if (npcFlags == 0) return false;
+
+    if (isPlayerDead() || isPlayerGhost()) {
+        constexpr uint32_t kSpiritFlags = NPC_FLAG_SPIRIT_GUIDE | NPC_FLAG_SPIRIT_HEALER;
+        if ((npcFlags & kSpiritFlags) == 0) return false;
+    }
+
+    if (isUnitCorpseState(unit.getHealth(), unit.getMaxHealth(), unit.getDynamicFlags())) {
+        const auto& cache = getCreatureInfoCache();
+        const auto it = cache.find(unit.getEntry());
+        if (it == cache.end() || !creatureInteractableWhileDead(it->second.typeFlags)) {
+            return false;
+        }
+    }
+
+    if (isDuelOpponent(unit)) return false;
+    const uint32_t ft = unit.getFactionTemplate();
+    const bool hasFactionContext =
+        ft != 0 || !factionHostileMap_.empty() || !factionFriendlyMap_.empty() ||
+        !factionTemplateRepList_.empty() || forcedReactionRank(ft).has_value();
+    if (hasFactionContext) {
+        // ReputationRank > REP_UNFRIENDLY (UnitReaction >= 4 = Neutral), and not
+        // hostile / At War (CGUnit_C::CanInteract).
+        if (unit.isHostile() || unitReactionToPlayer(unit) < 4) return false;
+    }
+    return true;
 }
 
 std::string GameHandler::lookupCombatLogName(uint64_t guid) const {

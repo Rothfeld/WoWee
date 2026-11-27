@@ -3450,102 +3450,80 @@ void GameHandler::lootMasterGive(uint8_t lootSlot, uint64_t targetGuid) {
 
 void GameHandler::interactWithNpc(uint64_t guid) {
     if (!isInWorld()) return;
-    // A dead player at an area spirit healer is a different conversation. The
-    // battleground ones do not answer a gossip hello at all - they answer
-    // CMSG_AREA_SPIRIT_HEALER_QUERY with the seconds to the next mass
-    // resurrection, and the client has to ask. Nothing here ever asked, so the
-    // reply never came, the countdown never appeared, and the queue that
-    // actually resurrects anyone was never joined.
-    if (isPlayerDead() || isPlayerGhost()) {
-        auto entity = getEntityManager().getEntity(guid);
-        if (auto* unit = dynamic_cast<Unit*>(entity.get())) {
+    Unit* interactUnit = nullptr;
+    if (auto entity = getEntityManager().getEntity(guid)) {
+        interactUnit = dynamic_cast<Unit*>(entity.get());
+        if (!interactUnit) {
+            LOG_DEBUG("interactWithNpc: 0x", std::hex, guid, std::dec,
+                      " is not a unit; no gossip hello sent");
+            return;
+        }
+        if (!canInteractWithNpc(*interactUnit)) {
+            LOG_DEBUG("interactWithNpc: 0x", std::hex, guid, std::dec,
+                      " not interactable (npcFlags=0x", std::hex, interactUnit->getNpcFlags(),
+                      std::dec, ", hostile=", interactUnit->isHostile(),
+                      ", reaction=", unitReactionToPlayer(*interactUnit), "); no hello sent");
+            return;
+        }
+        // A dead player at an area spirit healer is a different conversation. The
+        // battleground ones do not answer a gossip hello at all - they answer
+        // CMSG_AREA_SPIRIT_HEALER_QUERY with the seconds to the next mass
+        // resurrection, and the client has to ask.
+        if (isPlayerDead() || isPlayerGhost()) {
             constexpr uint32_t kSpiritFlags = NPC_FLAG_SPIRIT_GUIDE | NPC_FLAG_SPIRIT_HEALER;
-            if (unit->getNpcFlags() & kSpiritFlags) {
+            if (interactUnit->getNpcFlags() & kSpiritFlags) {
                 queryAreaSpiritHealer(guid);
             }
         }
-    }
-    // Only to a unit the server says has something to say. UNIT_NPC_FLAGS is
-    // zero for a creature that is not a questgiver, vendor, trainer, healer or
-    // any of the rest, and a hello sent to one of those is answered with the
-    // default gossip text - which is how a dog came to greet the player by
-    // name through a full conversation window with nothing in it but Goodbye.
-    //
-    // Zero is a real answer rather than a missing one: an update block carries
-    // only the fields that are set, so a creature with no NPC flags and one
-    // whose flags have not arrived are the same case and both mean there is
-    // nothing here to talk to.
-    Unit* interactUnit = nullptr;
-    if (auto entity = getEntityManager().getEntity(guid)) {
-        if (auto* unit = dynamic_cast<Unit*>(entity.get())) {
-            interactUnit = unit;
-            if (!unit->isInteractable()) {
-                LOG_DEBUG("interactWithNpc: 0x", std::hex, guid, std::dec,
-                          " has no NPC flags; no gossip hello sent");
+        // Native 2.4.3 opens nothing beyond the same 3D centre distance
+        // that greys the service cursor, whatever either unit's combat
+        // reach, bounding radius or scale. The server would answer much
+        // farther out (5 yd plus both combat reaches: about 19.5 yd for
+        // Vaelastrasz), so the client has to be the one that refuses.
+        if (!unitWithinInteractionReach(*interactUnit)) {
+            LOG_DEBUG("interactWithNpc: 0x", std::hex, guid, std::dec,
+                      " beyond interaction reach; no hello sent");
+            return;
+        }
+        switch (resolveDirectNpcServiceAction(interactUnit->getNpcFlags(), isPreWotlk())) {
+            case DirectNpcServiceAction::BATTLEMASTER_HELLO: {
+                network::Packet packet(wireOpcode(Opcode::CMSG_BATTLEMASTER_HELLO));
+                packet.writeUInt64(guid);
+                socket->send(packet);
+                if (localNpcInteractTalkCallback_ && (!isPlayerDead() || isPlayerGhost())) {
+                    localNpcInteractTalkCallback_(guid);
+                }
                 return;
             }
-            // Native 2.4.3 opens nothing beyond the same 3D centre distance
-            // that greys the service cursor, whatever either unit's combat
-            // reach, bounding radius or scale. The server would answer much
-            // farther out (5 yd plus both combat reaches: about 19.5 yd for
-            // Vaelastrasz), so the client has to be the one that refuses.
-            if (!unitWithinInteractionReach(*unit)) {
-                LOG_DEBUG("interactWithNpc: 0x", std::hex, guid, std::dec,
-                          " beyond interaction reach; no hello sent");
+            case DirectNpcServiceAction::GUILD_BANKER_ACTIVATE:
+                openGuildBank(guid);
+                return;
+            case DirectNpcServiceAction::TABARDVENDOR_ACTIVATE: {
+                network::Packet packet(wireOpcode(Opcode::MSG_TABARDVENDOR_ACTIVATE));
+                packet.writeUInt64(guid);
+                socket->send(packet);
                 return;
             }
-            switch (resolveDirectNpcServiceAction(unit->getNpcFlags(), isPreWotlk())) {
-                case DirectNpcServiceAction::BATTLEMASTER_HELLO: {
-                    network::Packet packet(wireOpcode(Opcode::CMSG_BATTLEMASTER_HELLO));
-                    packet.writeUInt64(guid);
-                    socket->send(packet);
-                    if (localNpcInteractTalkCallback_ && (!isPlayerDead() || isPlayerGhost())) {
-                        localNpcInteractTalkCallback_(guid);
-                    }
-                    return;
-                }
-                case DirectNpcServiceAction::GUILD_BANKER_ACTIVATE:
-                    openGuildBank(guid);
-                    return;
-                case DirectNpcServiceAction::TABARDVENDOR_ACTIVATE: {
-                    network::Packet packet(wireOpcode(Opcode::MSG_TABARDVENDOR_ACTIVATE));
-                    packet.writeUInt64(guid);
-                    socket->send(packet);
-                    return;
-                }
-                case DirectNpcServiceAction::PETITION_SHOWLIST: {
-                    auto packet = PetitionShowlistPacket::build(guid);
-                    socket->send(packet);
-                    return;
-                }
-                case DirectNpcServiceAction::LIST_STABLED_PETS: {
-                    stableMasterGuid_ = guid;
-                    network::Packet packet(wireOpcode(Opcode::MSG_LIST_STABLED_PETS));
-                    packet.writeUInt64(guid);
-                    socket->send(packet);
-                    return;
-                }
-                case DirectNpcServiceAction::SPELLCLICK: {
-                    network::Packet packet(wireOpcode(Opcode::CMSG_SPELLCLICK));
-                    packet.writeUInt64(guid);
-                    socket->send(packet);
-                    return;
-                }
-                case DirectNpcServiceAction::GOSSIP_HELLO:
-                    break;
+            case DirectNpcServiceAction::PETITION_SHOWLIST: {
+                auto packet = PetitionShowlistPacket::build(guid);
+                socket->send(packet);
+                return;
             }
-            // Sent anyway - the server is the judge - but said, because the
-            // server says nothing: an NPC whose faction regards the player as
-            // Unfriendly or worse is refused the conversation in silence.
-            if (const int reaction = unitReactionToPlayer(*unit); reaction <= 3) {
-                static std::unordered_set<uint64_t> said;
-                if (said.insert(guid).second) {
-                    LOG_WARNING("interactWithNpc: ", unit->getName(), " (faction template ",
-                                unit->getFactionTemplate(), ") regards you as ",
-                                kReputationStandings[std::max(reaction, 1) - 1].name,
-                                " - the server will not talk to you below Neutral");
-                }
+            case DirectNpcServiceAction::LIST_STABLED_PETS: {
+                stableMasterGuid_ = guid;
+                network::Packet packet(wireOpcode(Opcode::MSG_LIST_STABLED_PETS));
+                packet.writeUInt64(guid);
+                socket->send(packet);
+                return;
             }
+            case DirectNpcServiceAction::SPELLCLICK: {
+                network::Packet packet(wireOpcode(Opcode::CMSG_SPELLCLICK));
+                packet.writeUInt64(guid);
+                socket->send(packet);
+                return;
+            }
+            case DirectNpcServiceAction::GOSSIP_HELLO:
+                break;
         }
     }
 

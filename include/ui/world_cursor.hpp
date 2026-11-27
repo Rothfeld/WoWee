@@ -23,7 +23,7 @@ inline std::string unitCursorPath(bool alive, uint32_t dynamicFlags, int reactio
     const auto cursor = [](std::string_view name) {
         return "Interface\\Cursor\\" + std::string(name) + ".blp";
     };
-    if (!alive && (!interactWhileDead || npcFlags == 0)) {
+    if (!alive && (!interactWhileDead || npcFlags == 0 || reaction < 4)) {
         // A lootable corpse shows Pickup.blp, the bag (Gruul the Dragonkiller,
         // Clefthoof, Warmaul Brute; pixel-exact, pair 8), not LootAll.blp.
         // Beyond loot reach (GameHandler::unitWithinLootReach), native 2.4.3
@@ -35,6 +35,11 @@ inline std::string unitCursorPath(bool alive, uint32_t dynamicFlags, int reactio
         return cursor("Point");
     }
     if (alive && attackable && reaction <= 4) return cursor("Attack");
+    // Below Neutral (1 Hated, 2 Hostile, 3 Unfriendly), an NPC offers no
+    // dialog, quests, vendor, trainer, flight, bank, auction, or battlemaster
+    // services even when non-attackable (e.g. Silverwing/Warsong Emissaries in
+    // Shattrath Sanctuary or Kurenai at Unfriendly; CGUnit_C::CanInteract).
+    if (reaction < 4) return cursor("Point");
     const auto service = [&](std::string_view name) {
         return cursor(std::string(serviceInReach ? "" : "Unable") + std::string(name));
     };

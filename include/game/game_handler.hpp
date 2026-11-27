@@ -2082,6 +2082,11 @@ public:
     /// Blackrock Depths rune doodads (template 114) are hostile to players and
     /// so take neither cursor nor click; an enemy city's mailbox likewise.
     [[nodiscard]] bool canInteractWithGameObject(const GameObject& object) const;
+    /// CGUnit_C::CanInteract(Unit): alive (or CREATURE_TYPEFLAG_INTERACT_WHILE_DEAD),
+    /// carries NPC service flags (Spirit Healer/Guide only while the player is
+    /// dead/ghost), not hostile/at-war, and regards the player as Neutral or
+    /// better (unitReactionToPlayer >= 4).
+    [[nodiscard]] bool canInteractWithNpc(const Unit& unit) const;
     [[nodiscard]] bool canPlayerAttackUnit(const Unit& unit) const;
     /// UnitIsFriend("player", unit): the player's reaction to the unit is
     /// better than neutral (CMaNGOS Relations.cpp Unit::IsFriend, player

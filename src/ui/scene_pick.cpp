@@ -32,11 +32,7 @@ bool deferredCorpse(const game::GameHandler& gameHandler, const std::shared_ptr<
     if (!unit || unit->getHealth() != 0 || unit->getMaxHealth() == 0) return false;
     const bool lootable = (unit->getDynamicFlags() & game::UNIT_DYNFLAG_LOOTABLE) != 0;
     const bool skinnable = (unit->getUnitFlags() & game::UNIT_FLAG_SKINNABLE) != 0;
-    const auto& cache = gameHandler.getCreatureInfoCache();
-    const auto it = cache.find(unit->getEntry());
-    const bool interactDead = it != cache.end() &&
-                              game::creatureInteractableWhileDead(it->second.typeFlags) &&
-                              unit->getNpcFlags() != 0;
+    const bool interactDead = gameHandler.canInteractWithNpc(*unit);
     return !lootable && !skinnable && !interactDead;
 }
 
@@ -45,11 +41,7 @@ bool interactiveCorpse(const game::GameHandler& gameHandler, const std::shared_p
     if (!unit || unit->getHealth() != 0 || unit->getMaxHealth() == 0) return false;
     const bool lootable = (unit->getDynamicFlags() & game::UNIT_DYNFLAG_LOOTABLE) != 0;
     const bool skinnable = (unit->getUnitFlags() & game::UNIT_FLAG_SKINNABLE) != 0;
-    const auto& cache = gameHandler.getCreatureInfoCache();
-    const auto it = cache.find(unit->getEntry());
-    const bool interactDead = it != cache.end() &&
-                              game::creatureInteractableWhileDead(it->second.typeFlags) &&
-                              unit->getNpcFlags() != 0;
+    const bool interactDead = gameHandler.canInteractWithNpc(*unit);
     return lootable || skinnable || interactDead;
 }
 

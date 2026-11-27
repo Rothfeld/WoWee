@@ -631,7 +631,8 @@ void GameScreen::renderMinimapFlightMasters(const MinimapFrame& frame, const Ent
         for (const auto& entity : minimapUnits) {
             auto unit = std::static_pointer_cast<game::Unit>(entity);
             if (!unit || unit->getHealth() == 0 ||
-                (unit->getNpcFlags() & game::NPC_FLAG_FLIGHT_MASTER) == 0) {
+                (unit->getNpcFlags() & game::NPC_FLAG_FLIGHT_MASTER) == 0 ||
+                unit->isHostile() || gameHandler.unitReactionToPlayer(*unit) < 4) {
                 continue;
             }
             // An undiscovered node is the green ! drawn with the quest marks.
