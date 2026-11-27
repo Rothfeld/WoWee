@@ -220,6 +220,11 @@ public:
     void moveInstanceTo(uint32_t instanceId, const glm::vec3& destination, float durationSeconds,
                         bool updateAnimation = true);
     void startFadeIn(uint32_t instanceId, float durationSeconds, float targetOpacity = 1.0f);
+    /// Propagate an active unit fade-in from `sourceInstanceId` onto a companion
+    /// instance (`targetInstanceId`, e.g. a newly created remote mount or initial
+    /// player morph) scaled to `targetOpacity`, or apply `targetOpacity`
+    /// immediately when `sourceInstanceId` is not mid-fade.
+    void inheritFadeIn(uint32_t sourceInstanceId, uint32_t targetInstanceId, float targetOpacity = 1.0f);
     /// Fade the instance, its weapons and their effects out from their
     /// current opacity, then remove it. The caller forgets the instance now.
     void fadeOutAndRemove(uint32_t instanceId, float durationSeconds);

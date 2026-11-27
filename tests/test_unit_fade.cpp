@@ -26,26 +26,28 @@ TEST_CASE("a despawning corpse fades from its current opacity to zero", "[unit-f
     CHECK(fadeOutOpacity(1.0f, 0.1f, 0.0f) == 0.0f);
 }
 
-TEST_CASE("a newly spawned unit fades in smoothly to its target display opacity", "[unit-fade]") {
+TEST_CASE("a newly spawned or entering-view unit fades in cubically over 2 s to its target display opacity",
+          "[unit-fade]") {
     CHECK(kUnitSpawnFadeInSeconds == 2.0f);
     CHECK(kUnitDespawnFadeOutSeconds == 1.5f);
     CHECK(fadeInOpacity(1.0f, 0.0f, kUnitSpawnFadeInSeconds) == 0.0f);
-    CHECK(fadeInOpacity(1.0f, 0.5f, kUnitSpawnFadeInSeconds) == Catch::Approx(0.0625f));
-    CHECK(fadeInOpacity(1.0f, 1.0f, kUnitSpawnFadeInSeconds) == Catch::Approx(0.25f));
-    CHECK(fadeInOpacity(1.0f, 1.5f, kUnitSpawnFadeInSeconds) == Catch::Approx(0.5625f));
+    CHECK(fadeInOpacity(1.0f, 0.5f, kUnitSpawnFadeInSeconds) == Catch::Approx(0.015625f));
+    CHECK(fadeInOpacity(1.0f, 1.0f, kUnitSpawnFadeInSeconds) == Catch::Approx(0.125f));
+    CHECK(fadeInOpacity(1.0f, 1.5f, kUnitSpawnFadeInSeconds) == Catch::Approx(0.421875f));
     CHECK(fadeInOpacity(1.0f, 2.0f, kUnitSpawnFadeInSeconds) == 1.0f);
     CHECK(fadeInOpacity(1.0f, 3.0f, kUnitSpawnFadeInSeconds) == 1.0f);
     // Translucent displays (e.g. spirit models) cap at their authored display alpha.
-    CHECK(fadeInOpacity(0.5f, 1.0f, kUnitSpawnFadeInSeconds) == Catch::Approx(0.125f));
+    CHECK(fadeInOpacity(0.5f, 1.0f, kUnitSpawnFadeInSeconds) == Catch::Approx(0.0625f));
     CHECK(fadeInOpacity(0.5f, 2.0f, kUnitSpawnFadeInSeconds) == Catch::Approx(0.5f));
     CHECK(fadeInOpacity(0.5f, 0.0f, 0.0f) == Catch::Approx(0.5f));
 }
 
-TEST_CASE("fade-out and fade-in share one duration", "[unit-fade]") {
+TEST_CASE("corpse despawn fade-out retains 0.5 s duration", "[unit-fade]") {
     CHECK(kUnitFadeSeconds == 0.5f);
 }
 
-TEST_CASE("in-place creature display swaps do not fade in from zero", "[unit-fade][shapeshift]") {
+TEST_CASE("in-place creature display swaps do not fade in from zero while existing units entering view fade over 2 s",
+          "[unit-fade][shapeshift]") {
     // Alive display swap (Serpent Form IN / OUT) and death display revert
     // (Druid of the Fang dying while transformed, even if originally spawned via CREATE_OBJECT2)
     // appear immediately at full display opacity on TBC 2.4.3 build 8606.
@@ -54,9 +56,14 @@ TEST_CASE("in-place creature display swaps do not fade in from zero", "[unit-fad
     CHECK(fadeInOpacity(1.0f, 0.0f, creatureSpawnFadeDuration(true, true)) == 1.0f);
     CHECK(fadeInOpacity(0.4f, 0.0f, creatureSpawnFadeDuration(true, false)) == Catch::Approx(0.4f));
 
-    // Initial spawns retain 2.0 s (CREATE_OBJECT2) and 0.5 s (streaming into view).
+    // Both newly summoned/created units (CREATE_OBJECT2) and existing world creatures
+    // entering 100 yd visibility on approach (CREATE_OBJECT) fade in over 2.0 s on TBC 2.4.3.
     CHECK(creatureSpawnFadeDuration(false, true) == kUnitSpawnFadeInSeconds);
-    CHECK(creatureSpawnFadeDuration(false, false) == kUnitFadeSeconds);
+    CHECK(creatureSpawnFadeDuration(false, false) == kUnitSpawnFadeInSeconds);
+    CHECK(fadeInOpacity(1.0f, 0.5f, creatureSpawnFadeDuration(false, false)) == Catch::Approx(0.015625f));
+    CHECK(fadeInOpacity(1.0f, 1.0f, creatureSpawnFadeDuration(false, false)) == Catch::Approx(0.125f));
+    CHECK(fadeInOpacity(1.0f, 1.5f, creatureSpawnFadeDuration(false, false)) == Catch::Approx(0.421875f));
+    CHECK(fadeInOpacity(1.0f, 2.0f, creatureSpawnFadeDuration(false, false)) == Catch::Approx(1.0f));
 }
 
 TEST_CASE("stealth and SpellVisualKit opacity eases cubically over 1 s both ways", "[unit-fade][stealth]") {
@@ -91,11 +98,11 @@ TEST_CASE("already-stealthed unit entering view applies kit opacity immediately 
         kitTransitionOpacity(1.0f, 0.3f, 0.0f, kitOpacityTransitionDuration(/*initialAppearanceSync=*/true));
     CHECK(initialKitOpacity == Catch::Approx(0.3f));
 
-    // As the unit fades in over kUnitFadeSeconds (0.5 s), effective opacity rises
+    // As the unit fades in over kUnitSpawnFadeInSeconds (2.0 s), effective opacity rises
     // monotonically from 0.0 -> 0.3 and never peaks near 1.0 (opaque).
     float prev = 0.0f;
-    for (float t : {0.0f, 0.1f, 0.25f, 0.4f, 0.5f, 0.75f, 1.0f}) {
-        const float spawnAlpha = fadeInOpacity(1.0f, t, kUnitFadeSeconds);
+    for (float t : {0.0f, 0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 2.5f}) {
+        const float spawnAlpha = fadeInOpacity(1.0f, t, kUnitSpawnFadeInSeconds);
         const float eff = effectiveUnitOpacity(spawnAlpha, 1.0f, initialKitOpacity);
         CHECK(eff >= prev - 1e-6f);
         CHECK(eff <= 0.3f + 1e-6f);
@@ -135,7 +142,7 @@ TEST_CASE("sustained unit-attached spell visuals inherit owner effective opacity
     const float effEarly = effectiveUnitOpacity(fadeInOpacity(displayAlpha, 0.5f, kUnitSpawnFadeInSeconds), 1.0f, kitOpacity);
     const float effSteady = effectiveUnitOpacity(fadeInOpacity(displayAlpha, 2.0f, kUnitSpawnFadeInSeconds), 1.0f, kitOpacity);
     CHECK(attachedSpellVisualFade(/*sustainedUnitVisual=*/true, /*ownerRoomHidden=*/false, effEarly) ==
-          Catch::Approx(displayAlpha * 0.0625f * kitOpacity));
+          Catch::Approx(displayAlpha * 0.015625f * kitOpacity));
     CHECK(attachedSpellVisualFade(/*sustainedUnitVisual=*/true, /*ownerRoomHidden=*/false, effSteady) ==
           Catch::Approx(displayAlpha * kitOpacity));
 
@@ -156,9 +163,9 @@ TEST_CASE("newly spawned dynamic GameObjects fade in over 1.5s while static GOs 
     CHECK(gameObjectSpawnFadeDuration(/*newlySpawned=*/true) == Catch::Approx(kGameObjectFadeInSeconds));
     CHECK(kGameObjectFadeInSeconds == Catch::Approx(1.5f));
 
-    CHECK(fadeInOpacity(1.0f, 0.0f, kGameObjectFadeInSeconds) == Catch::Approx(0.0f));
-    CHECK(fadeInOpacity(1.0f, 0.75f, kGameObjectFadeInSeconds) == Catch::Approx(0.25f));
-    CHECK(fadeInOpacity(1.0f, 1.5f, kGameObjectFadeInSeconds) == Catch::Approx(1.0f));
+    CHECK(gameObjectFadeInOpacity(1.0f, 0.0f, kGameObjectFadeInSeconds) == Catch::Approx(0.0f));
+    CHECK(gameObjectFadeInOpacity(1.0f, 0.75f, kGameObjectFadeInSeconds) == Catch::Approx(0.25f));
+    CHECK(gameObjectFadeInOpacity(1.0f, 1.5f, kGameObjectFadeInSeconds) == Catch::Approx(1.0f));
     CHECK(fadeOutOpacity(0.5f, 0.75f, kGameObjectFadeSeconds) == Catch::Approx(0.25f));
     CHECK(fadeOutOpacity(0.5f, 1.5f, kGameObjectFadeSeconds) == Catch::Approx(0.0f));
 }
@@ -175,4 +182,21 @@ TEST_CASE("GM invisibility 37800 and Stealth 1784 kit opacities apply immediatel
     const float stealthKit = kitTransitionOpacity(1.0f, 0.3f, 0.0f, initDuration);
     CHECK(effectiveUnitOpacity(1.0f, 1.0f, gmInvisKit) == Catch::Approx(0.5f));
     CHECK(effectiveUnitOpacity(1.0f, 1.0f, stealthKit) == Catch::Approx(0.3f));
+}
+
+TEST_CASE("approaching enemies and remote players entering 100 yd range match Native TBC 2.4.3 2.0 s cubic curve",
+          "[unit-fade][approach]") {
+    // Verified at ~93 Hz on WOWEE_PAIR=11 (_experiments/20261127T221630Z.enemy_approach_fade_in_speed):
+    // existing creatures (Saltstone Crystalhide guid=21536, Deathforge Guardian entry=20878) and
+    // remote players entering visibility via UPDATETYPE_CREATE_OBJECT fade over 2.0 s along u^3.
+    const float duration = creatureSpawnFadeDuration(/*displayChanged=*/false, /*newlySpawned=*/false);
+    REQUIRE(duration == Catch::Approx(2.0f));
+    // At 5.0x run speed (35 yd/s), closing 17.5 yd (t = 0.50 s) leaves the enemy barely visible
+    // (1.56%), 35 yd (t = 1.00 s) reaches 12.5%, 52.5 yd (t = 1.50 s) reaches 42.19%, and 70 yd
+    // (t = 2.00 s) completes to 100%.
+    CHECK(fadeInOpacity(1.0f, 0.25f, duration) == Catch::Approx(0.001953125f));
+    CHECK(fadeInOpacity(1.0f, 0.50f, duration) == Catch::Approx(0.015625f));
+    CHECK(fadeInOpacity(1.0f, 1.00f, duration) == Catch::Approx(0.125f));
+    CHECK(fadeInOpacity(1.0f, 1.50f, duration) == Catch::Approx(0.421875f));
+    CHECK(fadeInOpacity(1.0f, 2.00f, duration) == Catch::Approx(1.0f));
 }

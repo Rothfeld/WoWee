@@ -5856,6 +5856,36 @@ void CharacterRenderer::startFadeIn(uint32_t instanceId, float durationSeconds, 
     }
 }
 
+void CharacterRenderer::inheritFadeIn(uint32_t sourceInstanceId, uint32_t targetInstanceId, float targetOpacity) {
+    const float clampedTarget = std::clamp(targetOpacity, 0.0f, 1.0f);
+    const auto srcIt = instances.find(sourceInstanceId);
+    auto dstIt = instances.find(targetInstanceId);
+    if (dstIt == instances.end()) return;
+    if (srcIt == instances.end() || srcIt->second.fadeInDuration <= 0.0f ||
+        srcIt->second.fadeInTime >= srcIt->second.fadeInDuration) {
+        setInstanceOpacity(targetInstanceId, clampedTarget);
+        return;
+    }
+    const auto& src = srcIt->second;
+    auto& dst = dstIt->second;
+    dst.fadeInTime = src.fadeInTime;
+    dst.fadeInDuration = src.fadeInDuration;
+    dst.fadeInTargetOpacity = clampedTarget;
+    dst.opacity = fadeInOpacity(clampedTarget, dst.fadeInTime, dst.fadeInDuration);
+    for (const auto& attachment : dst.weaponAttachments) {
+        if (auto w = instances.find(attachment.weaponInstanceId); w != instances.end()) {
+            w->second.opacity = dst.opacity;
+            w->second.fadeInDuration = 0.0f;
+        }
+        for (const auto& effect : attachment.effects) {
+            if (auto e = instances.find(effect.effectInstanceId); e != instances.end()) {
+                e->second.opacity = dst.opacity;
+                e->second.fadeInDuration = 0.0f;
+            }
+        }
+    }
+}
+
 float CharacterRenderer::getInstanceScale(uint32_t instanceId) const {
     return instances.at(instanceId).scale;
 }

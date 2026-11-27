@@ -2,11 +2,15 @@
 
 // Whole-model fades of units drawn by CharacterRenderer.
 //
-// A unit fades in when it appears and a corpse fades out when the server
-// removes it (SMSG_DESTROY_OBJECT or out of range; ledger #75c). Both use one
-// duration. It is not taken from game data: no DBC, M2 or FrameXML value
-// governs it, and the fade-in this client already had used 0.5 s. A native
-// recording of a corpse despawning is what would replace it.
+// Both newly spawned/summoned units (UPDATETYPE_CREATE_OBJECT2) and existing
+// world creatures or remote players entering visibility range
+// (UPDATETYPE_CREATE_OBJECT at 100 yd) fade in over kUnitSpawnFadeInSeconds
+// (2.0 s) along a cubic u^3 ramp on Native TBC 2.4.3 build 8606 (measured at
+// ~93 Hz on pair 11, _experiments/20261127T221630Z.enemy_approach_fade_in_speed:
+// Saltstone Crystalhide RMSE 0.0071, remote player RMSE 0.0075, Deathforge
+// Guardian RMSE 0.0173). A corpse fades out over kUnitFadeSeconds (0.5 s) and
+// a living server-removed unit over kUnitDespawnFadeOutSeconds (1.5 s) when the
+// server removes it (SMSG_DESTROY_OBJECT or out of range; ledger #75c).
 
 #include <algorithm>
 #include <cstdint>
@@ -18,10 +22,10 @@ namespace wowee::rendering {
 inline constexpr float kUnitFadeSeconds = 0.5f;
 inline constexpr float kKitOpacityTransitionSeconds = 1.0f;
 
-/// Newly spawned/summoned units (SMSG_UPDATE_OBJECT UPDATETYPE_CREATE_OBJECT2)
-/// fade in over 2.0 s with a quadratic ease-in curve on TBC 2.4.3 build 8606
-/// (measured at 30 Hz on pair 13 for Summon Imp 688, Summon Voidwalker 697,
-/// and Summon Felguard 30146).
+/// Units appearing in the world -- both newly spawned/summoned units
+/// (UPDATETYPE_CREATE_OBJECT2) and existing creatures or remote players
+/// streaming into visibility range (UPDATETYPE_CREATE_OBJECT) -- fade in over
+/// 2.0 s with a cubic (u^3) ease-in curve on TBC 2.4.3 build 8606.
 inline constexpr float kUnitSpawnFadeInSeconds = 2.0f;
 
 /// Living units removed by the server (e.g. dismissed/replaced summoned pets)
@@ -47,22 +51,32 @@ inline constexpr float gameObjectSpawnFadeDuration(bool newlySpawned) {
     return newlySpawned ? kGameObjectFadeInSeconds : 0.0f;
 }
 
-/// Spawn fade-in duration for a creature instance. In-place display changes
-/// (shapeshift/transform IN or OUT, death revert to native display, `.npc setmodel`)
-/// swap models immediately at full display alpha (0 s) on TBC 2.4.3 build 8606;
-/// newly summoned/created units fade in over 2.0 s, and existing units entering
-/// view fade in over 0.5 s.
-inline constexpr float creatureSpawnFadeDuration(bool displayChanged, bool newlySpawned) {
-    if (displayChanged) return 0.0f;
-    return newlySpawned ? kUnitSpawnFadeInSeconds : kUnitFadeSeconds;
-}
-
-/// Opacity `elapsed` seconds into a spawn fade-in toward `targetOpacity`.
-inline float fadeInOpacity(float targetOpacity, float elapsed, float duration) {
+/// Opacity `elapsed` seconds into a newly spawned dynamic GameObject fade-in.
+inline float gameObjectFadeInOpacity(float targetOpacity, float elapsed, float duration) {
     const float clampedTarget = std::clamp(targetOpacity, 0.0f, 1.0f);
     if (duration <= 0.0f) return clampedTarget;
     const float u = std::clamp(elapsed / duration, 0.0f, 1.0f);
     return std::clamp(clampedTarget * u * u, 0.0f, 1.0f);
+}
+
+/// Spawn fade-in duration for a unit instance. In-place display changes
+/// (shapeshift/transform IN or OUT, death revert to native display, `.npc setmodel`)
+/// swap models immediately at full display alpha (0 s) on TBC 2.4.3 build 8606;
+/// both newly summoned/created units (CREATE_OBJECT2) and existing units entering
+/// visibility range (CREATE_OBJECT) fade in over kUnitSpawnFadeInSeconds (2.0 s).
+inline constexpr float creatureSpawnFadeDuration(bool displayChanged, bool newlySpawned) {
+    (void)newlySpawned;
+    return displayChanged ? 0.0f : kUnitSpawnFadeInSeconds;
+}
+
+/// Opacity `elapsed` seconds into a unit spawn or enter-view fade-in toward
+/// `targetOpacity`. Native TBC 2.4.3 eases unit appearance as the cube of
+/// elapsed/duration (u^3, matching kitTransitionOpacity).
+inline float fadeInOpacity(float targetOpacity, float elapsed, float duration) {
+    const float clampedTarget = std::clamp(targetOpacity, 0.0f, 1.0f);
+    if (duration <= 0.0f) return clampedTarget;
+    const float u = std::clamp(elapsed / duration, 0.0f, 1.0f);
+    return std::clamp(clampedTarget * u * u * u, 0.0f, 1.0f);
 }
 
 /// Opacity `elapsed` seconds into a fade-out that began at `startOpacity`.

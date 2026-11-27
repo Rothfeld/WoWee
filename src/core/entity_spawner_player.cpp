@@ -443,6 +443,9 @@ void EntitySpawner::spawnOnlinePlayer(uint64_t guid,
     } else {
         charRenderer->playAnimation(instanceId, remoteIdleAnimation(guid), true);
     }
+    // Remote players entering visibility fade in over kUnitSpawnFadeInSeconds
+    // (2.0 s cubic u^3) on Native TBC 2.4.3, matching creatures.
+    charRenderer->startFadeIn(instanceId, rendering::kUnitSpawnFadeInSeconds, 1.0f);
 
     // The mount field may have arrived before this render instance, or the
     // player may be re-created without another values update. Reconcile from

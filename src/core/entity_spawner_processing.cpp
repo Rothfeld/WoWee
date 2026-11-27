@@ -1807,6 +1807,7 @@ void EntitySpawner::processPendingRemotePlayerMounts() {
         uint32_t mountInstance = cr->createInstance(modelId, pos, glm::vec3(0.0f), mountScale);
         if (mountInstance != 0) {
             cr->setInstanceCreatureMaterialRules(mountInstance, true);
+            cr->inheritFadeIn(riderInstance, mountInstance, creatureDisplayAlpha(displayId));
             const bool moving = gameHandler_ && [&] {
                 auto entity = gameHandler_->getEntityManager().getEntity(guid);
                 return entity && entity->isActivelyMoving();
@@ -2355,7 +2356,7 @@ void EntitySpawner::processFadingGameObjects() {
     const auto now = std::chrono::steady_clock::now();
     std::erase_if(fadingInGameObjects_, [&](FadingInGameObject& fadingIn) {
         const float elapsed = std::chrono::duration<float>(now - fadingIn.start).count();
-        const float alpha = rendering::fadeInOpacity(1.0f, elapsed, rendering::kGameObjectFadeInSeconds);
+        const float alpha = rendering::gameObjectFadeInOpacity(1.0f, elapsed, rendering::kGameObjectFadeInSeconds);
         fadingIn.currentAlpha = alpha;
         m2->setInstanceFade(fadingIn.instanceId, alpha);
         return alpha >= 1.0f;
