@@ -2185,6 +2185,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         while (targetLOD > 0 && !(model.availableLODs & (1u << targetLOD))) --targetLOD;
 
         const glm::mat4 modelView = camera.getViewMatrix() * instance.modelMatrix;
+        const float instanceOriginViewZ = (modelView * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)).z;
         for (uint32_t bi = 0; bi < model.batches.size(); ++bi) {
             const auto& batch = model.batches[bi];
             if (batch.indexCount == 0) continue;
@@ -2222,14 +2223,36 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             }
             if (!batch.materialSet) continue;
 
+            const bool opaqueByMaterial = batch.blendMode == M2_BLEND_OPAQUE;
+            const bool silhouetteCutout = !model.isSpellEffect && opaqueByMaterial &&
+                                          batch.alphaIsSilhouette;
+            const bool forceCutout =
+                !model.isSpellEffect &&
+                !m2BlendIsAdditive(batch.blendMode) &&
+                (model.isGroundDetail || silhouetteCutout ||
+                 m2BatchNeedsAlphaTest(batch.blendMode, batch.hasAlpha));
+            uint8_t effectiveBlendMode = batch.blendMode;
+            if (model.isSpellEffect && !batch.hasAuthoredMaterial) {
+                if (effectiveBlendMode <= 1) effectiveBlendMode = 3;
+                else if (effectiveBlendMode == 4 || effectiveBlendMode == 5) effectiveBlendMode = 3;
+            }
+            if (forceCutout) effectiveBlendMode = 1;
+
             glm::vec4 point(batch.sortCenter, 1.0f);
             if (batch.sortBone < instance.boneMatrices.size()) {
                 point = instance.boneMatrices[batch.sortBone] * point;
             }
+            const float batchSortDepth = m2TransparentBatchSortDepth(
+                skyMode_, (modelView * point).z, batch.skyShellRadius, instance.scale);
             TransparentBatchDraw draw;
             draw.sortKey.priorityPlane = batch.priorityPlane;
-            draw.sortKey.viewDepth = m2TransparentBatchSortDepth(
-                skyMode_, (modelView * point).z, batch.skyShellRadius, instance.scale);
+            if (instanceFaded && !skyMode_) {
+                draw.sortKey.viewDepth = instanceOriginViewZ;
+                draw.sortKey.fadedOpaqueBase = (effectiveBlendMode <= 1 && !batch.projected);
+                draw.sortKey.secondaryViewDepth = batchSortDepth;
+            } else {
+                draw.sortKey.viewDepth = batchSortDepth;
+            }
             draw.instanceIndex = entry.index;
             draw.modelId = entry.modelId;
             draw.batchIndex = bi;
@@ -2314,6 +2337,23 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             }
         }
 
+        // Pipeline and cutout state (mirrors Pass 1 so faded silhouetteCutout /
+        // alpha-key batches discard < 224/255 in both depth prepass and alpha pass).
+        const bool opaqueByMaterial = batch.blendMode == M2_BLEND_OPAQUE;
+        const bool silhouetteCutout = !model.isSpellEffect && opaqueByMaterial &&
+                                      batch.alphaIsSilhouette;
+        const bool forceCutout =
+            !model.isSpellEffect &&
+            !m2BlendIsAdditive(batch.blendMode) &&
+            (model.isGroundDetail || silhouetteCutout ||
+             m2BatchNeedsAlphaTest(batch.blendMode, batch.hasAlpha));
+        uint8_t effectiveBlendMode = batch.blendMode;
+        if (model.isSpellEffect && !batch.hasAuthoredMaterial) {
+            if (effectiveBlendMode <= 1) effectiveBlendMode = 3;
+            else if (effectiveBlendMode == 4 || effectiveBlendMode == 5) effectiveBlendMode = 3;
+        }
+        if (forceCutout) effectiveBlendMode = 1;
+
         // Write single instance entry to SSBO
         if (instanceDataCount_ >= MAX_INSTANCE_DATA) continue;
         uint32_t drawOffset = instanceDataCount_;
@@ -2332,7 +2372,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             int32_t lf = (instance.outdoorShadowed ? 1 : 0) |
                          (instance.customLightRig ? 2 : 0) |
                          (instance.interiorFog ? 4 : 0) |
-                         ((instanceFaded && batch.blendMode <= 1) ? 8 : 0);
+                         ((instanceFaded && effectiveBlendMode <= 1) ? 8 : 0);
             e.flags = lf;
             const glm::vec3 bc = 0.5f * (instance.worldBoundsMin + instance.worldBoundsMax);
             e.boundsRadius = std::max(0.5f * glm::length(instance.worldBoundsMax - instance.worldBoundsMin), 0.5f);
@@ -2357,35 +2397,21 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         }
         instanceDataCount_++;
 
-        // Pipeline selection
-        uint8_t effectiveBlendMode = batch.blendMode;
-        if (model.isSpellEffect && !batch.hasAuthoredMaterial) {
-            if (effectiveBlendMode <= 1) effectiveBlendMode = 3;
-            else if (effectiveBlendMode == 4 || effectiveBlendMode == 5) effectiveBlendMode = 3;
-        }
-
-        VkPipeline desiredPipeline;
-        switch (effectiveBlendMode) {
-            case 2: desiredPipeline = alphaPipeline_; break;
-            case M2_BLEND_MODULATE: desiredPipeline = modPipeline_; break;
-            case M2_BLEND_MODULATE2X: desiredPipeline = mod2xPipeline_; break;
-            default: desiredPipeline = additivePipeline_; break;
-        }
-        // An opaque layer of a faded instance: blended by its fade.
-        if (instanceFaded && effectiveBlendMode <= 1) desiredPipeline = alphaPipeline_;
-        if (m2UseAuthoredCull(cullAlphaPipeline_ || cullAdditivePipeline_, skyMode_,
-                              batch.hasAuthoredMaterial,
-                              m2FoliageTransformPreservesWinding(e.model), batch.materialFlags)) {
-            desiredPipeline = culledPipeline(desiredPipeline);
-        }
-        if (desiredPipeline != currentPipeline) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, desiredPipeline);
-            currentPipeline = desiredPipeline;
-        }
+        const bool useAuthoredCull = m2UseAuthoredCull(
+            cullAlphaPipeline_ || cullAdditivePipeline_ || cullFadeAlphaPipeline_,
+            skyMode_, batch.hasAuthoredMaterial,
+            m2FoliageTransformPreservesWinding(e.model), batch.materialFlags);
+        const bool useFadeDepthPrepass =
+            !projectedDraw && !skyMode_ && instanceFaded && effectiveBlendMode <= 1 &&
+            fadeDepthPipeline_ != VK_NULL_HANDLE && fadeAlphaPipeline_ != VK_NULL_HANDLE;
 
         if (batch.materialUBOMapped) {
             auto* mat = static_cast<M2MaterialUBO*>(batch.materialUBOMapped);
             mat->interiorDarken = 0.0f;
+            if (forceCutout) {
+                mat->alphaTest = model.isGroundDetail ? 3 : 1;
+                if (model.isGroundDetail) mat->unlit = 0;
+            }
         }
 
         if (batch.materialSet != currentMaterialSet) {
@@ -2401,6 +2427,41 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         fillDrawMode(pc, model, skyMode_);
         pc.instanceDataOffset = static_cast<int32_t>(drawOffset);
         vkCmdPushConstants(cmd, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), &pc);
+        if (useFadeDepthPrepass) {
+            VkPipeline depthPipe = useAuthoredCull ? culledPipeline(fadeDepthPipeline_) : fadeDepthPipeline_;
+            if (depthPipe != currentPipeline) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depthPipe);
+                currentPipeline = depthPipe;
+            }
+            vkCmdDrawIndexed(cmd, batch.indexCount, 1, batch.indexStart, 0, 0);
+
+            VkPipeline fadePipe = useAuthoredCull ? culledPipeline(fadeAlphaPipeline_) : fadeAlphaPipeline_;
+            if (fadePipe != currentPipeline) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, fadePipe);
+                currentPipeline = fadePipe;
+            }
+            vkCmdDrawIndexed(cmd, batch.indexCount, 1, batch.indexStart, 0, 0);
+            lastDrawCallCount += 2;
+            continue;
+        }
+
+        VkPipeline desiredPipeline;
+        switch (effectiveBlendMode) {
+            case 2: desiredPipeline = alphaPipeline_; break;
+            case M2_BLEND_MODULATE: desiredPipeline = modPipeline_; break;
+            case M2_BLEND_MODULATE2X: desiredPipeline = mod2xPipeline_; break;
+            default: desiredPipeline = additivePipeline_; break;
+        }
+        // An opaque layer of a faded instance without depth prepass (e.g. skyMode): blended by its fade.
+        if (instanceFaded && effectiveBlendMode <= 1) desiredPipeline = alphaPipeline_;
+        if (useAuthoredCull) {
+            desiredPipeline = culledPipeline(desiredPipeline);
+        }
+        if (desiredPipeline != currentPipeline) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, desiredPipeline);
+            currentPipeline = desiredPipeline;
+        }
+
         if (projectedDraw) {
             const VkDeviceSize projectedOffset = 0;
             vkCmdBindVertexBuffers(cmd, 0, 1, &projectedVB_[vkCtx_->getCurrentFrame()], &projectedOffset);

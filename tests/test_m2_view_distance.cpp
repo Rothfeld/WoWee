@@ -1,10 +1,17 @@
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <string>
+#include <vector>
 
+#include "rendering/m2_transparent_sort.hpp"
 #include "rendering/m2_view_distance.hpp"
 
+using wowee::rendering::M2TransparentBatchKey;
 using wowee::rendering::m2InstanceMaxDistSq;
+using wowee::rendering::m2TransparentBatchBefore;
 using wowee::rendering::tbcDoodadDistanceAlpha;
 using wowee::rendering::tbcDoodadFadeBand;
 using wowee::rendering::tbcDoodadOpaqueMaxDistance;
@@ -134,35 +141,46 @@ TEST_CASE("TBC SmallCull maps WorldDetail and Environment Detail onto 0.07 / 0.0
     CHECK(tbcSmallCullForEnvironmentDetail(1.5f) == Catch::Approx(0.01f));
 }
 
-TEST_CASE("Outdoor ADT MDDF doodads follow TBC SmallCull 2.5*r/smallCull projection law",
+TEST_CASE("Placed ADT MDDF and WMO MODD doodads share TBC 0.40 yd radius floor and 0.04 baseline threshold",
           "[m2][viewdist][smallcull]") {
-    // Empirically verified on WOWEE_PAIR=3 in Northshire Abbey across smallCull = 0.07, 0.04, 0.01:
-    // stein.m2 (vrad=0.209 -> floor 0.22), jar01.m2 (vrad=0.392), sack01.m2 (vrad=0.562),
-    // barrel01.m2 (vrad=0.616), stormwindgypsywagon01.m2 (vrad=7.13).
-    CHECK(tbcDoodadOpaqueMaxDistance(0.209f, 0.07f) == Catch::Approx(7.85714f).margin(0.01f));
-    CHECK(tbcDoodadOpaqueMaxDistance(0.209f, 0.04f) == Catch::Approx(13.75f));
-    CHECK(tbcDoodadOpaqueMaxDistance(0.209f, 0.01f) == Catch::Approx(55.0f));
+    // Empirically verified on WOWEE_PAIR=15 (Shadowmoon Valley swath_skull.m2 pile,
+    // uid 969441..969450, vrad=0.168628 * scale 1.5557..1.9951 = 0.2623..0.3364 yd)
+    // and cross-checked on Northshire Abbey outdoor MDDF props across SetWorldDetail(0..2)
+    // and SetCVar("smallCull", 0.07..0.0001):
+    // - Small props with scaled vertexRadius <= 0.40 yd (swath_skull.m2, stein.m2 0.209,
+    //   jar01.m2 0.3915, BattleGladeSkull01..04 0.24..0.38) clamp to 0.40 yd -> 25.0 yd
+    //   opaque + 5.0 yd objectFade band = [25.0 yd, 30.0 yd] across all WorldDetail levels.
+    // - Larger props scale by 62.5 * vertexRadius: sack01.m2 (0.562) -> 35.125 yd,
+    //   barrel01.m2 (0.616) -> 38.5 yd, stormwindgypsywagon01.m2 (7.13) -> 445.625 yd.
+    for (float sc : {0.07f, 0.04f, 0.01f, 0.0001f}) {
+        // Shadowmoon swath_skull.m2 across all 10 pile scales (1.5557..1.9951):
+        CHECK(tbcDoodadOpaqueMaxDistance(0.168628f * 1.5557f, sc) == Catch::Approx(25.0f));
+        CHECK(tbcDoodadOpaqueMaxDistance(0.168628f * 1.9951f, sc) == Catch::Approx(25.0f));
 
-    CHECK(tbcDoodadOpaqueMaxDistance(0.392f, 0.07f) == Catch::Approx(14.0f));
-    CHECK(tbcDoodadOpaqueMaxDistance(0.392f, 0.04f) == Catch::Approx(24.5f));
+        // Northshire stein.m2 (0.209) and jar01.m2 (0.392):
+        CHECK(tbcDoodadOpaqueMaxDistance(0.209f, sc) == Catch::Approx(25.0f));
+        CHECK(tbcDoodadOpaqueMaxDistance(0.392f, sc) == Catch::Approx(25.0f));
 
-    CHECK(tbcDoodadOpaqueMaxDistance(0.562f, 0.07f) == Catch::Approx(20.0714f).margin(0.01f));
-    CHECK(tbcDoodadOpaqueMaxDistance(0.562f, 0.04f) == Catch::Approx(35.125f));
+        // Larger outdoor MDDF props:
+        CHECK(tbcDoodadOpaqueMaxDistance(0.562f, sc) == Catch::Approx(35.125f));
+        CHECK(tbcDoodadOpaqueMaxDistance(0.616f, sc) == Catch::Approx(38.5f));
+        CHECK(tbcDoodadOpaqueMaxDistance(7.13f, sc) == Catch::Approx(445.625f));
+    }
 
-    CHECK(tbcDoodadOpaqueMaxDistance(0.616f, 0.07f) == Catch::Approx(22.0f));
-    CHECK(tbcDoodadOpaqueMaxDistance(0.616f, 0.04f) == Catch::Approx(38.5f));
-
-    CHECK(tbcDoodadOpaqueMaxDistance(7.13f, 0.04f) == Catch::Approx(445.625f));
-    CHECK(tbcDoodadOpaqueMaxDistance(7.13f, 0.01f, /*distCull=*/500.0f) == Catch::Approx(500.0f));
+    CHECK(tbcDoodadOpaqueMaxDistance(7.13f, 0.01f, /*distCull=*/500.0f) == Catch::Approx(445.625f));
+    CHECK(tbcDoodadOpaqueMaxDistance(12.0f, 0.04f, /*distCull=*/500.0f) == Catch::Approx(500.0f));
 }
 
-TEST_CASE("WMO interior MODD doodads cull floor skulls at 25 yd with 5 yd objectFade band",
+TEST_CASE("WMO interior MODD and outdoor skull piles fade across [25.0 yd, 30.0 yd] with objectFade",
           "[m2][viewdist][smallcull][wmo]") {
-    // Molten Core floor skulls (BattleGladeSkull01..04, scaled vertexRadius 0.24..0.38 yd)
-    // hit the 0.40-yd WMO MODD radius floor at TBC's fixed 0.04 threshold -> 25.0 yd opaque,
-    // invariant to WorldDetail 0..2, while large cavern vents/lava falls draw across the cavern.
-    for (float sc : {0.07f, 0.04f, 0.01f}) {
-        CHECK(tbcDoodadOpaqueMaxDistance(0.30f, sc, 0.0f, /*wmoDoodad=*/true) == Catch::Approx(25.0f));
+    // Both Molten Core WMO MODD skulls (BattleGladeSkull01..04, 0.24..0.38 yd) and
+    // Shadowmoon outdoor MDDF skulls (swath_skull.m2, 0.2623..0.3364 yd) hit the 0.40-yd
+    // radius floor -> 25.0 yd opaque + 5.0 yd objectFade band = [25.0 yd, 30.0 yd] unified!
+    for (bool wmoDoodad : {false, true}) {
+        for (float sc : {0.07f, 0.04f, 0.01f}) {
+            CHECK(tbcDoodadOpaqueMaxDistance(0.2623f, sc, 0.0f, wmoDoodad) == Catch::Approx(25.0f));
+            CHECK(tbcDoodadOpaqueMaxDistance(0.3364f, sc, 0.0f, wmoDoodad) == Catch::Approx(25.0f));
+        }
     }
     CHECK(tbcDoodadOpaqueMaxDistance(3.00f, 0.04f, 500.0f, /*wmoDoodad=*/true) == Catch::Approx(187.5f));
     CHECK(tbcDoodadOpaqueMaxDistance(38.89f, 0.04f, 500.0f, /*wmoDoodad=*/true) == Catch::Approx(500.0f));
@@ -174,6 +192,7 @@ TEST_CASE("WMO interior MODD doodads cull floor skulls at 25 yd with 5 yd object
 
     CHECK(tbcDoodadDistanceAlpha(23.97f * 23.97f, opaqueDist, fadeBand) == Catch::Approx(1.0f));
     CHECK(tbcDoodadDistanceAlpha(25.0f * 25.0f, opaqueDist, fadeBand) == Catch::Approx(1.0f));
+    CHECK(tbcDoodadDistanceAlpha(27.5f * 27.5f, opaqueDist, fadeBand) == Catch::Approx(0.50f));
     CHECK(tbcDoodadDistanceAlpha(27.75f * 27.75f, opaqueDist, fadeBand) == Catch::Approx(0.45f));
     CHECK(tbcDoodadDistanceAlpha(30.0f * 30.0f, opaqueDist, fadeBand) == Catch::Approx(0.0f));
 
@@ -192,4 +211,67 @@ TEST_CASE("WMO interior MODD doodads cull floor skulls at 25 yd with 5 yd object
           == Catch::Approx(1900.0f));
     CHECK(distanceOf(m2InstanceMaxDistSq(base, 1.0f, false, 1900.0f, true, 70.0f, 30.0f))
           == Catch::Approx(70.0f));
+}
+
+TEST_CASE("Faded overlapping skull piles sort back-to-front with opaque skull base before eye/spore glows",
+          "[m2][viewdist][transparent_sort]") {
+    // swath_skull.m2 has 3 batches per skull:
+    //   batch[0]: prio = 1, M2_BLEND_ADD_ALPHA (spore glow)
+    //   batch[1]: prio = 0, M2_BLEND_ALPHA_KEY (fadedOpaqueBase = true, solid skull mesh)
+    //   batch[2]: prio = 0, M2_BLEND_ADD_ALPHA (fadedOpaqueBase = false, eye-socket glow)
+    // When viewing from behind the skull, batch[2]'s eye-socket sortCenter can be slightly
+    // further from camera (e.g. -27.25) than batch[1]'s cranium sortCenter (-27.05).
+    // Grouping faded instances by instanceOriginViewZ and sorting fadedOpaqueBase first
+    // guarantees each skull's depth prepass + EQUAL alpha pass runs before its eye glow,
+    // nearer skulls composite after farther skulls, and prio=1 spore glows composite last.
+    struct Entry {
+        std::string label;
+        M2TransparentBatchKey key;
+    };
+    std::vector<Entry> draws = {
+        {"near_spore_p1", {1, -26.10f, false, -26.05f}},
+        {"near_eyes_p0",  {0, -26.10f, false, -26.28f}},
+        {"near_skull_p0", {0, -26.10f, true,  -26.08f}},
+        {"far_eyes_p0",   {0, -27.15f, false, -27.32f}},
+        {"far_spore_p1",  {1, -27.15f, false, -27.10f}},
+        {"far_skull_p0",  {0, -27.15f, true,  -27.12f}},
+    };
+
+    std::stable_sort(draws.begin(), draws.end(),
+                     [](const Entry& a, const Entry& b) {
+                         return m2TransparentBatchBefore(a.key, b.key);
+                     });
+
+    REQUIRE(draws[0].label == "far_skull_p0");
+    REQUIRE(draws[1].label == "far_eyes_p0");
+    REQUIRE(draws[2].label == "near_skull_p0");
+    REQUIRE(draws[3].label == "near_eyes_p0");
+    REQUIRE(draws[4].label == "far_spore_p1");
+    REQUIRE(draws[5].label == "near_spore_p1");
+
+    // Exhaustively verify strict weak ordering (irreflexive, asymmetric, transitive)
+    // across mixed faded and unfaded keys so std::stable_sort never sees a cycle.
+    const std::array<M2TransparentBatchKey, 8> sampleKeys = {{
+        {-1, -20.0f, false, 0.0f},
+        { 0, -27.15f, true,  -27.12f},
+        { 0, -27.15f, false, -27.32f},
+        { 0, -26.80f, false, 0.0f},
+        { 0, -26.10f, true,  -26.08f},
+        { 0, -26.10f, false, -26.28f},
+        { 1, -27.15f, false, -27.10f},
+        { 1, -26.10f, false, -26.05f},
+    }};
+    for (size_t i = 0; i < sampleKeys.size(); ++i) {
+        REQUIRE_FALSE(m2TransparentBatchBefore(sampleKeys[i], sampleKeys[i]));
+        for (size_t j = 0; j < sampleKeys.size(); ++j) {
+            if (m2TransparentBatchBefore(sampleKeys[i], sampleKeys[j])) {
+                REQUIRE_FALSE(m2TransparentBatchBefore(sampleKeys[j], sampleKeys[i]));
+                for (size_t k = 0; k < sampleKeys.size(); ++k) {
+                    if (m2TransparentBatchBefore(sampleKeys[j], sampleKeys[k])) {
+                        REQUIRE(m2TransparentBatchBefore(sampleKeys[i], sampleKeys[k]));
+                    }
+                }
+            }
+        }
+    }
 }

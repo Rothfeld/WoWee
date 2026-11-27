@@ -1193,6 +1193,14 @@ private:
     VkPipeline cullAdditivePipeline_ = VK_NULL_HANDLE;
     VkPipeline cullModPipeline_ = VK_NULL_HANDLE;
     VkPipeline cullMod2xPipeline_ = VK_NULL_HANDLE;
+    // Depth-prepass + EQUAL-depth alpha-blend pair for faded opaque/cutout M2
+    // batches in Pass 2 so closed two-sided meshes (such as swath_skull.m2) do
+    // not blend their back faces over their front faces or lose depth occlusion
+    // against additive eye/spore glow submeshes.
+    VkPipeline fadeDepthPipeline_ = VK_NULL_HANDLE;
+    VkPipeline fadeAlphaPipeline_ = VK_NULL_HANDLE;
+    VkPipeline cullFadeDepthPipeline_ = VK_NULL_HANDLE;
+    VkPipeline cullFadeAlphaPipeline_ = VK_NULL_HANDLE;
     /// The back-face-culling twin of a main-pass pipeline, or the pipeline
     /// itself where there is none.
     [[nodiscard]] VkPipeline culledPipeline(VkPipeline p) const {
@@ -1202,6 +1210,8 @@ private:
         if (p == additivePipeline_ && cullAdditivePipeline_) return cullAdditivePipeline_;
         if (p == modPipeline_ && cullModPipeline_) return cullModPipeline_;
         if (p == mod2xPipeline_ && cullMod2xPipeline_) return cullMod2xPipeline_;
+        if (p == fadeDepthPipeline_ && cullFadeDepthPipeline_) return cullFadeDepthPipeline_;
+        if (p == fadeAlphaPipeline_ && cullFadeAlphaPipeline_) return cullFadeAlphaPipeline_;
         return p;
     }
     /// The ablation's clutter phase; see setSkipGroundDetail.

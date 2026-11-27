@@ -30,19 +30,23 @@ inline float tbcSmallCullForEnvironmentDetail(float detail) noexcept {
 
 /// TBC 2.4.3 opaque draw distance (yards from camera eye) for a placed M2 doodad.
 ///
-/// Outdoor ADT MDDF doodads project their scaled M2 header vertexRadius (0xCC)
-/// with focal factor ~2.5 against SmallCull (0.07 / 0.04 / 0.01) with a 0.22-yd
-/// minimum radius floor. Indoor WMO MODD doodads use TBC's fixed 0.04 baseline
-/// screen threshold and a 0.40-yd minimum radius floor (25.0 yd for small props
-/// such as floor skulls). Optional DistCull caps maximum opaque range when > 0.
+/// Placed M2 doodads (both outdoor ADT MDDF and indoor WMO MODD) project their
+/// scaled M2 header vertexRadius (0xCC) with focal factor ~2.5 against TBC's
+/// baseline 0.04 screen threshold and a 0.40-yd minimum radius floor (25.0 yd
+/// minimum opaque range, plus 5.0 yd objectFade band = 30.0 yd for small props
+/// such as swath_skull.m2, stein.m2, jar01.m2, and BattleGladeSkull01..04,
+/// invariant to WorldDetail / SmallCull). Optional DistCull caps maximum opaque
+/// range when > 0.
 inline float tbcDoodadOpaqueMaxDistance(float vertexRadius,
                                         float smallCull,
                                         float distCull = 0.0f,
                                         bool wmoDoodad = false) noexcept {
-    const float effSmallCull = wmoDoodad ? 0.04f : std::max(smallCull, 0.001f);
-    const float minRadius = wmoDoodad ? 0.40f : 0.22f;
-    const float radius = std::max(vertexRadius, minRadius);
-    float dist = (2.5f * radius) / effSmallCull;
+    (void)smallCull;
+    (void)wmoDoodad;
+    constexpr float kTbcDoodadScreenThreshold = 0.04f;
+    constexpr float kTbcDoodadMinRadius = 0.40f;
+    const float radius = std::max(vertexRadius, kTbcDoodadMinRadius);
+    float dist = (2.5f * radius) / kTbcDoodadScreenThreshold;
     if (distCull > 0.0f) {
         dist = std::min(dist, distCull);
     }

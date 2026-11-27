@@ -1899,6 +1899,10 @@ void M2Renderer::recreatePipelines() {
     destroy(device, mod2xPipeline_);
     destroy(device, cullModPipeline_);
     destroy(device, cullMod2xPipeline_);
+    destroy(device, fadeDepthPipeline_);
+    destroy(device, fadeAlphaPipeline_);
+    destroy(device, cullFadeDepthPipeline_);
+    destroy(device, cullFadeAlphaPipeline_);
     destroy(device, particlePipeline_);
     destroy(device, particleAdditivePipeline_);
     destroy(device, particleModPipeline_);

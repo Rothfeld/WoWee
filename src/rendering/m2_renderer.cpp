@@ -355,7 +355,8 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
                                VkPipelineCreateFlags flags = 0, VkPipeline basePipeline = VK_NULL_HANDLE,
                                bool alphaToCoverage = false,
                                VkCullModeFlags cullMode = VK_CULL_MODE_NONE,
-                               VkFrontFace frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE) -> VkPipeline {
+                               VkFrontFace frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+                               VkCompareOp depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL) -> VkPipeline {
         auto builder = PipelineBuilder()
             .setShaders(m2Vert.stageInfo(VK_SHADER_STAGE_VERTEX_BIT),
                         m2Frag.stageInfo(VK_SHADER_STAGE_FRAGMENT_BIT))
@@ -366,7 +367,7 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
             // pushed to the far plane, so the test is what lets ground drawn
             // before it occlude it, and a write would put the far plane over
             // everything drawn after.
-            .setDepthTest(true, skyMode_ ? false : depthWrite, VK_COMPARE_OP_LESS_OR_EQUAL)
+            .setDepthTest(true, skyMode_ ? false : depthWrite, depthCompare)
             .setColorBlendAttachment(blendState)
             .setMultisample(msaaSamples);
         // MSAA alpha-to-coverage dithers the shader's sharpened cutout alpha
@@ -419,6 +420,20 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
                                      VK_PIPELINE_CREATE_DERIVATIVE_BIT, opaquePipeline_);
     additivePipeline_ = buildM2Pipeline(PipelineBuilder::blendAdditive(), false,
                                         VK_PIPELINE_CREATE_DERIVATIVE_BIT, opaquePipeline_);
+    if (!skyMode_) {
+        VkPipelineColorBlendAttachmentState depthOnly = PipelineBuilder::blendDisabled();
+        depthOnly.colorWriteMask = 0;
+        fadeDepthPipeline_ = buildM2Pipeline(
+            depthOnly, true, VK_PIPELINE_CREATE_DERIVATIVE_BIT, opaquePipeline_);
+        fadeAlphaPipeline_ = buildM2Pipeline(
+            PipelineBuilder::blendAlpha(), false, VK_PIPELINE_CREATE_DERIVATIVE_BIT,
+            opaquePipeline_, false, VK_CULL_MODE_NONE, VK_FRONT_FACE_COUNTER_CLOCKWISE,
+            VK_COMPARE_OP_EQUAL);
+        if (!fadeDepthPipeline_ || !fadeAlphaPipeline_) {
+            LOG_ERROR("M2: failed to build distance-fade depth/alpha pipelines");
+            return false;
+        }
+    }
     // M2 blend modes 5 (Mod, dst * src) and 6 (Mod2x, dst * src * 2) multiply
     // what is behind them; the destination alpha is kept. Drawn additively,
     // Magisters' Terrace's scrying orb (BE_ScryingOrb.m2: its ball and both
@@ -443,6 +458,8 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
     // a magenta sheet over the room whenever the camera dipped under it,
     // where the original shows nothing.
     if (!skyMode_ && enableFoliageCull) {
+        VkPipelineColorBlendAttachmentState depthOnly = PipelineBuilder::blendDisabled();
+        depthOnly.colorWriteMask = 0;
         cullAlphaPipeline_ = buildM2Pipeline(
             PipelineBuilder::blendAlpha(), false, VK_PIPELINE_CREATE_DERIVATIVE_BIT,
             opaquePipeline_, false, VK_CULL_MODE_BACK_BIT, kM2FoliageFrontFace);
@@ -455,7 +472,15 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
         cullMod2xPipeline_ = buildM2Pipeline(
             mod2xBlend, false, VK_PIPELINE_CREATE_DERIVATIVE_BIT,
             opaquePipeline_, false, VK_CULL_MODE_BACK_BIT, kM2FoliageFrontFace);
-        if (!cullAlphaPipeline_ || !cullAdditivePipeline_ || !cullModPipeline_ || !cullMod2xPipeline_) {
+        cullFadeDepthPipeline_ = buildM2Pipeline(
+            depthOnly, true, VK_PIPELINE_CREATE_DERIVATIVE_BIT,
+            opaquePipeline_, false, VK_CULL_MODE_BACK_BIT, kM2FoliageFrontFace);
+        cullFadeAlphaPipeline_ = buildM2Pipeline(
+            PipelineBuilder::blendAlpha(), false, VK_PIPELINE_CREATE_DERIVATIVE_BIT,
+            opaquePipeline_, false, VK_CULL_MODE_BACK_BIT, kM2FoliageFrontFace,
+            VK_COMPARE_OP_EQUAL);
+        if (!cullAlphaPipeline_ || !cullAdditivePipeline_ || !cullModPipeline_ || !cullMod2xPipeline_ ||
+            !cullFadeDepthPipeline_ || !cullFadeAlphaPipeline_) {
             LOG_ERROR("M2: failed to build one-sided blended pipelines");
             return false;
         }
@@ -1111,6 +1136,10 @@ void M2Renderer::shutdown() {
     destroyPipeline(mod2xPipeline_);
     destroyPipeline(cullModPipeline_);
     destroyPipeline(cullMod2xPipeline_);
+    destroyPipeline(fadeDepthPipeline_);
+    destroyPipeline(fadeAlphaPipeline_);
+    destroyPipeline(cullFadeDepthPipeline_);
+    destroyPipeline(cullFadeAlphaPipeline_);
     destroyPipeline(particlePipeline_);
     destroyPipeline(particleAdditivePipeline_);
     destroyPipeline(particleModPipeline_);

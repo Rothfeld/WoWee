@@ -10,11 +10,18 @@ namespace wowee::rendering {
 // Sort key for Pass 2 transparent M2 batches across all visible instances.
 // priorityPlane is the M2 batch's signed priorityPlane (negative draws under
 // plane 0, positive draws over plane 0). Within the same plane, viewDepth is
-// the batch's effective depth scalar (more negative = further from camera =
-// drawn earlier, back-to-front).
+// the primary depth scalar (more negative = further from camera = drawn
+// earlier, back-to-front). When a placed M2 instance is distance-faded into
+// Pass 2, viewDepth is the instance origin view-space Z, fadedOpaqueBase sorts
+// solid/cutout base batches (blendMode <= 1, drawn with depth prepass + EQUAL
+// alpha blend) ahead of additive/alpha overlays (e.g. swath_skull.m2 eye glow)
+// on the same priority plane, and secondaryViewDepth preserves submesh depth
+// order within each group.
 struct M2TransparentBatchKey {
     int8_t priorityPlane = 0;
     float viewDepth = 0.0f;
+    bool fadedOpaqueBase = false;
+    float secondaryViewDepth = 0.0f;
 };
 
 inline bool m2TransparentBatchBefore(const M2TransparentBatchKey& a,
@@ -22,7 +29,13 @@ inline bool m2TransparentBatchBefore(const M2TransparentBatchKey& a,
     if (a.priorityPlane != b.priorityPlane) {
         return a.priorityPlane < b.priorityPlane;
     }
-    return a.viewDepth < b.viewDepth;
+    if (a.viewDepth != b.viewDepth) {
+        return a.viewDepth < b.viewDepth;
+    }
+    if (a.fadedOpaqueBase != b.fadedOpaqueBase) {
+        return a.fadedOpaqueBase && !b.fadedOpaqueBase;
+    }
+    return a.secondaryViewDepth < b.secondaryViewDepth;
 }
 
 // Compute the mean radial distance from the model origin across a batch's
