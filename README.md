@@ -631,6 +631,7 @@ custom binary and catalog formats.
 | `L` / `M` / `O` / `H` | Quest log / map / social / player vs player |
 | `Enter` or `/` | Open chat |
 | `/unstuck` | Recover when terrain or WMO collision traps the character |
+| `Ctrl`+`PrintScreen` or `/replay [seconds]` | Save the last minutes of the session as a [replay file](docs/session-replay.md) |
 | `Escape` | Close windows, deselect, or open the game menu |
 | `F1` | Performance HUD (debug builds only) |
 
@@ -706,6 +707,7 @@ is not covered by the MIT license; see [LICENSE](LICENSE).
 
 - [Architecture](docs/architecture.md)
 - [Ticks that do not draw](docs/draw-schedule.md) (`WOWEE_DRAW_EVERY`, a host deciding per tick)
+- [Session record and replay](docs/session-replay.md) (`/replay`, Ctrl-PrintScreen, `WOWEE_SESSION_REPLAY`)
 - [Authentication](docs/authentication.md) and [SRP Implementation](docs/srp-implementation.md)
 - [Packet Framing](docs/packet-framing.md) and [Realm List](docs/realm-list.md)
 - [Sky System](docs/SKY_SYSTEM.md)

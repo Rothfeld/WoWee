@@ -1782,6 +1782,9 @@ void emitBindings(Emitter& e, const XmlNode& root) {
             e.line("BINDING_NAME_WOWEETOGGLERECORDING = \"Start/Stop Video Recording\"");
             e.line("__WoweeBindings[#__WoweeBindings+1] = \"WOWEETOGGLERECORDING\"");
             e.line("__WoweeBindingScripts[\"WOWEETOGGLERECORDING\"] = function(keystate) end");
+            e.line("BINDING_NAME_WOWEESAVEREPLAY = \"Save Replay of the Last Minutes\"");
+            e.line("__WoweeBindings[#__WoweeBindings+1] = \"WOWEESAVEREPLAY\"");
+            e.line("__WoweeBindingScripts[\"WOWEESAVEREPLAY\"] = function(keystate) end");
         }
     }
 }

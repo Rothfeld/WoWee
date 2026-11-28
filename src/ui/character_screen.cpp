@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "ui/character_screen.hpp"
 #include "game/equipment_hash.hpp"
 #include "ui/ui_colors.hpp"
@@ -187,13 +188,30 @@ void CharacterScreen::render(game::GameHandler& gameHandler) {
     ui_.rule(ImVec2(col.x0, listTop - px(4)), ImVec2(col.x0 + listW, listTop - px(4)),
              paperFade(theme.ink, 0.5f), px(1.3f), 0x9931u);
 
+    auto& sessionReplay = core::SessionReplay::instance();
+    // During a replay the recorded choice enters the world, in the frame it was made in; the screen's own ways in
+    // (start character, a click, Enter) would make it a second time or at another moment.
+    bool enteringFromReplay = false;
     const auto enterWorld = [&](const game::Character& character) {
+        if (sessionReplay.replaying() && !enteringFromReplay) return;
+        sessionReplay.recordEnterWorld(character.guid);
         characterSelected = true;
         saveLastCharacter(character.guid);
         setStatus("Entering world with " + character.name + "...");
         gameHandler.selectCharacter(character.guid);
         if (onCharacterSelected) onCharacterSelected(character.guid);
     };
+
+    if (const auto recorded = sessionReplay.takeEnterWorld()) {
+        const auto found = std::find_if(characters.begin(), characters.end(),
+                                        [&](const game::Character& character) { return character.guid == *recorded; });
+        if (found == characters.end()) {
+            throw std::runtime_error("Session replay: the recorded character is not in the replayed character list");
+        }
+        enteringFromReplay = true;
+        enterWorld(*found);
+        enteringFromReplay = false;
+    }
 
     static bool startupCharacterAttempted = false;
     if (!startupCharacterAttempted) {

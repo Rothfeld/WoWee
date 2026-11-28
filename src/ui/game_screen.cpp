@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "ui/graphics_choices.hpp"
 #include "game/game_utils.hpp"
 #include "game/game_object_lock.hpp"
@@ -745,6 +746,7 @@ void GameScreen::render(game::GameHandler& gameHandler) {
                 "if f and FCF_SelectDockFrame then FCF_SelectDockFrame(f) end");
         }
         if (cmds.takeScreenshot) takeScreenshot();
+        if (cmds.saveReplaySeconds > 0.0) saveReplay(cmds.saveReplaySeconds);
         switch (cmds.recording) {
             case ChatPanel::SlashCommands::Recording::Toggle: toggleRecording(); break;
             case ChatPanel::SlashCommands::Recording::Start:  startRecording();  break;
@@ -1650,6 +1652,7 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
 
             if (bindings.isCommandPressed("SCREENSHOT")) takeScreenshot();
             if (bindings.isCommandPressed("WOWEETOGGLERECORDING")) toggleRecording();
+            if (bindings.isCommandPressed("WOWEESAVEREPLAY")) saveReplay(kDefaultReplaySeconds);
 
             // Cache only immutable names, as strings to avoid per-poll conversions.
             // Bindings and the character's known forms must stay live.
@@ -1683,7 +1686,7 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
             lua_State* luaState = (services_.addonManager && services_.addonManager->getLuaEngine())
                 ? services_.addonManager->getLuaEngine()->getState()
                 : nullptr;
-            const SDL_Keymod sdlMods = SDL_GetModState();
+            const SDL_Keymod sdlMods = core::inputstate::mods();
             const auto& bar = gameHandler.getActionBar();
             for (int i = 0; i < game::GameHandler::SLOTS_PER_BAR; ++i) {
                 for (const bool bottom : {false, true}) {

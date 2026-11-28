@@ -1,5 +1,6 @@
 // lua_system_api.cpp - System, time, sound, locale, map, addons, instances, and utilities Lua API bindings.
 // Extracted from lua_engine.cpp as part of §5.1 (Tame LuaEngine).
+#include "core/session_replay.hpp"
 #include "addons/stored_cvars.hpp"
 #include "core/frame_stage_times.hpp"
 #include "addons/macro_target.hpp"
@@ -4395,19 +4396,19 @@ static int lua_GetWeaponEnchantInfo(lua_State* L) {
 /// falsely, because a shift-click means something different from a click and
 /// FrameXML asks these on every button press.
 static int lua_IsShiftKeyDown(lua_State* L) {
-    lua_pushboolean(L, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+    lua_pushboolean(L, (core::inputstate::mods() & SDL_KMOD_SHIFT) != 0);
     return 1;
 }
 static int lua_IsControlKeyDown(lua_State* L) {
-    lua_pushboolean(L, (SDL_GetModState() & SDL_KMOD_CTRL) != 0);
+    lua_pushboolean(L, (core::inputstate::mods() & SDL_KMOD_CTRL) != 0);
     return 1;
 }
 static int lua_IsAltKeyDown(lua_State* L) {
-    lua_pushboolean(L, (SDL_GetModState() & SDL_KMOD_ALT) != 0);
+    lua_pushboolean(L, (core::inputstate::mods() & SDL_KMOD_ALT) != 0);
     return 1;
 }
 static int lua_IsModifierKeyDown(lua_State* L) {
-    const SDL_Keymod m = SDL_GetModState();
+    const SDL_Keymod m = core::inputstate::mods();
     lua_pushboolean(L, (m & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT)) != 0);
     return 1;
 }

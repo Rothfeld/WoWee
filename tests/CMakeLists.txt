@@ -1029,6 +1029,15 @@ wowee_add_test(test_normal_map
             ${TEST_COMMON_SOURCES}
             ${CMAKE_SOURCE_DIR}/src/rendering/normal_map.cpp)
 
+# ── test_session_replay ──────────────────────────────────────
+# A session's records read back, and the walk of a replay through a saved
+# window: merged frames before it, its pose, the hold, single frames after.
+wowee_add_test(test_session_replay
+    SOURCES test_session_replay.cpp
+            ${CMAKE_SOURCE_DIR}/src/core/session_replay.cpp
+            ${TEST_COMMON_SOURCES})
+target_link_libraries(test_session_replay PRIVATE SDL3::SDL3)
+
 # ── test_spatial_grid ────────────────────────────────────────
 # The uniform grid the M2 and WMO renderers narrow collision queries with. Both
 # had their own copy, private to a renderer and unreachable without a Vulkan
@@ -2985,6 +2994,7 @@ wowee_add_test(test_binding_file
 wowee_add_test(test_binding_commands
     SOURCES test_binding_commands.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/keybinding_manager.cpp
+        ${CMAKE_SOURCE_DIR}/src/core/session_replay.cpp
         ${CMAKE_SOURCE_DIR}/src/ui/gamepad_bindings.cpp
         ${TEST_COMMON_SOURCES})
 target_compile_features(test_binding_commands PRIVATE cxx_std_20)
@@ -4026,6 +4036,8 @@ add_executable(test_world_socket_framing
     test_world_socket_framing.cpp
     ${TEST_COMMON_SOURCES}
     ${CMAKE_SOURCE_DIR}/src/network/world_socket.cpp
+    # WorldSocket records the packets it hands on and sends (core/session_replay.hpp).
+    ${CMAKE_SOURCE_DIR}/src/core/session_replay.cpp
     ${CMAKE_SOURCE_DIR}/src/network/packet.cpp
     ${CMAKE_SOURCE_DIR}/src/network/socket.cpp
     ${CMAKE_SOURCE_DIR}/src/auth/crypto.cpp
@@ -4036,7 +4048,7 @@ add_executable(test_world_socket_framing
 target_include_directories(test_world_socket_framing PRIVATE ${TEST_INCLUDE_DIRS})
 target_include_directories(test_world_socket_framing SYSTEM PRIVATE ${TEST_SYSTEM_INCLUDE_DIRS})
 target_link_libraries(test_world_socket_framing PRIVATE
-    catch2_main OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+    catch2_main OpenSSL::SSL OpenSSL::Crypto Threads::Threads SDL3::SDL3)
 wowee_test_link_glm(test_world_socket_framing)
 add_test(NAME world_socket_framing COMMAND test_world_socket_framing)
 register_test_target(test_world_socket_framing)

@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "addons/lua_engine.hpp"
 #include "game/spell_prerequisites.hpp"
 #include "game/shapeshift_forms.hpp"
@@ -8321,7 +8322,7 @@ void LuaEngine::registerCoreAPI() {
     lua_pushcclosure(L_, [](lua_State* L) -> int {
         auto* self = static_cast<LuaEngine*>(lua_touserdata(L, lua_upvalueindex(1)));
         const auto mods = self->bindingCaptureModifiers_ >= 0
-            ? self->bindingCaptureModifiers_ : SDL_GetModState();
+            ? self->bindingCaptureModifiers_ : core::inputstate::mods();
         lua_pushboolean(L, (mods & SDL_KMOD_SHIFT) != 0);
         lua_pushboolean(L, (mods & SDL_KMOD_CTRL) != 0);
         lua_pushboolean(L, (mods & SDL_KMOD_ALT) != 0);
@@ -13284,7 +13285,7 @@ void LuaEngine::dispatchKey(int sdlKeycode, bool ctrlHeld, bool shiftHeld, bool 
     auto* w = widgets_.get(focusedWid_);
     if (!w || !w->isEditBox) return;
 
-    const SDL_Keymod liveMods = SDL_GetModState();
+    const SDL_Keymod liveMods = core::inputstate::mods();
     shiftHeld = shiftHeld || ((liveMods & SDL_KMOD_SHIFT) != 0);
     altHeld   = altHeld   || ((liveMods & SDL_KMOD_ALT) != 0);
 
@@ -14494,7 +14495,7 @@ void LuaEngine::dispatchMouse(float x, float y, float screenH, MouseButtons butt
                         if (auto* ew = widgets_.get(id); ew && ew->isEditBox) {
                             const size_t clickedPos =
                                 editBoxCaretFromPoint(*ew, rawMouseX, rawMouseY, screenH);
-                            const bool shiftHeld = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+                            const bool shiftHeld = (core::inputstate::mods() & SDL_KMOD_SHIFT) != 0;
                             if (shiftHeld) {
                                 const size_t anchor = ew->hasSelection
                                     ? (ew->cursorPos == ew->selEnd ? ew->selStart : ew->selEnd)

@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "ui/gamepad_controls.hpp"
 
 #include "core/gamepad.hpp"
@@ -154,7 +155,7 @@ void GamepadControls::setPointerMode(bool on) {
     // screen, so turning it on twice does not throw away where it was left.
     float fx = 0.0f;
     float fy = 0.0f;
-    SDL_GetMouseState(&fx, &fy);
+    core::inputstate::mouse(&fx, &fy);
     const int x = static_cast<int>(fx);
     const int y = static_cast<int>(fy);
     pointerX_ = fx;
@@ -201,7 +202,7 @@ void GamepadControls::applyTouchpad() {
     // last time the stick moved it, with a real mouse used since.
     float fx = 0.0f;
     float fy = 0.0f;
-    SDL_GetMouseState(&fx, &fy);
+    core::inputstate::mouse(&fx, &fy);
     if (std::abs(fx - pointerX_) > 1.0f || std::abs(fy - pointerY_) > 1.0f) {
         pointerX_ = fx;
         pointerY_ = fy;

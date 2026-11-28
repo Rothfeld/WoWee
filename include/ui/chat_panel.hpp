@@ -28,6 +28,9 @@ class SpellbookScreen;
  * Owns all chat state: input buffer, sent-history, tab filtering,
  * slash-command parsing, chat bubbles, and chat-related settings.
  */
+/// What "Save Replay" and /replay without a number keep: the last five minutes.
+inline constexpr double kDefaultReplaySeconds = 300.0;
+
 class ChatPanel {
 public:
     ChatPanel();
@@ -94,6 +97,8 @@ public:
         /// /record: start, stop, or whichever it is not doing.
         enum class Recording { None, Toggle, Start, Stop };
         Recording recording = Recording::None;
+        /// /replay [seconds]: save a session replay of that many seconds back from now; negative: none asked for.
+        double saveReplaySeconds = -1.0;
     };
 
     /** Return accumulated slash-command flags and reset them. */

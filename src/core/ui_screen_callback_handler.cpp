@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "core/ui_screen_callback_handler.hpp"
 #include "core/application.hpp"  // AppState
 #include "core/logger.hpp"
@@ -108,6 +109,11 @@ void UIScreenCallbackHandler::setupCallbacks() {
         if (realmBuild != 0) {
             clientBuild = realmBuild;
             LOG_INFO("Using realm-reported build: ", clientBuild);
+        }
+        {
+            const auto* profile = expansionRegistry_ ? expansionRegistry_->getActive() : nullptr;
+            SessionReplay::instance().beginRecording({.account = accountName, .expansion = profile ? profile->id : std::string(),
+                                                      .build = clientBuild, .realmId = realmId});
         }
         if (gameHandler_.connect(host, port, sessionKey, accountName, clientBuild, realmId)) {
             LOG_INFO("Connected to world server, transitioning to character selection");

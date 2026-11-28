@@ -163,6 +163,9 @@ public:
     bool applyGameObjectDestroyPose(uint32_t instanceId, uint32_t goType, uint8_t goState,
                                     bool skipToEnd);
 
+    /// Creatures the server has announced that are not spawned yet.
+    size_t pendingCreatureSpawnCount() const { return pendingCreatureSpawns_.size(); }
+
     // Quick instance ID lookups (returns 0 if not found)
     uint32_t getCreatureInstanceId(uint64_t guid) const {
         auto it = creatureInstances_.find(guid); return (it != creatureInstances_.end()) ? it->second : 0;

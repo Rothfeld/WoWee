@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "ui/game_screen.hpp"
 #include "ui/framexml_takeover.hpp"
 #include "ui/sight_cache.hpp"
@@ -2133,6 +2134,27 @@ void GameScreen::reportRecordingFailure() {
     if (failure.empty()) return;
     services_.gameHandler->addSystemChatMessage(
         "Recording stopped: " + failure + ". What was recorded is saved in " + recordingPath_ + ".");
+}
+
+void GameScreen::saveReplay(double seconds) {
+    if (!services_.gameHandler) return;
+    const std::string path = capturePath("replays", "wsr");
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    game::MessageChatData msg;
+    msg.type = game::ChatType::SYSTEM;
+    msg.language = game::ChatLanguage::UNIVERSAL;
+    try {
+        const auto saved = core::SessionReplay::instance().saveWindow(path, seconds);
+        char text[512];
+        std::snprintf(text, sizeof(text), "Replay of the last %.0f s saved: %s (%.1f MB). Play it with WOWEE_SESSION_REPLAY=<file>.",
+                      saved.seconds, path.c_str(), static_cast<double>(saved.bytes) / (1024.0 * 1024.0));
+        msg.message = text;
+    } catch (const std::runtime_error& error) {
+        LOG_ERROR("Saving a session replay to ", path, " failed: ", error.what());
+        msg.message = std::string("Could not save a replay: ") + error.what() + ".";
+    }
+    services_.gameHandler->addLocalChatMessage(msg);
 }
 
 void GameScreen::takeScreenshot() {

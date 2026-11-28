@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "game/spell_prerequisites.hpp"
 #include "game/shapeshift_forms.hpp"
 // lua_action_api.cpp - Action bar, cursor/pickup, keyboard input, key bindings, and pet actions Lua API bindings.
@@ -2124,9 +2125,9 @@ static int lua_AutoEquipCursorItem(lua_State* L) {
 // owns the mouse. lua_system_api registers the same three names against
 // SDL_GetModState; these agree with it now instead of racing it, and the
 // duplicate Is*KeyDown bindings that used to live here are gone with them.
-static bool shiftHeld() { return (SDL_GetModState() & SDL_KMOD_SHIFT) != 0; }
-static bool ctrlHeld()  { return (SDL_GetModState() & SDL_KMOD_CTRL)  != 0; }
-static bool altHeld()   { return (SDL_GetModState() & SDL_KMOD_ALT)   != 0; }
+static bool shiftHeld() { return (core::inputstate::mods() & SDL_KMOD_SHIFT) != 0; }
+static bool ctrlHeld()  { return (core::inputstate::mods() & SDL_KMOD_CTRL)  != 0; }
+static bool altHeld()   { return (core::inputstate::mods() & SDL_KMOD_ALT)   != 0; }
 
 
 /// What bindings.xml declares for a modified-click action, or empty.

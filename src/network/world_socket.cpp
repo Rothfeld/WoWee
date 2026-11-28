@@ -10,6 +10,7 @@
 #include "auth/crypto.hpp"
 #include "core/logger.hpp"
 #include "core/profiler.hpp"
+#include "core/session_replay.hpp"
 #include <iomanip>
 #include <sstream>
 #include <cstdio>
@@ -150,6 +151,12 @@ WorldSocket::~WorldSocket() {
 
 bool WorldSocket::connect(const std::string& host, uint16_t port) {
     LOG_INFO("Connecting to world server: ", host, ":", port);
+
+    if (core::SessionReplay::instance().replaying()) {
+        // No world server behind a replay: update() hands out the recorded packets.
+        connected.store(true, std::memory_order_release);
+        return true;
+    }
 
     stopAsyncPump();
     {
@@ -314,11 +321,13 @@ void WorldSocket::dumpRecentPacketHistoryLocked(const char* reason, size_t buffe
 void WorldSocket::send(const Packet& packet) {
     static const bool kLogCharCreatePayload = core::envFlagEnabled("WOWEE_NET_LOG_CHAR_CREATE", false);
     static const bool kLogSwapItemPackets = core::envFlagEnabled("WOWEE_NET_LOG_SWAP_ITEM", false);
+    if (core::SessionReplay::instance().replaying()) return;  // nobody to send to
     std::lock_guard<std::mutex> lock(ioMutex_);
     if (!connected || sockfd == INVALID_SOCK) return;
 
     const auto& data = packet.getData();
     uint16_t opcode = packet.getOpcode();
+    core::SessionReplay::instance().recordClientPacket(opcode, data);
     // CMSG header uses a 16-bit size field, so payloads > 64KB are unsupported.
     // Guard here rather than silently truncating via cast, which would write a
     // wrong size to the header while still appending all bytes.
@@ -476,6 +485,18 @@ void WorldSocket::send(const Packet& packet) {
 
 void WorldSocket::update() {
     ZoneScopedN("WorldSocket::update");
+    if (auto& replay = core::SessionReplay::instance(); replay.replaying()) {
+        std::function<void(const Packet&)> callback;
+        {
+            std::lock_guard<std::mutex> lock(callbackMutex_);
+            callback = packetCallback;
+        }
+        if (!callback) return;
+        for (auto& recorded : replay.takeServerPackets()) {
+            callback(Packet(recorded.opcode, std::move(recorded.data)));
+        }
+        return;
+    }
     if (!useAsyncPump_) {
         pumpNetworkIO();
     }
@@ -942,7 +963,10 @@ void WorldSocket::dispatchQueuedPackets() {
         localPackets.swap(pendingPacketCallbacks_);
     }
 
+    auto& replay = core::SessionReplay::instance();
     while (!localPackets.empty()) {
+        // Recorded in the frame the game handler gets it, which is the frame a replay hands it out in.
+        replay.recordServerPacket(localPackets.front().getOpcode(), localPackets.front().getData());
         packetCallback(localPackets.front());
         localPackets.pop_front();
     }

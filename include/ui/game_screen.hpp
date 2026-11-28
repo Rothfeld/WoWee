@@ -136,6 +136,8 @@ public:
     void startRecording();
     void stopRecording();
     void toggleRecording();
+    /// Save a session replay of the last `seconds` and say where it went.
+    void saveReplay(double seconds);
 
 private:
     void selectCursorTexture(VkDescriptorSet texture);

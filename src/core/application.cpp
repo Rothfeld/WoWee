@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "core/creature_ground_alignment.hpp"
 #include "rendering/entity_floor_arbitration.hpp"
 #include "core/application.hpp"
@@ -1642,11 +1643,28 @@ void Application::run() {
 
     // Mouse events carry no modifier mask. Track the queue position rather
     // than asking SDL for the final state after it has pumped all events.
-    SDL_Keymod queuedModifiers = SDL_GetModState();
+    SDL_Keymod queuedModifiers = core::inputstate::mods();
     // background, minimised, cap, sleep: logged when any of them changes.
     std::array<int, 4> lastPacing{-1, -1, -1, -1};
+    auto& sessionReplay = SessionReplay::instance();
+    sessionReplay.configureFromEnv();
+    int replaySettledFrames = 0;  // frames in a row with nothing loading, at the start of a replayed window
     while (running && !window->shouldClose()) {
         const auto frameStart = std::chrono::steady_clock::now();
+        if (sessionReplay.replaying() && !sessionReplay.started() && state == AppState::AUTHENTICATION) {
+            // A replay begins where its recording did: at the world connect, with nothing behind the socket.
+            const auto& info = sessionReplay.connectInfo();
+            const auto* profile = expansionRegistry_ ? expansionRegistry_->getActive() : nullptr;
+            if (!profile || profile->id != info.expansion) {
+                throw std::runtime_error("Session replay: recorded with expansion '" + info.expansion + "', this client runs '" +
+                                         (profile ? profile->id : std::string("none")) + "'");
+            }
+            if (!gameHandler->connect("session-replay", 0, std::vector<uint8_t>(40, 0), info.account, info.build, info.realmId)) {
+                throw std::runtime_error("Session replay: the game handler refused the replayed world connect");
+            }
+            sessionReplay.beginReplay();
+            setState(AppState::CHARACTER_SELECTION);
+        }
         // The iteration cut into consecutive parts, each noted under
         // "loop/...": together they are the whole frame, so the report can
         // say how much of it lies outside update() and render(), and how
@@ -1688,7 +1706,11 @@ void Application::run() {
         // Two caps: this client's own frame limit setting, and the original's
         // maxFPS/maxFPSBk applied the way build 8606 applies them. The
         // stricter one wins.
-        if (window) {
+        //
+        // A replay has its own pace: the recorded length of each tick in its
+        // window, none before it (see the end of this loop). This client's
+        // caps would stretch both.
+        if (window && !(sessionReplay.replaying() && sessionReplay.started())) {
             SDL_Window* sdlWindow = window->getSDLWindow();
             const bool minimised =
                 sdlWindow && (SDL_GetWindowFlags(sdlWindow) & SDL_WINDOW_MINIMIZED) != 0;
@@ -1717,7 +1739,9 @@ void Application::run() {
         // Delta, and the start of the frame the cap above will pace. Taken
         // together from one clock reading so the two cannot disagree about
         // where the frame began.
-        const std::int64_t deltaNs = pacer.tickNs();
+        // A replay runs on the recorded deltas; a recording keeps the one this frame runs on.
+        const std::int64_t pacedNs = pacer.tickNs();
+        const std::int64_t deltaNs = sessionReplay.beginFrame(pacedNs);
         // Movement integrates in bounded collision substeps. Preserve elapsed
         // time here so low rendering rates do not slow movement relative to
         // the server clock.
@@ -1762,11 +1786,29 @@ void Application::run() {
         }
 
         SDL_Event event;
-        while (SDL_PollEvent(&event)) {
+        const SDL_WindowID mainWindowId = SDL_GetWindowID(window->getSDLWindow());
+        // SDL's queue while playing (and recording); the recorded events during a replay, where of the live queue
+        // only a request to close gets through.
+        const auto pollEvent = [&](SDL_Event* out) {
+            if (sessionReplay.replaying() && sessionReplay.started()) {
+                SDL_Event live;
+                while (SDL_PollEvent(&live)) {
+                    if (live.type == SDL_EVENT_QUIT || live.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+                        *out = live;
+                        return true;
+                    }
+                }
+                return sessionReplay.nextEvent(out, mainWindowId);
+            }
+            if (!SDL_PollEvent(out)) return false;
+            sessionReplay.recordEvent(*out, mainWindowId);
+            return true;
+        };
+        while (pollEvent(&event)) {
             if (core::envFlagEnabled("WOWEE_INPUT_TRACE") &&
                 (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_MOTION)) {
                 float mx = 0, my = 0;
-                const auto buttons = SDL_GetMouseState(&mx, &my);
+                const auto buttons = core::inputstate::mouse(&mx, &my);
                 LOG_INFO("INPUT_TRACE type=", event.type, " sample=", mx, ",", my, " buttons=", buttons,
                          " event=", event.type == SDL_EVENT_MOUSE_MOTION ? event.motion.x : event.button.x,
                          ",", event.type == SDL_EVENT_MOUSE_MOTION ? event.motion.y : event.button.y,
@@ -2025,7 +2067,7 @@ void Application::run() {
             // purpose, so the amount could only be reached with the arrows and
             // typing "12" did nothing at all.
             else if (event.type == SDL_EVENT_TEXT_INPUT) {
-                const SDL_Keymod textMods = SDL_GetModState();
+                const SDL_Keymod textMods = core::inputstate::mods();
                 const bool shortcutSuppressed =
                     ((textMods & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0) &&
                     ((textMods & SDL_KMOD_ALT) == 0);
@@ -2257,6 +2299,7 @@ void Application::run() {
                 }
             }
         }
+        sessionReplay.syncInputState();
 
         if (window->shouldClose()) {
             break;
@@ -2285,7 +2328,7 @@ void Application::run() {
         if (addonManager_ && addonsLoaded_) {
             if (auto* engine = addonManager_->getLuaEngine(); engine && engine->keyboardFrameBlocksInput()) {
                 int count = 0;
-                const bool* keys = SDL_GetKeyboardState(&count);
+                const bool* keys = core::inputstate::keyboard(&count);
                 for (int scan = 1; scan < count; ++scan) {
                     if (!keys[scan]) continue;
                     const auto key = ui::KeybindingManager::keyFromName(ui::KeybindingManager::keyNameFromSDL(
@@ -2305,6 +2348,8 @@ void Application::run() {
         // thing it prepares for the picture alone (unit shadows); a host
         // that decides per tick says so through drawSchedule().request()
         // before this point of the iteration.
+        // The part of a replay before its window is run to arrive at the window's state; nobody watches it.
+        if (sessionReplay.fastForwarding()) drawSchedule_.request(false);
         tickDraws_ = drawSchedule_.beginTick(state == AppState::IN_GAME);
         if (renderer) renderer->setTickDraws(tickDraws_);
         core::noteFrameCount("ticks drawn", tickDraws_ ? 1 : 0);
@@ -2332,6 +2377,65 @@ void Application::run() {
             postBlockingLoadReset_ = false;
         }
         lap("loop/update");
+        const bool inWorldNow = state == AppState::IN_GAME && gameHandler && gameHandler->isInWorld();
+        auto* replayCamera = renderer ? renderer->getCameraController() : nullptr;
+        if (sessionReplay.recording() && inWorldNow && replayCamera) {
+            const auto& movement = gameHandler->getMovementInfo();
+            sessionReplay.recordPose({.mapId = gameHandler->getCurrentMapId(), .x = movement.x, .y = movement.y, .z = movement.z,
+                                      .orientation = movement.orientation, .cameraYaw = replayCamera->getYaw(),
+                                      .cameraPitch = replayCamera->getPitch(), .cameraDistance = replayCamera->zoomDistance(),
+                                      .target = gameHandler->getTargetGuid()});
+        }
+        if (const auto pose = sessionReplay.takeWindowPose()) {
+            // The part before the window ran on merged frames; the player is put where the recording had them.
+            if (!inWorldNow || !replayCamera) {
+                throw std::runtime_error("Session replay: the window begins at a frame the replay is not in the world at");
+            }
+            if (pose->mapId != gameHandler->getCurrentMapId()) {
+                throw std::runtime_error("Session replay: the window begins on map " + std::to_string(pose->mapId) +
+                                         ", the replay stands on map " + std::to_string(gameHandler->getCurrentMapId()));
+            }
+            gameHandler->setPosition(pose->x, pose->y, pose->z);
+            gameHandler->setOrientation(pose->orientation);
+            if (gameHandler->worldEntryCallbackRef()) {
+                const glm::vec3 server = coords::canonicalToServer(glm::vec3(pose->x, pose->y, pose->z));
+                gameHandler->worldEntryCallbackRef()(pose->mapId, server.x, server.y, server.z, false);
+            }
+            replayCamera->setOrbit(pose->cameraYaw, pose->cameraPitch, pose->cameraDistance);
+            // A teleport keeps the character from moving for a moment; the recording walks on in its next frame.
+            replayCamera->suppressMovementFor(0.0f);
+            if (pose->target != gameHandler->getTargetGuid()) {
+                if (pose->target) gameHandler->setTarget(pose->target); else gameHandler->clearTarget();
+            }
+            replaySettledFrames = 0;
+            LOG_INFO("Session replay: window begins at frame ", sessionReplay.frameIndex(), "; waiting for the world to load");
+        } else if (sessionReplay.holding()) {
+            const auto* terrain = renderer ? renderer->getTerrainManager() : nullptr;
+            const bool loading = (worldLoader_ && worldLoader_->isLoadingWorld()) || (terrain && terrain->getRemainingTileCount() > 0) ||
+                                 (entitySpawner_ && entitySpawner_->pendingCreatureSpawnCount() > 0);
+            replaySettledFrames = loading ? 0 : replaySettledFrames + 1;
+            if (replaySettledFrames >= 30) {
+                sessionReplay.release();
+                LOG_INFO("Session replay: world loaded, playing the window");
+            }
+        }
+        if (sessionReplay.tracing() && sessionReplay.started() && inWorldNow && !sessionReplay.fastForwarding() && !sessionReplay.holding()) {
+            const auto& movement = gameHandler->getMovementInfo();
+            uint32_t health = 0;
+            if (const auto own = gameHandler->getEntityManager().getEntity(gameHandler->getPlayerGuid())) {
+                health = static_cast<const game::Unit&>(*own).getHealth();
+            }
+            char line[256];
+            std::snprintf(line, sizeof(line), "%llu %.3f %.3f %.3f %.4f %u %llx %zu",
+                          static_cast<unsigned long long>(sessionReplay.frameIndex()), movement.x, movement.y, movement.z,
+                          movement.orientation, health, static_cast<unsigned long long>(gameHandler->getTargetGuid()),
+                          gameHandler->getEntityManager().getEntities().size());
+            sessionReplay.trace(line);
+        }
+        if (sessionReplay.finished()) {
+            LOG_INFO("Session replay: the recording has ended after ", sessionReplay.frameIndex(), " frames");
+            break;
+        }
         if (window->shouldClose()) {
             break;
         }
@@ -2370,17 +2474,27 @@ void Application::run() {
         // still allowed the main thread to saturate a core on high-refresh or
         // compositor-managed displays. VSync defaults to a conservative 60 Hz;
         // disabling it retains the existing 240 Hz ceiling.
-        const auto targetFrame = window->isVsyncEnabled()
-            ? std::chrono::microseconds(16667)
-            : std::chrono::microseconds(4167);
-        const auto deadline = frameStart + targetFrame;
-        const auto now = std::chrono::steady_clock::now();
-        lap("loop/after render");
-        if (now < deadline) {
-            std::this_thread::sleep_until(deadline);
+        if (sessionReplay.fastForwarding() || sessionReplay.holding()) {
+            // Before the window, and while the world loads at its start: as fast as the client runs.
+            lap("loop/after render");
+        } else if (sessionReplay.replaying() && sessionReplay.started()) {
+            // As long as the recorded frame took, so that what the client times by the wall clock runs as it did.
+            lap("loop/after render");
+            std::this_thread::sleep_until(frameStart + std::chrono::nanoseconds(deltaNs));
+        } else {
+            const auto targetFrame = window->isVsyncEnabled()
+                ? std::chrono::microseconds(16667)
+                : std::chrono::microseconds(4167);
+            const auto deadline = frameStart + targetFrame;
+            const auto now = std::chrono::steady_clock::now();
+            lap("loop/after render");
+            if (now < deadline) {
+                std::this_thread::sleep_until(deadline);
+            }
         }
         lap("loop/pace to refresh");
     }
+    sessionReplay.close();
 
     LOG_INFO("Main loop ended");
 }

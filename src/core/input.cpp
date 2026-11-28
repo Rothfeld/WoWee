@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "core/input.hpp"
 
 namespace wowee {
@@ -29,7 +30,7 @@ void Input::update() {
 
     // Get current keyboard state
     // bool per key in SDL3, where SDL2 gave a byte.
-    const bool* keyState = SDL_GetKeyboardState(nullptr);
+    const bool* keyState = core::inputstate::keyboard(nullptr);
     for (int i = 0; i < NUM_KEYS; ++i) {
         currentKeyState[i] = keyState[i] || virtualKeyState[i];
     }
@@ -38,7 +39,7 @@ void Input::update() {
     // Floats in SDL3: the pointer can sit between pixels on a scaled display.
     float mouseX = 0.0f;
     float mouseY = 0.0f;
-    const SDL_MouseButtonFlags mouseState = SDL_GetMouseState(&mouseX, &mouseY);
+    const SDL_MouseButtonFlags mouseState = core::inputstate::mouse(&mouseX, &mouseY);
     mousePosition = glm::vec2(mouseX, mouseY);
 
     // SDL_BUTTON_MASK(x) is defined as (1 << (x-1)), so button indices are 1-based.

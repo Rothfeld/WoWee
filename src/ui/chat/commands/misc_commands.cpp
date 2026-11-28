@@ -158,6 +158,36 @@ public:
     }
 };
 
+// --- /replay ---
+// Save the session's last minutes as a replay file (core/session_replay.hpp).
+class ReplayCommand : public IChatCommand {
+public:
+    ChatCommandResult execute(ChatCommandContext& ctx) override {
+        double seconds = ui::kDefaultReplaySeconds;
+        std::string arg = ctx.args;
+        while (!arg.empty() && arg.back() == ' ') arg.pop_back();
+        while (!arg.empty() && arg.front() == ' ') arg.erase(arg.begin());
+        if (!arg.empty()) {
+            char* end = nullptr;
+            seconds = std::strtod(arg.c_str(), &end);
+            if (end == arg.c_str() || *end != '\0' || !(seconds > 0.0)) {
+                game::MessageChatData msg;
+                msg.type = game::ChatType::SYSTEM;
+                msg.language = game::ChatLanguage::UNIVERSAL;
+                msg.message = "Usage: /replay [seconds]";
+                ctx.gameHandler.addLocalChatMessage(msg);
+                return {};
+            }
+        }
+        ctx.panel.getSlashCmds().saveReplaySeconds = seconds;
+        return {};
+    }
+    [[nodiscard]] std::vector<std::string> aliases() const override { return {"replay"}; }
+    [[nodiscard]] std::string helpText() const override {
+        return "Save a replay of the last minutes of this session: /replay [seconds]";
+    }
+};
+
 // --- /ticket, /gmticket, /gm ---
 class TicketCommand : public IChatCommand {
 public:
@@ -411,6 +441,7 @@ void registerMiscCommands(ChatCommandRegistry& reg) {
     reg.registerCommand(std::make_unique<PlayedCommand>());
     reg.registerCommand(std::make_unique<ScreenshotCommand>());
     reg.registerCommand(std::make_unique<RecordCommand>());
+    reg.registerCommand(std::make_unique<ReplayCommand>());
     reg.registerCommand(std::make_unique<TicketCommand>());
     reg.registerCommand(std::make_unique<ScoreCommand>());
     reg.registerCommand(std::make_unique<CombatLogCommand>());

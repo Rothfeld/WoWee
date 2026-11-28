@@ -175,6 +175,13 @@ public:
     [[nodiscard]] const glm::vec3& getDefaultPosition() const { return defaultPosition; }
     [[nodiscard]] bool isMoving() const;
     [[nodiscard]] float getYaw() const { return yaw; }
+    /// The orbit set outright, without easing: a session replay puts the camera where its recording had it.
+    void setOrbit(float yawDegrees, float pitchDegrees, float distance) {
+        yaw = yawDegrees;
+        pitch = pitchDegrees;
+        userTargetDistance = distance;
+        currentDistance = distance;
+    }
     [[nodiscard]] float getPitch() const { return pitch; }
     [[nodiscard]] float getFacingYaw() const { return facingYaw; }
     [[nodiscard]] float getTravelYaw() const { return travelYaw_; }

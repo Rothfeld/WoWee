@@ -1,3 +1,4 @@
+#include "core/session_replay.hpp"
 #include "ui/keybinding_manager.hpp"
 #include "ui/gamepad_controls.hpp"
 #include "core/logger.hpp"
@@ -118,6 +119,7 @@ const KeybindingManager::Bindings& legacyV2KeyboardDefaults() {
             {"SCREENSHOT", {"PRINTSCREEN", ""}}, {"FRIENDNAMEPLATES", {"SHIFT-V", ""}},
         {"ALLNAMEPLATES", {"CTRL-V", ""}},
             {"WOWEETOGGLERECORDING", {"SHIFT-PRINTSCREEN", ""}},
+            {"WOWEESAVEREPLAY", {"CTRL-PRINTSCREEN", ""}},
             {"CAMERAZOOMIN", {"MOUSEWHEELUP", ""}}, {"CAMERAZOOMOUT", {"MOUSEWHEELDOWN", ""}},
             {"WOWEERESETCAMERA", {"R", ""}},
         };
@@ -176,6 +178,7 @@ void KeybindingManager::initializeDefaults(Device device) {
         }
         // This client's own commands, on keys DefaultBindings.wtf leaves free.
         bindings_["WOWEETOGGLERECORDING"] = {"SHIFT-PRINTSCREEN", ""};
+        bindings_["WOWEESAVEREPLAY"] = {"CTRL-PRINTSCREEN", ""};
         bindings_["WOWEERESETCAMERA"] = {};
         return;
     }
@@ -191,6 +194,7 @@ void KeybindingManager::initializeDefaults(Device device) {
         {"SCREENSHOT", {"PRINTSCREEN", ""}}, {"FRIENDNAMEPLATES", {"SHIFT-V", ""}},
         {"ALLNAMEPLATES", {"CTRL-V", ""}},
         {"WOWEETOGGLERECORDING", {"SHIFT-PRINTSCREEN", ""}},
+        {"WOWEESAVEREPLAY", {"CTRL-PRINTSCREEN", ""}},
         {"CAMERAZOOMIN", {"MOUSEWHEELUP", ""}}, {"CAMERAZOOMOUT", {"MOUSEWHEELDOWN", ""}},
         {"WOWEERESETCAMERA", {"R", ""}},
         // Native defaults (GetBindingKey on 2.4.3): END / HOME; SETVIEW,
@@ -605,7 +609,7 @@ void KeybindingManager::processInputEvent(const SDL_Event& event) {
     } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
         key = keyFromName(mouseButtonNameFromSDL(event.button.button));
         down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-        // Unlike SDL_GetModState(), these reflect the queue position, not its final snapshot.
+        // Unlike core::inputstate::mods(), these reflect the queue position, not its final snapshot.
         shift = down_[ImGuiKey_LeftShift - ImGuiKey_NamedKey_BEGIN] || down_[ImGuiKey_RightShift - ImGuiKey_NamedKey_BEGIN];
         ctrl = down_[ImGuiKey_LeftCtrl - ImGuiKey_NamedKey_BEGIN] || down_[ImGuiKey_RightCtrl - ImGuiKey_NamedKey_BEGIN];
         alt = down_[ImGuiKey_LeftAlt - ImGuiKey_NamedKey_BEGIN] || down_[ImGuiKey_RightAlt - ImGuiKey_NamedKey_BEGIN];
@@ -634,7 +638,7 @@ void KeybindingManager::updateInput() {
     if (!inputFocused_) return;
     std::array<bool, ImGuiKey_NamedKey_COUNT> next{};
     int count = 0;
-    const bool* keys = SDL_GetKeyboardState(&count);
+    const bool* keys = core::inputstate::keyboard(&count);
     for (int s = 1; s < count; ++s) {
         if (!keys[s]) continue;
         // SDL's scancode names preserve physical US positions on every layout.
@@ -642,7 +646,7 @@ void KeybindingManager::updateInput() {
         const auto key = keyFromName(name);
         if (key != ImGuiKey_None) next[key - ImGuiKey_NamedKey_BEGIN] = true;
     }
-    const auto mouse = SDL_GetMouseState(nullptr, nullptr);
+    const auto mouse = core::inputstate::mouse(nullptr, nullptr);
     for (uint8_t button = SDL_BUTTON_LEFT; button <= SDL_BUTTON_X2; ++button) {
         const auto key = keyFromName(mouseButtonNameFromSDL(button));
         next[key - ImGuiKey_NamedKey_BEGIN] = (mouse & SDL_BUTTON_MASK(button)) != 0;
@@ -818,7 +822,7 @@ bool clientActsOnBinding(const std::string& command) {
     static constexpr const char* native[] = {
         "MOVEFORWARD", "MOVEBACKWARD", "TURNLEFT", "TURNRIGHT", "STRAFELEFT", "STRAFERIGHT",
         "JUMP", "SITORSTAND", "TOGGLERUN", "OPENCHATSLASH", "TARGETNEARESTENEMY",
-        "SCREENSHOT", "WOWEETOGGLERECORDING", "TOGGLESHEATH", "FRIENDNAMEPLATES", "ALLNAMEPLATES", "CAMERAZOOMIN", "CAMERAZOOMOUT",
+        "SCREENSHOT", "WOWEETOGGLERECORDING", "WOWEESAVEREPLAY", "TOGGLESHEATH", "FRIENDNAMEPLATES", "ALLNAMEPLATES", "CAMERAZOOMIN", "CAMERAZOOMOUT",
         "WOWEERESETCAMERA", "NEXTVIEW", "PREVVIEW",
     };
     for (const char* name : native) if (command == name) return true;
