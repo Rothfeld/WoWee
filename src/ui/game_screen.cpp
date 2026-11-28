@@ -12,6 +12,7 @@
 
 #include <set>
 #include "core/click_drag.hpp"
+#include "addons/lua_api_helpers.hpp"
 #include "addons/lua_api_registrations.hpp"
 #include "ui/escape_action.hpp"
 #include "ui/display_modes.hpp"
@@ -1960,12 +1961,15 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
         glm::vec2 dragDelta = releasePos - leftClickPressPos_;
         float dragDistSq = glm::dot(dragDelta, dragDelta);
         const float CLICK_THRESHOLD = clickDragThreshold();
+        const bool viewDragged = services_.renderer && services_.renderer->getCameraController() &&
+                                 services_.renderer->getCameraController()->wasViewDraggedOnLastRelease();
+        const bool isWorldClick = !viewDragged && (dragDistSq < CLICK_THRESHOLD * CLICK_THRESHOLD);
 
         // A plate is screen UI in front of the world: a click on it targets
         // its unit, not what the ray behind it would hit.
         const uint64_t plateUnit =
             ui::plateUnitAt(plateHits_, leftClickPressPos_.x, leftClickPressPos_.y);
-        if (dragDistSq < CLICK_THRESHOLD * CLICK_THRESHOLD && plateUnit != 0 &&
+        if (isWorldClick && plateUnit != 0 &&
             !gameHandler.isAwaitingGroundTarget()) {
             if (const uint32_t unitSpell = gameHandler.pendingUnitTargetSpell(); unitSpell != 0) {
                 if (gameHandler.canSpellTargetUnit(unitSpell, plateUnit))
@@ -1975,7 +1979,7 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
             } else {
                 gameHandler.setTarget(plateUnit);
             }
-        } else if (dragDistSq < CLICK_THRESHOLD * CLICK_THRESHOLD) {
+        } else if (isWorldClick) {
             auto* renderer = services_.renderer;
             auto* camera = renderer ? renderer->getCamera() : nullptr;
             auto* window = services_.window;
@@ -2050,6 +2054,25 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
                                 inventoryScreen.releaseHeldItem();
                             else
                                 frameXmlPutCursorDown();
+                            return;
+                        }
+                    }
+                }
+
+                // Clicking the 3D world while carrying an inventory item (not
+                // releasing a drag from a UI slot, not finishing a camera
+                // drag, and not trading onto a player) asks for destruction
+                // confirmation via DELETE_ITEM_CONFIRM.
+                if (!frameXmlOwnsMouse() && addons::cursorItemCameFromInventory()) {
+                    auto* engine = services_.addonManager
+                        ? services_.addonManager->getLuaEngine() : nullptr;
+                    if (!engine || engine->lastLeftReleaseWasWorldClick()) {
+                        if (const uint32_t carried = addons::cursorItemId(); carried != 0) {
+                            const auto* info = gameHandler.getItemInfo(carried);
+                            const std::string name = info ? info->name : std::string();
+                            const uint32_t quality = info ? info->quality : 0u;
+                            gameHandler.fireAddonEvent(
+                                "DELETE_ITEM_CONFIRM", {name, std::to_string(quality)});
                             return;
                         }
                     }

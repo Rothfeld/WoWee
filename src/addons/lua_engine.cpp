@@ -14130,7 +14130,9 @@ void LuaEngine::callClickScript(uint32_t wid, const char* script, const char* bu
     luaL_unref(L_, LUA_REGISTRYINDEX, previous);
 }
 
-void LuaEngine::dispatchMouse(float x, float y, float screenH, MouseButtons buttons) {
+void LuaEngine::dispatchMouse(float x, float y, float screenH, MouseButtons buttons,
+                              bool worldCameraDragged) {
+    lastLeftReleaseWasWorldClick_ = false;
     if (!L_) return;
     const core::ScopedFrameStage stage("addonWidgets/mouse");
     const float rawMouseX = x;
@@ -14803,17 +14805,29 @@ void LuaEngine::dispatchMouse(float x, float y, float screenH, MouseButtons butt
                     }
                 }
             }
-            // A click on the world - pressed and let go over no frame - puts
-            // a carried action down. Original 2.4.3 clears a spell lifted
-            // off the bar this way; an item out of a bag is not put down
-            // here (application.cpp raises its delete prompt instead).
-            if (i == 0 && pressedWid_[i] == 0 && hit == 0 && !tookLink &&
-                cursorHoldsAction() && L_) {
-                lua_getglobal(L_, "ClearCursor");
-                assert(lua_isfunction(L_, -1));
-                if (lua_pcall(L_, 0, 0, 0) != 0) {
-                    LOG_ERROR("ClearCursor raised on a world click: ", lua_tostring(L_, -1));
-                    lua_pop(L_, 1);
+            // A click on the world - pressed and let go over no frame, without
+            // dragging the camera or clicking a chat hyperlink - acts on what
+            // the cursor carries. Original 2.4.3 clears a held action here;
+            // held inventory items are handled on the matching world-click
+            // path in GameScreen (trade onto a player first, else
+            // DELETE_ITEM_CONFIRM).
+            if (i == 0) {
+                const float mx = x - pressX_[0];
+                const float my = y - pressY_[0];
+                const float dragThreshold = 16.0f / widgets_.uiScale();
+                const bool worldDragged =
+                    worldCameraDragged ||
+                    (mx * mx + my * my >= dragThreshold * dragThreshold);
+                const bool worldLeftClick =
+                    pressedWid_[0] == 0 && hit == 0 && !tookLink && !worldDragged;
+                lastLeftReleaseWasWorldClick_ = worldLeftClick;
+                if (worldLeftClick && cursorHoldsAction() && L_) {
+                    lua_getglobal(L_, "ClearCursor");
+                    assert(lua_isfunction(L_, -1));
+                    if (lua_pcall(L_, 0, 0, 0) != 0) {
+                        LOG_ERROR("ClearCursor raised on a world click: ", lua_tostring(L_, -1));
+                        lua_pop(L_, 1);
+                    }
                 }
             }
             pressedWid_[i] = 0;

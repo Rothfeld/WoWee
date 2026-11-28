@@ -9981,3 +9981,120 @@ TEST_CASE_METHOD(Integration, "Prospectable and millable crafting resources show
 
     lua.setGameHandler(nullptr);
 }
+
+
+TEST_CASE("Dragging bag item onto 3D world keeps cursor without world-click destroy until additional click",
+          "[input][cursor][drag]") {
+    wowee::addons::LuaEngine lua;
+    REQUIRE(lua.initialize());
+
+    wowee::game::GameServices services{};
+    wowee::game::GameHandler handler(services);
+    lua.setGameHandler(&handler);
+    auto& inv = handler.getInventory();
+    wowee::game::ItemDef stone{};
+    stone.itemId = 6948;
+    stone.name = "Hearthstone";
+    stone.quality = wowee::game::ItemQuality::COMMON;
+    stone.maxStack = 1;
+    inv.setBackpackSlot(0, stone);
+
+    auto run = [&](const char* code) {
+        INFO(code);
+        REQUIRE(lua.executeString(code, "drag_world_click_test"));
+    };
+
+    run(
+        "__dragStarts = 0; __receiveDrops = 0; __slot2Drops = 0\n"
+        "local b1 = CreateFrame('Button', 'TestBagSlot1', UIParent)\n"
+        "b1:SetSize(40, 40); b1:SetPoint('TOPLEFT', UIParent, 'TOPLEFT', 100, -100)\n"
+        "b1:EnableMouse(true); b1:RegisterForClicks('LeftButtonUp'); b1:RegisterForDrag('LeftButton')\n"
+        "b1:SetScript('OnDragStart', function() __dragStarts = __dragStarts + 1; PickupContainerItem(0, 1) end)\n"
+        "b1:SetScript('OnReceiveDrag', function() __receiveDrops = __receiveDrops + 1; PickupContainerItem(0, 1) end)\n"
+        "local b2 = CreateFrame('Button', 'TestBagSlot2', UIParent)\n"
+        "b2:SetSize(40, 40); b2:SetPoint('TOPLEFT', UIParent, 'TOPLEFT', 160, -100)\n"
+        "b2:EnableMouse(true); b2:RegisterForClicks('LeftButtonUp'); b2:RegisterForDrag('LeftButton')\n"
+        "b2:SetScript('OnReceiveDrag', function() __slot2Drops = __slot2Drops + 1; PickupContainerItem(0, 2) end)\n"
+        "local nd = CreateFrame('Frame', 'TestNonDropFrame', UIParent)\n"
+        "nd:SetSize(80, 80); nd:SetPoint('TOPLEFT', UIParent, 'TOPLEFT', 300, -100)\n"
+        "nd:EnableMouse(true)\n"
+        "ClearCursor()\n");
+
+    lua.widgets().layout(1280.0f, 720.0f);
+
+    wowee::addons::LuaEngine::MouseButtons none{};
+    wowee::addons::LuaEngine::MouseButtons left{};
+    left.left = true;
+
+    // 1. Press-drag-release from bag slot 1 onto empty 3D world (600, 300):
+    //    OnDragStart picks up item, release does NOT count as a world click.
+    lua.dispatchMouse(120.0f, 120.0f, 720.0f, none);
+    lua.dispatchMouse(120.0f, 120.0f, 720.0f, left);
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, left);
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, none);
+    CHECK_FALSE(lua.lastLeftReleaseWasWorldClick());
+    CHECK(lua.evaluateBoolean("__dragStarts == 1"));
+    CHECK(lua.evaluateBoolean("CursorHasItem() == 1"));
+    CHECK(wowee::addons::cursorItemCameFromInventory());
+    CHECK(wowee::addons::cursorItemId() == 6948);
+
+    // 2. LMB camera drag on empty 3D world while holding item:
+    //    worldCameraDragged == true suppresses world-click drop.
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, left);
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, none, /*worldCameraDragged=*/true);
+    CHECK_FALSE(lua.lastLeftReleaseWasWorldClick());
+    CHECK(lua.evaluateBoolean("CursorHasItem() == 1"));
+
+    // 3. Pointer-moved LMB drag on empty 3D world (>= 16px) while holding item:
+    //    also suppressed without worldCameraDragged flag.
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, left);
+    lua.dispatchMouse(640.0f, 300.0f, 720.0f, left);
+    lua.dispatchMouse(640.0f, 300.0f, 720.0f, none);
+    CHECK_FALSE(lua.lastLeftReleaseWasWorldClick());
+    CHECK(lua.evaluateBoolean("CursorHasItem() == 1"));
+
+    // 4. Additional short LMB click on empty 3D world:
+    //    counts as a world click so GameScreen fires DELETE_ITEM_CONFIRM.
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, left);
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, none);
+    CHECK(lua.lastLeftReleaseWasWorldClick());
+    CHECK(wowee::addons::cursorItemCameFromInventory());
+    run("ClearCursor()");
+
+    // 5. Press-drag-release bag slot 1 -> non-drop UI frame (340, 140):
+    //    item stays on cursor, NOT a world click.
+    lua.dispatchMouse(120.0f, 120.0f, 720.0f, none);
+    lua.dispatchMouse(120.0f, 120.0f, 720.0f, left);
+    lua.dispatchMouse(340.0f, 140.0f, 720.0f, left);
+    lua.dispatchMouse(340.0f, 140.0f, 720.0f, none);
+    CHECK_FALSE(lua.lastLeftReleaseWasWorldClick());
+    CHECK(lua.evaluateBoolean("CursorHasItem() == 1"));
+    run("ClearCursor()");
+
+    // 6. Press-drag-release bag slot 1 -> bag slot 2 (180, 120):
+    //    OnReceiveDrag runs on slot 2, NOT a world click.
+    lua.dispatchMouse(120.0f, 120.0f, 720.0f, none);
+    lua.dispatchMouse(120.0f, 120.0f, 720.0f, left);
+    lua.dispatchMouse(180.0f, 120.0f, 720.0f, left);
+    lua.dispatchMouse(180.0f, 120.0f, 720.0f, none);
+    CHECK_FALSE(lua.lastLeftReleaseWasWorldClick());
+    CHECK(lua.evaluateBoolean("__slot2Drops == 1"));
+
+    // 7. Held action (spell off action bar): camera drag does NOT clear cursor,
+    //    short world click DOES clear cursor.
+    handler.setActionBarSlot(0, wowee::game::ActionBarSlot::SPELL, 133);
+    run("ClearCursor(); PickupAction(1)");
+    CHECK(wowee::addons::cursorHoldsAction());
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, none);
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, left);
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, none, /*worldCameraDragged=*/true);
+    CHECK_FALSE(lua.lastLeftReleaseWasWorldClick());
+    CHECK(wowee::addons::cursorHoldsAction());
+
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, left);
+    lua.dispatchMouse(600.0f, 300.0f, 720.0f, none);
+    CHECK(lua.lastLeftReleaseWasWorldClick());
+    CHECK_FALSE(wowee::addons::cursorHoldsAction());
+
+    lua.setGameHandler(nullptr);
+}

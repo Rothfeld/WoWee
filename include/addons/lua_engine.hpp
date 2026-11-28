@@ -97,7 +97,8 @@ public:
     /// Window pixels from the top-left, as ImGui reports them, plus the
     /// window height - converted here rather than by the caller, so the
     /// tree's coordinate space has one entrance.
-    void dispatchMouse(float x, float y, float screenH, MouseButtons buttons);
+    void dispatchMouse(float x, float y, float screenH, MouseButtons buttons,
+                       bool worldCameraDragged = false);
     void noteMouseModifiers(int button, int modifiers);
 
     /// Whether the interface is holding a press: a button went down on a frame
@@ -401,8 +402,13 @@ private:
     /// apart - and only the widget tree knows.
 public:
     [[nodiscard]] bool mouseOverFrameXml() const { return lastMouseHit_ != 0; }
+    /// True only when the last dispatchMouse call processed a LeftButton
+    /// release that began over no FrameXML widget, ended over no FrameXML
+    /// widget, did not click a hyperlink, and did not drag the camera.
+    [[nodiscard]] bool lastLeftReleaseWasWorldClick() const { return lastLeftReleaseWasWorldClick_; }
 private:
     uint32_t lastMouseHit_ = 0;
+    bool lastLeftReleaseWasWorldClick_ = false;
     /// Where the cursor last was, in interface units. Static so a widget
     /// method can reach it without a handle on the engine.
     static inline float sLastMouseX_ = 0.0f;

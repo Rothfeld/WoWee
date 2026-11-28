@@ -78,6 +78,7 @@
 #include "audio/audio_coordinator.hpp"
 #include "addons/addon_manager.hpp"
 #include "addons/lua_api_helpers.hpp"
+#include "core/click_drag.hpp"
 #include <imgui.h>
 #include "pipeline/m2_loader.hpp"
 #include "pipeline/wmo_loader.hpp"
@@ -6815,32 +6816,18 @@ void Application::render() {
                 buttons.middle = ImGui::IsMouseDown(ImGuiMouseButton_Middle);
                 buttons.button4 = ImGui::IsKeyDown(ImGuiKey_MouseX1);
                 buttons.button5 = ImGui::IsKeyDown(ImGuiKey_MouseX2);
-                engine->dispatchMouse(io.MousePos.x, io.MousePos.y,
-                                      io.DisplaySize.y, buttons);
-
-                // Letting a carried item go over the world is how an item is
-                // destroyed. The C client raises DELETE_ITEM_CONFIRM for it and
-                // uiparent.lua answers with the delete prompt, choosing the
-                // sterner wording by quality; nothing fired it, so dragging an
-                // item out of a bag and dropping it did nothing at all.
-                //
-                // Only when the release landed on no widget: over a frame the
-                // drop belongs to that frame, which has already had its say
-                // above.
-                if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
-                    !engine->mouseOverFrameXml()) {
-                    // An item reference off an action bar is not the item;
-                    // it stays on the cursor until a click on the world.
-                    const uint32_t carried = addons::cursorItemCameFromInventory()
-                        ? addons::cursorItemId() : 0;
-                    if (carried != 0 && gameHandler) {
-                        const auto* info = gameHandler->getItemInfo(carried);
-                        const std::string name = info ? info->name : std::string();
-                        const uint32_t quality = info ? info->quality : 0u;
-                        gameHandler->fireAddonEvent(
-                            "DELETE_ITEM_CONFIRM", {name, std::to_string(quality)});
-                    }
+                bool worldCameraDragged = false;
+                if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+                    const auto& input = Input::getInstance();
+                    const glm::vec2 delta = input.getMouseReleasePosition(SDL_BUTTON_LEFT) -
+                                            input.getMousePressPosition(SDL_BUTTON_LEFT);
+                    const float threshold = core::clickDragThreshold();
+                    const bool camDragged = renderer && renderer->getCameraController() &&
+                                            renderer->getCameraController()->wasViewDraggedOnLastRelease();
+                    worldCameraDragged = camDragged || (glm::dot(delta, delta) >= threshold * threshold);
                 }
+                engine->dispatchMouse(io.MousePos.x, io.MousePos.y,
+                                      io.DisplaySize.y, buttons, worldCameraDragged);
             }
         });
     }

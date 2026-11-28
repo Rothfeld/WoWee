@@ -226,6 +226,7 @@ public:
     [[nodiscard]] bool isTurningRight() const { return turningRightActive; }
     [[nodiscard]] bool isAutoRunning() const { return autoRunning; }
     [[nodiscard]] bool isRightMouseHeld() const { return rightMouseDown; }
+    [[nodiscard]] bool wasViewDraggedOnLastRelease() const { return lastReleaseWasViewDrag_; }
 
     /// Whether the character takes the camera's yaw as its facing this frame.
     ///
@@ -647,6 +648,7 @@ private:
     // button is held. This keeps a click (to select an NPC) from nudging the view on
     // tiny hand jitter - which made NPCs appear to shift out from under the cursor.
     bool rotateArmed_ = false;
+    bool lastReleaseWasViewDrag_ = false;
     /// Where the cursor has got to since the press, as a net offset.
     ///
     /// Summed signed rather than as |dx|+|dy| per event: the old measure was

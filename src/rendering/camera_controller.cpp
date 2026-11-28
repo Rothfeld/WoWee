@@ -4182,6 +4182,7 @@ void CameraController::processMouseButton(const SDL_MouseButtonEvent& event) {
         SDL_GetRelativeMouseState(nullptr, nullptr);
         // Arm the rotation dead-zone fresh for this press.
         rotateArmed_ = false;
+        lastReleaseWasViewDrag_ = false;
         dragOffsetX_ = 0.0f;
         dragOffsetY_ = 0.0f;
     } else if (!anyDown && mouseButtonDown) {
@@ -4190,6 +4191,7 @@ void CameraController::processMouseButton(const SDL_MouseButtonEvent& event) {
         // relative so this does not generate another camera-motion event.
         SDL_WarpMouseInWindow(SDL_GetKeyboardFocus(), mouseCapturePosition_.x, mouseCapturePosition_.y);
         SDL_SetWindowRelativeMouseMode(SDL_GetKeyboardFocus(), false);
+        lastReleaseWasViewDrag_ = rotateArmed_;
         rotateArmed_ = false;
     }
     mouseButtonDown = anyDown;
