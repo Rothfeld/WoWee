@@ -326,6 +326,11 @@ void AgentLink::noteEvent(const SDL_Event& event) {
         case SDL_EVENT_MOUSE_WHEEL:
             entry = {{"kind", "wheel"}, {"y", event.wheel.y}};
             break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            // Without the keyboard focus the client ignores keys: a program that steers it has to see this.
+            entry = {{"kind", event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ? "focus_gained" : "focus_lost"}};
+            break;
         default:
             return;
     }

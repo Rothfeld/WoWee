@@ -1688,7 +1688,9 @@ void Application::run() {
 
         // Handle watchdog mouse-release request on the main thread where
         // SDL video calls are safe (required by SDL2 threading model).
-        if (watchdogRequestRelease.exchange(false, std::memory_order_acq_rel)) {
+        // A client stepped by a program stands between steps for as long as the program takes: that is no stall, and
+        // releasing the pointer capture would end a mouse-look drag the program holds.
+        if (watchdogRequestRelease.exchange(false, std::memory_order_acq_rel) && !(agentLink_ && agentLink_->stepMode())) {
             // SDL3 captures per window rather than globally. The focused window is the one the player is pointing at, and relative mode means nothing for any other - so that is the one to ask.
             SDL_SetWindowRelativeMouseMode(SDL_GetKeyboardFocus(), false);
             SDL_ShowCursor();
