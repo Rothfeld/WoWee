@@ -3842,73 +3842,20 @@ void Application::applyServerMovementState(float deltaTime) {
                 const bool isDeeprunTram =
                     game::TransportManager::isDeeprunTramTransport(*tr);
                 glm::vec3 localOffset = gameHandler->getPlayerTransportOffset();
-                glm::vec3 tentativeCanonical = core::coords::renderToCanonical(renderPos);
-                if (hasM2RideLock_) {
-                    glm::vec3 walkDelta = tentativeCanonical - lastM2RideLockedCanonical_;
-                    // Root cause found: the 60-unit clamp added last round was a backstop
-                    // that treated the symptom, not the cause - live data showed it
-                    // getting maxed out exactly (horizDist=60.0 at the eventual disembark),
-                    // meaning the runaway drift reaches whatever ceiling is set as long as
-                    // that ceiling is above the 18-unit disembark threshold, so it still
-                    // ended the ride ("I still got kicked off... but at least I didn't die
-                    // this time" reported live). The actual bug: there's no real floor
-                    // under a moving M2 car, so gravity keeps trying to pull the character
-                    // down every frame even while standing still; since Z is locked, that
-                    // shows up as horizontal render-position drift, and this code
-                    // previously couldn't tell that apart from real WASD input - it baked
-                    // ANY frame-to-frame position change into localOffset, compounding
-                    // forever. Gate on genuine movement input (the same signal driving the
-                    // walking animation) so gravity noise while stationary is ignored
-                    // instead of accumulated; only apply the delta when the player is
-                    // actually pressing a movement key.
-                    const bool hasMovementInput = renderer->getCameraController() &&
-                        renderer->getCameraController()->isMoving();
-                    if (hasMovementInput) {
-                        localOffset.x += walkDelta.x;
-                        localOffset.y += walkDelta.y;
-                    }
-                    // Keep a generous distance clamp as a secondary backstop for any
-                    // other source of drift (e.g. knockback, server-forced movement)
-                    // this input gate doesn't cover.
-                    if (isDeeprunTram) {
-                        constexpr float kMaxRideOffsetDist = 60.0f;
-                        const float offsetLen = std::sqrt(localOffset.x * localOffset.x + localOffset.y * localOffset.y);
-                        if (offsetLen > kMaxRideOffsetDist) {
-                            const float scale = kMaxRideOffsetDist / offsetLen;
-                            localOffset.x *= scale;
-                            localOffset.y *= scale;
-                        }
-                    }
-                }
-                // Z is fully locked for the Deeprun tram (see below), so
-                // CameraController's own gravity integration never sees a
-                // grounded frame and silently accumulates fall velocity the
-                // entire ride - reported live as clipping through the world
-                // "at a weird angle" right after disembarking, and as being
-                // unable to jump while riding (coyote time never has a
-                // grounded frame to key off). Suppress it every frame the
-                // lock is active so nothing is queued up to unleash later.
+                const glm::vec3 tentativeCanonical = core::coords::renderToCanonical(renderPos);
+                const auto* camCtrl = renderer->getCameraController();
+                const bool hasMovementInput = camCtrl && camCtrl->isMoving();
+                const bool isGrounded = !camCtrl || camCtrl->isGrounded();
+                // Z is fully locked for the Deeprun tram, so suppress vertical
+                // physics every frame to avoid accumulating fall velocity in the
+                // floorless tunnel.
                 if (isDeeprunTram && renderer->getCameraController()) {
                     renderer->getCameraController()->suppressVerticalPhysics();
                 }
-                // Thunder Bluff lifts have real floor at both ends of their travel,
-                // so letting Z track physics while airborne (jumping) is recoverable -
-                // the player lands back on the platform. The Deeprun Tram tunnel has
-                // no floor at all except at the two station platforms; if this ran for
-                // it, isGrounded() ever reporting false mid-tunnel (e.g. because M2
-                // collision for a moving instance isn't recognized as ground the same
-                // way static terrain is) would let gravity pull the player away from
-                // the tram with nothing to land on - reported live as falling through
-                // the tram/tunnel and dying. Keep Z fully locked for the tram; only
-                // lifts get the airborne exception.
-                if (!isDeeprunTram && renderer->getCameraController() &&
-                    !renderer->getCameraController()->isGrounded()) {
-                    // While airborne (jump/fall), let vertical offset track normal
-                    // physics instead of staying pinned to the boarding-time value.
-                    // Without this, floor clamping can hold world-Z static unless the
-                    // player is jumping, which makes lifts appear to not move vertically.
-                    localOffset.z = tentativeCanonical.z - tr->position.z;
-                }
+                localOffset = game::TransportManager::advanceM2RideOffset(
+                    localOffset, tr->position, tentativeCanonical,
+                    lastM2RideLockedCanonical_, hasM2RideLock_,
+                    isDeeprunTram, hasMovementInput, isGrounded);
                 gameHandler->setPlayerTransportOffset(localOffset);
 
                 glm::vec3 lockedCanonical = tr->position + localOffset;

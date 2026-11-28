@@ -299,6 +299,49 @@ public:
         return ((durationMs + kRoundTo / 2) / kRoundTo) * kRoundTo;
     }
 
+    // Advance a rider's M2 transport local offset (canonical space) for one frame.
+    // Stationary riders stay locked to the deck; Deeprun Tram keeps Z locked
+    // because its tunnel has no floor below the car; non-tram M2 lifts integrate
+    // horizontal motion while moving or airborne and vertical offset whenever
+    // airborne or actively walking (so stepping up a dock rim or sloped deck is
+    // not reset back down on the next frame), guarded against a frame lag spike
+    // where an ascending lift outruns step-up height.
+    static glm::vec3 advanceM2RideOffset(const glm::vec3& localOffset,
+                                         const glm::vec3& transportPos,
+                                         const glm::vec3& tentativeCanonical,
+                                         const glm::vec3& lastLockedCanonical,
+                                         bool hasRideLock,
+                                         bool isDeeprunTram,
+                                         bool hasMovementInput,
+                                         bool isGrounded) {
+        glm::vec3 next = localOffset;
+        const bool allowHorizDelta = hasMovementInput || (!isDeeprunTram && !isGrounded);
+        if (hasRideLock && allowHorizDelta) {
+            const glm::vec3 walkDelta = tentativeCanonical - lastLockedCanonical;
+            next.x += walkDelta.x;
+            next.y += walkDelta.y;
+            if (isDeeprunTram) {
+                constexpr float kMaxRideOffsetDist = 60.0f;
+                const float offsetLen = std::sqrt(next.x * next.x + next.y * next.y);
+                if (offsetLen > kMaxRideOffsetDist) {
+                    const float scale = kMaxRideOffsetDist / offsetLen;
+                    next.x *= scale;
+                    next.y *= scale;
+                }
+            }
+        }
+        if (!isDeeprunTram && (!isGrounded || hasMovementInput)) {
+            const float candidateZ = tentativeCanonical.z - transportPos.z;
+            const bool lagSpikeBelowDeck = isGrounded && hasRideLock &&
+                (tentativeCanonical.z <= lastLockedCanonical.z + 1e-4f) &&
+                (candidateZ < localOffset.z - 0.5f);
+            if (!lagSpikeBelowDeck) {
+                next.z = candidateZ;
+            }
+        }
+        return next;
+    }
+
     void setWMORenderer(rendering::WMORenderer* renderer) { wmoRenderer_ = renderer; }
     void setM2Renderer(rendering::M2Renderer* renderer) { m2Renderer_ = renderer; }
 

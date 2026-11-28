@@ -894,3 +894,66 @@ TEST_CASE("M2 passenger offset helpers match CMaNGOS GenericTransport::Calculate
         CHECK(roundTripCanonical.z == Catch::Approx(canonicalDelta.z).margin(1e-4f));
     }
 }
+
+TEST_CASE("M2 ride offset preserves grounded step-up and airborne jump motion while locking stationary riders",
+          "[transport][telredor]") {
+    const glm::vec3 liftPos(5918.21f, 285.749f, 26.1411f);
+    const glm::vec3 initialOffset(8.72f, -2.889f, 0.0257f);
+    const glm::vec3 lastLocked = liftPos + initialOffset;
+
+    SECTION("Grounded backward walk up a 0.42 yd dock rim preserves Z step-up") {
+        const glm::vec3 stepped(lastLocked.x + 0.15f, lastLocked.y + 0.037f, 26.2827f);
+        const glm::vec3 next = TransportManager::advanceM2RideOffset(
+            initialOffset, liftPos, stepped, lastLocked,
+            /*hasRideLock=*/true, /*isDeeprunTram=*/false,
+            /*hasMovementInput=*/true, /*isGrounded=*/true);
+        CHECK(next.x == Catch::Approx(initialOffset.x + 0.15f).margin(1e-4f));
+        CHECK(next.y == Catch::Approx(initialOffset.y + 0.037f).margin(1e-4f));
+        CHECK(next.z == Catch::Approx(stepped.z - liftPos.z).margin(1e-4f));
+        CHECK((liftPos + next).z == Catch::Approx(26.2827f).margin(1e-4f));
+    }
+
+    SECTION("Airborne jump off lift integrates X/Y/Z even after movement keys are released") {
+        const glm::vec3 midAir(lastLocked.x + 0.15f, lastLocked.y + 0.04f, 27.50f);
+        const glm::vec3 next = TransportManager::advanceM2RideOffset(
+            initialOffset, liftPos, midAir, lastLocked,
+            /*hasRideLock=*/true, /*isDeeprunTram=*/false,
+            /*hasMovementInput=*/false, /*isGrounded=*/false);
+        CHECK(next.x == Catch::Approx(initialOffset.x + 0.15f).margin(1e-4f));
+        CHECK(next.y == Catch::Approx(initialOffset.y + 0.04f).margin(1e-4f));
+        CHECK(next.z == Catch::Approx(midAir.z - liftPos.z).margin(1e-4f));
+    }
+
+    SECTION("Stationary rider on a moving lift stays locked with zero gravity drift") {
+        const glm::vec3 movedLift = liftPos + glm::vec3(0.0f, 0.0f, 0.75f);
+        const glm::vec3 drifted(lastLocked.x + 0.02f, lastLocked.y - 0.03f, lastLocked.z - 0.05f);
+        const glm::vec3 next = TransportManager::advanceM2RideOffset(
+            initialOffset, movedLift, drifted, lastLocked,
+            /*hasRideLock=*/true, /*isDeeprunTram=*/false,
+            /*hasMovementInput=*/false, /*isGrounded=*/true);
+        CHECK(next.x == Catch::Approx(initialOffset.x));
+        CHECK(next.y == Catch::Approx(initialOffset.y));
+        CHECK(next.z == Catch::Approx(initialOffset.z));
+    }
+
+    SECTION("Lag spike on ascending lift while walking does not drop rider below deck") {
+        const glm::vec3 jumpedLift = liftPos + glm::vec3(0.0f, 0.0f, 1.25f);
+        const glm::vec3 unlifted(lastLocked.x + 0.15f, lastLocked.y, lastLocked.z);
+        const glm::vec3 next = TransportManager::advanceM2RideOffset(
+            initialOffset, jumpedLift, unlifted, lastLocked,
+            /*hasRideLock=*/true, /*isDeeprunTram=*/false,
+            /*hasMovementInput=*/true, /*isGrounded=*/true);
+        CHECK(next.x == Catch::Approx(initialOffset.x + 0.15f).margin(1e-4f));
+        CHECK(next.z == Catch::Approx(initialOffset.z).margin(1e-4f));
+    }
+
+    SECTION("Deeprun Tram keeps Z locked even when airborne or moving") {
+        const glm::vec3 tentative(lastLocked.x + 0.25f, lastLocked.y, lastLocked.z - 0.8f);
+        const glm::vec3 next = TransportManager::advanceM2RideOffset(
+            initialOffset, liftPos, tentative, lastLocked,
+            /*hasRideLock=*/true, /*isDeeprunTram=*/true,
+            /*hasMovementInput=*/true, /*isGrounded=*/false);
+        CHECK(next.x == Catch::Approx(initialOffset.x + 0.25f).margin(1e-4f));
+        CHECK(next.z == Catch::Approx(initialOffset.z).margin(1e-4f));
+    }
+}
