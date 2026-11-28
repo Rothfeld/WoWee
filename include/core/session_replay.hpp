@@ -2,8 +2,10 @@
 
 // A play session as streams, and the same session played back from them.
 //
-// From the moment the client connects to a world server it keeps, in memory,
-// one record per thing that reaches it from outside:
+// Off unless asked for: a client started without WOWEE_SESSION_KEEP=1 or
+// WOWEE_SESSION_RECORD keeps nothing. When recording is on, from the moment
+// the client connects to a world server it keeps, in memory, one record per
+// thing that reaches it from outside:
 //   - each frame's delta time,
 //   - the input events the frame took from SDL, and the keyboard, pointer and
 //     modifier state SDL reported after them (code that asks SDL for held keys
@@ -30,9 +32,11 @@
 // that coarsely does not walk the same path - waits for terrain and spawns to
 // finish loading, and plays on at the recorded pace.
 //
+//   WOWEE_SESSION_KEEP=1                     keep the session in memory, so
+//                                            that Save Replay and /replay work
 //   WOWEE_SESSION_REPLAY=/path/session.wsr   replay; the frame loop ends with
 //                                            the recording
-//   WOWEE_SESSION_RECORD=/path/session.wsr   also write every record to this
+//   WOWEE_SESSION_RECORD=/path/session.wsr   keep the session and write every record to this
 //                                            file as it is made (a client that
 //                                            is killed leaves a recording)
 //   WOWEE_SESSION_TRACE=/path/trace.txt      one line per frame in the world
@@ -64,7 +68,7 @@ namespace wowee::core {
 
 class SessionReplay {
 public:
-    enum class Mode { Record, Replay };
+    enum class Mode { Off, Record, Replay };
 
     /// What GameHandler::connect was called with, besides host and session key.
     struct ConnectInfo {
@@ -109,8 +113,13 @@ public:
     /// WOWEE_SESSION_REPLAY does). Throws std::runtime_error on a file that
     /// cannot be read or is not a recording.
     void openReplay(const std::string& path);
+    /// Turns recording on (what WOWEE_SESSION_KEEP=1 does): sessions are kept
+    /// in memory from the next world connect on. Not during a replay.
+    void enableRecording();
 
     [[nodiscard]] bool replaying() const { return mode_ == Mode::Replay; }
+    /// Recording is switched on; records begin with the world connect.
+    [[nodiscard]] bool recordingEnabled() const { return mode_ == Mode::Record; }
     /// Recording has begun (the client has connected to a world server).
     [[nodiscard]] bool recording() const { return mode_ == Mode::Record && started_; }
     /// A replay is in its last recorded frame, or past it.
@@ -208,7 +217,7 @@ private:
 
     void write(Tag tag, const std::vector<uint8_t>& payload);
 
-    Mode mode_ = Mode::Record;
+    Mode mode_ = Mode::Off;
     bool started_ = false;
     std::FILE* file_ = nullptr;
     std::FILE* trace_ = nullptr;

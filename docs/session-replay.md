@@ -15,8 +15,10 @@ its first tests come from the gamewam agent-link work
 
 ## What is kept
 
-From the moment the client connects to a world server, in memory, whether or
-not a file is asked for:
+Recording is off by default: a client started without `WOWEE_SESSION_KEEP=1`
+or `WOWEE_SESSION_RECORD` keeps nothing, and Save Replay and `/replay` answer
+that recording is off. With recording on, from the moment the client connects
+to a world server, in memory:
 
 | record | when | content |
 |---|---|---|
@@ -44,7 +46,7 @@ saving is refused until the next connect (a warning says so once).
   300 seconds;
 - `/replay [seconds]`: that many seconds back from now, 300 without a number.
 
-Both write `~/.wowee/replays/WoWee_YYYYMMDD_HHMMSS.wsr` and say so in the
+Both need recording on (`WOWEE_SESSION_KEEP=1` or `WOWEE_SESSION_RECORD`). Both write `~/.wowee/replays/WoWee_YYYYMMDD_HHMMSS.wsr` and say so in the
 chat frame. The client plays on.
 
 A saved file is the whole session so far plus a mark: the frame the window
@@ -55,8 +57,9 @@ back. A session shorter than the window is saved whole, with no mark.
 
 | variable | effect |
 |---|---|
+| `WOWEE_SESSION_KEEP=1` | keep the session in memory from the world connect on, so that Save Replay and `/replay` can write a file |
 | `WOWEE_SESSION_REPLAY=/path/session.wsr` | replay the file; the main loop ends with the recording |
-| `WOWEE_SESSION_RECORD=/path/session.wsr` | also write every record to this file as it is made, flushed once per tick: a client that is killed leaves a recording |
+| `WOWEE_SESSION_RECORD=/path/session.wsr` | keep the session and write every record to this file as it is made, flushed once per tick: a client that is killed leaves a recording |
 | `WOWEE_SESSION_TRACE=/path/trace.txt` | one line per tick in the world: frame number, position, facing, health, target guid, entity count. Written while playing and while replaying (from the window on), with the same frame numbers, so two traces show where a replay leaves its recording |
 
 Setting both `WOWEE_SESSION_RECORD` and `WOWEE_SESSION_REPLAY` ends the

@@ -23,6 +23,7 @@ std::string tempFile(const char* name) {
 /// the frame's number, a pose every frame the recorder accepts one, the
 /// character entered in frame 5.
 void play(SessionReplay& session, int frames) {
+    session.enableRecording();
     session.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1});
     for (int i = 0; i < frames; ++i) {
         session.beginFrame(kFrameNs);
@@ -145,6 +146,7 @@ TEST_CASE("key and pointer events and held state come back as recorded", "[sessi
     const std::string path = tempFile("wowee_test_session_events.wsr");
     constexpr SDL_WindowID kWindow = 7;
     SessionReplay session;
+    session.enableRecording();
     session.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1});
     session.beginFrame(kFrameNs);
     SDL_Event key{};
@@ -264,4 +266,19 @@ TEST_CASE("saving is refused when no session is recorded, and a broken file is r
     REQUIRE_THROWS_AS(second.openReplay(path), std::runtime_error);
     REQUIRE_THROWS_AS(second.openReplay(tempFile("wowee_test_session_missing.wsr")), std::runtime_error);
     std::filesystem::remove(path);
+}
+
+TEST_CASE("a session is kept only when recording was turned on", "[session_replay]") {
+    SessionReplay off;
+    REQUIRE_FALSE(off.recordingEnabled());
+    off.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1});
+    REQUIRE_FALSE(off.recording());
+    REQUIRE_THROWS_AS(off.saveWindow(tempFile("wowee_test_session_off.wsr"), 10.0), std::runtime_error);
+
+    SessionReplay on;
+    on.enableRecording();
+    REQUIRE(on.recordingEnabled());
+    REQUIRE_FALSE(on.recording());
+    on.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1});
+    REQUIRE(on.recording());
 }

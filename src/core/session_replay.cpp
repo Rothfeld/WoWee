@@ -60,12 +60,24 @@ void SessionReplay::configureFromEnv() {
     if (record && *record && replay && *replay) {
         throw std::runtime_error("WOWEE_SESSION_RECORD and WOWEE_SESSION_REPLAY are both set");
     }
+    const char* keep = std::getenv("WOWEE_SESSION_KEEP");
+    const bool keepAsked = keep && std::string(keep) == "1";
+    if (keep && *keep && !keepAsked) {
+        throw std::runtime_error(std::string("WOWEE_SESSION_KEEP is \"") + keep + "\"; the only value it takes is 1");
+    }
+    if (keepAsked && replay && *replay) {
+        throw std::runtime_error("WOWEE_SESSION_KEEP and WOWEE_SESSION_REPLAY are both set");
+    }
     if (record && *record) {
         file_ = std::fopen(record, "wb");
         if (!file_) throw std::runtime_error(std::string("session recording: cannot write ") + record);
+        enableRecording();
         LOG_INFO("Session recording to ", record, " from the world connect on");
     } else if (replay && *replay) {
         openReplay(replay);
+    } else if (keepAsked) {
+        enableRecording();
+        LOG_INFO("Session recording in memory from the world connect on (WOWEE_SESSION_KEEP=1)");
     }
     if (const char* trace = std::getenv("WOWEE_SESSION_TRACE"); trace && *trace) {
         trace_ = std::fopen(trace, "w");
@@ -197,6 +209,11 @@ void SessionReplay::openReplay(const std::string& path) {
     mode_ = Mode::Replay;
     LOG_INFO("Session replay of ", path, ": ", frames_.size(), " frames, window from frame ", windowFirstFrame_,
              ", account ", connectInfo_.account, ", expansion ", connectInfo_.expansion, ", build ", connectInfo_.build);
+}
+
+void SessionReplay::enableRecording() {
+    if (mode_ == Mode::Replay) throw std::runtime_error("session recording cannot be turned on during a replay");
+    mode_ = Mode::Record;
 }
 
 void SessionReplay::beginRecording(const ConnectInfo& info) {
@@ -513,6 +530,7 @@ std::optional<SessionReplay::Pose> SessionReplay::takeWindowPose() {
 }
 
 SessionReplay::SavedWindow SessionReplay::saveWindow(const std::string& path, double seconds) {
+    if (mode_ == Mode::Off) throw std::runtime_error("session recording is off; start the client with WOWEE_SESSION_KEEP=1 to keep sessions for replays");
     if (!recording()) throw std::runtime_error("no session is being recorded (not connected to a world server, or replaying)");
     if (overflowed_) throw std::runtime_error("this session is longer than the recorder keeps (" + std::to_string(kMaxLogBytes >> 20) + " MB of records)");
     SavedWindow saved;
