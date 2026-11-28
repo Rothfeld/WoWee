@@ -283,6 +283,41 @@ TEST_CASE("a session is kept only when recording was turned on", "[session_repla
     REQUIRE(on.recording());
 }
 
+TEST_CASE("a window replay from a keyframe enters as the character chosen last before it", "[session_replay]") {
+    const std::string path = tempFile("wowee_test_session_keyframe_characters.wsr");
+    SessionReplay session;
+    session.enableRecording();
+    session.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1});
+    for (int i = 0; i < 200; ++i) {
+        session.beginFrame(kFrameNs);
+        const auto frame = static_cast<uint16_t>(session.frameIndex());
+        if (frame == 5) session.recordEnterWorld(0x1);
+        if (frame == 40) session.recordEnterWorld(0x6);   // logged out, back as another character
+        if (frame == 100) {
+            session.recordServerPacket(wowee::core::kKeyframeBeginOpcode, {});
+            session.recordServerPacket(9100, {1});
+            session.recordServerPacket(wowee::core::kKeyframeEndOpcode, {});
+        }
+        session.recordServerPacket(frame, {});
+        session.recordPose({.mapId = 0, .x = static_cast<float>(frame)});
+    }
+    session.saveWindow(path, 50.0 * static_cast<double>(kFrameNs) * 1e-9);
+    session.close();
+
+    SessionReplay replay;
+    replay.openReplay(path);
+    replay.beginReplay();
+    std::vector<uint64_t> entered;
+    while (!replay.finished()) {
+        replay.beginFrame(kFrameNs);
+        if (const auto guid = replay.takeEnterWorld()) entered.push_back(*guid);
+        replay.takeServerPackets();
+        if (replay.takeWindowPose()) replay.release();
+    }
+    REQUIRE(entered == std::vector<uint64_t>{0x6});
+    std::filesystem::remove(path);
+}
+
 TEST_CASE("a window replay starts from the last state keyframe before it", "[session_replay]") {
     const std::string path = tempFile("wowee_test_session_keyframe.wsr");
     const std::string whole = tempFile("wowee_test_session_keyframe_whole.wsr");

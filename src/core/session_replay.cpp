@@ -280,6 +280,14 @@ void SessionReplay::applyKeyframes() {
             last.erase(last.begin() + static_cast<std::ptrdiff_t>(end.packet));
             auto& first = frames_[begin.frame].serverPackets;
             first.erase(first.begin(), first.begin() + static_cast<std::ptrdiff_t>(begin.packet) + 1);
+            // The replay enters the world once, as the character the keyframe describes: the last one chosen before
+            // it (a session may log out and enter with another character any number of times).
+            for (size_t frame = begin.frame + 1; frame-- > *entered;) {
+                if (frames_[frame].enterWorld) {
+                    frames_[*entered].enterWorld = frames_[frame].enterWorld;
+                    break;
+                }
+            }
             skipFrom_ = *entered + 1;
             skipTo_ = begin.frame;
             continue;
