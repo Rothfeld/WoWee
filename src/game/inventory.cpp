@@ -1,4 +1,5 @@
 #include "game/inventory.hpp"
+#include "game/inventory_slots.hpp"
 #include "core/logger.hpp"
 #include <algorithm>
 #include <unordered_map>
@@ -501,6 +502,68 @@ std::vector<Inventory::SwapOp> Inventory::computeBankBagSortSwaps(int bagIndex) 
     }
 
     return swapsToSort(entries);
+}
+
+uint32_t Inventory::inventorySlotItemCount(int slotId) const {
+    const int wire = slots::toWireSlot(slotId);
+    const slots::BankLayout bank = slots::bankLayout();
+
+    const bool isEquipSlot = (slotId >= 1 && slotId <= static_cast<int>(EquipSlot::NUM_SLOTS));
+    const int firstWornBagSlot = FIRST_BAG_EQUIP_SLOT + 1;
+    const bool isWornBagSlot = (slotId >= firstWornBagSlot && slotId < firstWornBagSlot + NUM_BAG_SLOTS);
+    const bool isBankGeneralSlot = (wire >= slots::kBankGeneralFirst &&
+                                    wire < slots::kBankGeneralFirst + bank.generalCount);
+    const bool isBankBagSlot = (wire >= bank.bagFirst && wire < bank.bagFirst + bank.bagCount);
+
+    const ItemSlot* sp = nullptr;
+    if (isEquipSlot) {
+        sp = &getEquipSlot(static_cast<EquipSlot>(slotId - 1));
+    } else if (isBankGeneralSlot) {
+        sp = &getBankSlot(wire - slots::kBankGeneralFirst);
+    } else if (isBankBagSlot) {
+        sp = &getBankBagItem(wire - bank.bagFirst);
+    } else {
+        return 0;
+    }
+
+    // Native TBC 2.4.3 answers 1 for empty equipment slots (1..19), empty worn
+    // bag slots (20..23), and empty bank bag slots (68..74), and 0 for empty
+    // general bank slots.
+    if (sp->empty()) {
+        return (isEquipSlot || isBankBagSlot) ? 1u : 0u;
+    }
+
+    constexpr uint32_t kItemClassContainer = 1;
+    constexpr uint32_t kItemClassQuiver = 11;
+
+    if (isWornBagSlot || isBankBagSlot) {
+        if (sp->item.itemClass == kItemClassQuiver) {
+            uint32_t held = 0;
+            if (isWornBagSlot) {
+                const int bag = slotId - firstWornBagSlot;
+                for (int i = 0; i < getBagSize(bag); ++i) {
+                    const auto& in = getBagSlot(bag, i);
+                    if (!in.empty()) held += in.item.stackCount > 0 ? in.item.stackCount : 1;
+                }
+            } else {
+                const int bag = wire - bank.bagFirst;
+                for (int i = 0; i < getBankBagSize(bag); ++i) {
+                    const auto& in = getBankBagSlot(bag, i);
+                    if (!in.empty()) held += in.item.stackCount > 0 ? in.item.stackCount : 1;
+                }
+            }
+            return held;
+        }
+        // Native TBC 2.4.3 answers 0 for equipped containers (normal bags and
+        // specialty bags such as herb/soul bags). SetItemButtonCount draws any
+        // positive count when button.isBag is set, so returning 1 would print
+        // "1" over every equipped bag button.
+        if (sp->item.itemClass == kItemClassContainer) {
+            return 0u;
+        }
+    }
+
+    return sp->item.stackCount > 0 ? sp->item.stackCount : 1u;
 }
 } // namespace game
 } // namespace wowee

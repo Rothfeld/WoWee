@@ -5345,8 +5345,8 @@ int lua_Region_Hide(lua_State* L) {
     // sensitive in a way this client does not reproduce. check_npc_dialogs_fill
     // catches it.
     //
-    // The vendor and guild bank no longer take the reopen path - see
-    // openBagsForTrading - so what is left exposed is the bag keybind.
+    // MerchantFrame_OnShow only calls OpenBackpack(), so what is left exposed
+    // is the OpenAllBags keybind.
     auto* w = widgetOf(L, 1);
     const bool isTooltip = w && (w->isTooltip || w->objectType == "GameTooltip");
     const bool wasShown = w && w->shown;

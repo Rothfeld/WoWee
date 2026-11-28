@@ -396,6 +396,11 @@ public:
     [[nodiscard]] std::vector<SwapOp> computeBankSortSwaps(int mainSlotCount) const;
     [[nodiscard]] std::vector<SwapOp> computeBankBagSortSwaps(int bagIndex) const;
 
+    // Native TBC 2.4.3 GetInventoryItemCount("player", slotId) semantics for
+    // 1-based inventory slots (equipment 1..19, worn bags 20..23, general bank
+    // slots, and bank bag slots).
+    [[nodiscard]] uint32_t inventorySlotItemCount(int slotId) const;
+
     // WoW bag/slot addressing for bank storage (used by sort + drag-drop):
     // main bank slots live in bag 0xFF at slot BANK_SLOT_START + index; each bank bag's
     // contents live in bag BANK_BAG_CONTAINER_START + bagIndex.
