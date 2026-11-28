@@ -339,3 +339,60 @@ TEST_CASE("WaterRenderer::updateContacts clamps at kMaxWaterContacts and expires
                       untouchedRing.data() + MappedFrameUBORing::kStride,
                       MappedFrameUBORing::kStride) == 0);
 }
+
+TEST_CASE("WaterRenderer::updateContacts uses actor vertical height for surface-swimming wakes and underwater suppression",
+          "[water][contacts][swim-wake]") {
+    constexpr float kWaterZ = 18.2676f;
+    WaterRenderer water;
+    water.loadFromTerrain(makeFlatWaterTerrain(kWaterZ), false, 32, 32, false);
+
+    // Human Male swimming at surface (depth = 1.795 yd, radius = 0.383 yd, boxHeight = 2.03 yd).
+    // Previously radius * 2 = 0.766 (clamped to 1.0 yd) rejected depth = 1.795 yd every frame.
+    const float humanSwimZ = kWaterZ - 1.795f;
+    WaterContactActor human{
+        .guid = 28ULL,
+        .position = glm::vec3(-20.0f, -20.0f, humanSwimZ),
+        .radius = 0.383f,
+        .height = 2.03f,
+    };
+
+    // 1. Idle treading water emits stationary SplashTexture rings (style.w == 0.0f).
+    water.updateContacts(0.05f, {human});
+    water.updateContacts(0.45f, {human});
+    REQUIRE(water.stagedFrameUBO().contactMeta.x >= 1.0f);
+    CHECK(water.stagedFrameUBO().contactPositions[0].z == Catch::Approx(kWaterZ));
+    CHECK(water.stagedFrameUBO().contactStyles[0].w == Catch::Approx(0.0f));
+
+    // 2. Active surface swimming emits directional WakeTexture wakes (style.w == 1.0f).
+    human.position.x += 1.0f;
+    water.updateContacts(0.20f, {human});
+    const int afterMoveCount = static_cast<int>(water.stagedFrameUBO().contactMeta.x);
+    REQUIRE(afterMoveCount >= 2);
+    CHECK(water.stagedFrameUBO().contactStyles[afterMoveCount - 1].w == Catch::Approx(1.0f));
+    CHECK(water.stagedFrameUBO().contactStyles[afterMoveCount - 1].y == Catch::Approx(1.0f));
+
+    // 3. Short race (Gnome, boxHeight = 1.15 yd) surface-swimming at depth = 0.95 yd emits wakes.
+    water.updateContacts(0.75f, {});
+    WaterContactActor gnome{
+        .guid = 29ULL,
+        .position = glm::vec3(-10.0f, -10.0f, kWaterZ - 0.95f),
+        .radius = 0.306f,
+        .height = 1.15f,
+    };
+    water.updateContacts(0.05f, {gnome});
+    gnome.position.y += 1.0f;
+    water.updateContacts(0.20f, {gnome});
+    const int gnomeCount = static_cast<int>(water.stagedFrameUBO().contactMeta.x);
+    REQUIRE(gnomeCount >= 2);
+    CHECK(water.stagedFrameUBO().contactStyles[gnomeCount - 1].w == Catch::Approx(1.0f));
+
+    // 4. Submerged underwater (depth > height) suppresses all surface contacts.
+    water.updateContacts(0.75f, {});
+    human.position.z = kWaterZ - 2.40f;
+    gnome.position.z = kWaterZ - 1.40f;
+    water.updateContacts(0.05f, {human, gnome});
+    human.position.x += 1.0f;
+    gnome.position.y += 1.0f;
+    water.updateContacts(0.25f, {human, gnome});
+    CHECK(water.stagedFrameUBO().contactMeta.x == 0.0f);
+}

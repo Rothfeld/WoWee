@@ -2379,7 +2379,7 @@ void WaterRenderer::updateContacts(float deltaTime, const std::vector<WaterConta
         const bool teleported = emitter.initialized && distance > 2.0f;
         emitter.previous = actor.position;
         emitter.initialized = true;
-        const float extent = std::max(1.0f, actor.radius * 2.0f);
+        const float extent = std::max(1.0f, actor.height > 0.0f ? actor.height : actor.radius * 2.0f);
         const auto height = getNearestWaterHeightAt(actor.position.x, actor.position.y, actor.position.z, extent);
         const float depth = height ? *height - actor.position.z : -1.0f;
         if (depth <= 0.0f || depth > extent || teleported) {

@@ -2817,6 +2817,7 @@ void Renderer::update(float deltaTime) {
         auto& app = core::Application::getInstance();
         std::vector<WaterContactActor> actors;
         if (auto* gh = app.getGameHandler()) {
+            auto* spawner = app.getEntitySpawner();
             for (const auto& [guid, entity] : gh->getEntityManager().getEntities()) {
                 const auto* unit = dynamic_cast<const game::Unit*>(entity.get());
                 if (!unit || unit->getHealth() == 0) continue;
@@ -2824,7 +2825,15 @@ void Renderer::update(float deltaTime) {
                 if (guid == gh->getPlayerGuid()) position = characterPosition;
                 else if (!app.getRenderPositionForGuid(guid, position)) continue;
                 if (glm::distance(position, characterPosition) > 60.0f) continue;
-                actors.push_back({guid, position, unit->getBoundingRadius()});
+                float boxHeight = 0.0f;
+                if (spawner) {
+                    core::ModelGeoBox box;
+                    float scale = 1.0f;
+                    if (spawner->getUnitGeoBoxForGuid(guid, box, scale)) {
+                        boxHeight = (box.max.z - box.min.z) * scale;
+                    }
+                }
+                actors.push_back({guid, position, unit->getBoundingRadius(), boxHeight});
             }
         }
         if (lightingManager) {

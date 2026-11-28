@@ -87,6 +87,7 @@ struct WaterContactActor {
     uint64_t guid;
     glm::vec3 position;
     float radius;
+    float height = 0.0f;
 };
 
 struct LiquidProximityHit {

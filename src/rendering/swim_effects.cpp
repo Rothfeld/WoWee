@@ -328,28 +328,10 @@ void SwimEffects::update(const Camera& camera, const CameraController& cc,
     bool swimming = cc.isSwimming();
     bool moving = cc.isMoving();
 
-    // --- Ripple/splash spawning ---
-    if (swimming && charWaterH) {
-        float wh = *charWaterH;
-        float spawnRate = moving ? 40.0f : 8.0f;
-        rippleSpawnAccum += spawnRate * deltaTime;
-
-        // Compute movement direction from camera yaw
-        float yawRad = glm::radians(cc.getYaw());
-        glm::vec3 moveDir(std::cos(yawRad), std::sin(yawRad), 0.0f);
-        if (moveDir.x * moveDir.x + moveDir.y * moveDir.y > 1e-6f) {
-            moveDir = glm::normalize(moveDir);
-        }
-
-        while (rippleSpawnAccum >= 1.0f) {
-            spawnRipple(charPos, moveDir, wh);
-            rippleSpawnAccum -= 1.0f;
-        }
-    } else {
-        rippleSpawnAccum = 0.0f;
-        // Don't clear ripples - foot splash particles are added while wading
-        // (not swimming) and need to live out their lifetime.
-    }
+    // Surface swimming in TBC 2.4.3 renders SplashTexture rings (idle) and
+    // WakeTexture wakes (moving) via WaterRenderer::updateContacts, without
+    // airborne ballistic droplet sprites.
+    rippleSpawnAccum = 0.0f;
 
     // --- Wading spray ---
     // Feet in the water but not swimming: the shoreline transition. Ripples
