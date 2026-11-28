@@ -347,6 +347,9 @@ struct M2Instance {
     /// advances in real time for drifting cloud and planet layers.
     bool skyTimeOfDaySynced = false;
     float skyTimeOfDayFraction = 0.0f;
+    /// Layered skybox draw order (0 = outermost enclosing skybox, higher = inner
+    /// local skybox overlay drawn on top without interleaving batches).
+    int32_t skyLayerOrder = 0;
     /// Optional per-instance RGB color multiplier (e.g. SpellVisualKit CharProc 1
     /// non-black tint on attached spell visual M2s such as 35409 Brain Damage).
     glm::vec3 instanceTint{1.0f};
@@ -830,6 +833,8 @@ public:
     void setInstanceFade(uint32_t instanceId, float alpha);
     /// Sync Sequence 0 `animTime` to `dayFraction` in [0, 1) (`LightSkybox.dbc` flags & 0x1).
     void setInstanceSkyTimeOfDaySync(uint32_t instanceId, bool enabled, float dayFraction);
+    /// Set layered skybox draw order (0 = outermost enclosing skybox, higher = inner overlay).
+    void setInstanceSkyLayerOrder(uint32_t instanceId, int32_t order);
     /// Set a per-instance RGB color multiplier (1,1,1 clears hasInstanceTint).
     void setInstanceTint(uint32_t instanceId, const glm::vec3& tint);
     void setOutdoorEntityLightGain(float gain) { outdoorEntityLightGain_ = std::max(gain, 0.0f); }

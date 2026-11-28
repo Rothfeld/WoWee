@@ -130,7 +130,10 @@ void Skybox::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const SkyP
     glm::vec3 sunDir = -glm::normalize(params.directionalDir);
 
     SkyPushConstants push{};
-    push.zenithColor     = glm::vec4(params.skyTopColor, 1.0f);
+    const float skyDomeVisibility = params.useOriginalSkybox
+        ? glm::clamp(params.skyDomeWeight, 0.0f, 1.0f)
+        : 1.0f;
+    push.zenithColor     = glm::vec4(params.skyTopColor, skyDomeVisibility);
     push.midColor        = glm::vec4(params.skyMiddleColor, 1.0f);
     push.horizonColor    = glm::vec4(params.skyBand1Color, 1.0f);
     push.fogColor        = glm::vec4(params.skyBand2Color, 1.0f);

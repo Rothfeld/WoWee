@@ -75,7 +75,10 @@ void M2Renderer::seedInstanceAnimation(const M2ModelGPU& model, uint32_t modelId
             instance.currentSequenceIndex = initialSeq;
             instance.idleSequenceIndex = stand;
             instance.animDuration = static_cast<float>(model.sequences[initialSeq].duration);
-            instance.animTime = static_cast<float>(randRange(std::max(1u, model.sequences[initialSeq].duration)));
+            instance.animTime = skyMode_
+                ? 0.0f
+                : static_cast<float>(randRange(std::max(1u, model.sequences[initialSeq].duration)));
+            instance.globalSequenceTime = instance.animTime;
             instance.variationTimer = randFloat(rendering::M2_VARIATION_TIMER_MIN_MS, rendering::M2_VARIATION_TIMER_MAX_MS);
         }
 
@@ -119,7 +122,10 @@ void M2Renderer::seedUnanimatedSequence(const M2ModelGPU& model, M2Instance& ins
     instance.currentSequenceIndex = stand;
     instance.idleSequenceIndex = stand;
     instance.animDuration = static_cast<float>(model.sequences[stand].duration);
-    instance.animTime = static_cast<float>(randRange(model.sequences[stand].duration));
+    instance.animTime = skyMode_
+        ? 0.0f
+        : static_cast<float>(randRange(model.sequences[stand].duration));
+    instance.globalSequenceTime = instance.animTime;
 }
 
 uint32_t M2Renderer::createInstance(uint32_t modelId, const glm::vec3& position,
@@ -298,7 +304,8 @@ uint32_t M2Renderer::createInstanceWithMatrix(uint32_t modelId, const glm::mat4&
         // so the phase is spread.
         //
         // createInstance above now does the same.
-        instance.animTime = randFloat(0.0f, 10000.0f);
+        instance.animTime = skyMode_ ? 0.0f : randFloat(0.0f, 10000.0f);
+        instance.globalSequenceTime = instance.animTime;
         seedUnanimatedSequence(mdl2, instance);
     }
 
@@ -2243,13 +2250,23 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             if (forceCutout) effectiveBlendMode = 1;
 
             glm::vec4 point(batch.sortCenter, 1.0f);
+            float skyBoneScale = 1.0f;
             if (batch.sortBone < instance.boneMatrices.size()) {
-                point = instance.boneMatrices[batch.sortBone] * point;
+                const glm::mat4& boneMat = instance.boneMatrices[batch.sortBone];
+                point = boneMat * point;
+                if (skyMode_) {
+                    const float colLen = glm::length(glm::vec3(boneMat[0]));
+                    if (std::isfinite(colLen) && colLen > 1e-4f) {
+                        skyBoneScale = colLen;
+                    }
+                }
             }
             const float batchSortDepth = m2TransparentBatchSortDepth(
-                skyMode_, (modelView * point).z, batch.skyShellRadius, instance.scale);
+                skyMode_, (modelView * point).z, batch.skyShellRadius,
+                instance.scale * skyBoneScale);
             TransparentBatchDraw draw;
             draw.sortKey.priorityPlane = batch.priorityPlane;
+            draw.sortKey.skyLayerOrder = skyMode_ ? instance.skyLayerOrder : 0;
             if (instanceFaded && !skyMode_) {
                 draw.sortKey.viewDepth = instanceOriginViewZ;
                 draw.sortKey.fadedOpaqueBase = (effectiveBlendMode <= 1 && !batch.projected);

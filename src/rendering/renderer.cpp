@@ -2090,7 +2090,8 @@ bool Renderer::updateSkyboxLayers() {
         return !wanted;
     });
 
-    for (const auto& layer : layers) {
+    for (size_t layerIdx = 0; layerIdx < layers.size(); ++layerIdx) {
+        const auto& layer = layers[layerIdx];
         const std::string path = normalized(layer.path);
         auto it = std::find_if(skyLayers_.begin(), skyLayers_.end(),
                                [&](const SkyLayerInstance& s) { return s.path == path; });
@@ -2108,6 +2109,8 @@ bool Renderer::updateSkyboxLayers() {
         skyboxModelRenderer_->setInstancePosition(it->instanceId, camera->getPosition());
         skyboxModelRenderer_->setInstanceSkyTimeOfDaySync(
             it->instanceId, (layer.flags & kLightSkyboxFlagTimeOfDaySync) != 0u, skyDayFraction);
+        skyboxModelRenderer_->setInstanceSkyLayerOrder(
+            it->instanceId, static_cast<int32_t>(layers.size() - 1 - layerIdx));
     }
     return !skyLayers_.empty();
 }

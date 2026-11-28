@@ -46,6 +46,7 @@ inline SkyParams skyParamsFromLighting(float timeOfDay, float gameTime,
         params.cloudLayer2Weight = lighting->cloudLayer2Weight;
         params.celestialGlowThrough = lighting->celestialGlowThrough;
         params.cloudDensity = lighting->cloudDensity;
+        params.skyDomeWeight = lighting->skyDomeWeight;
         params.fogDensity = lighting->fogDensity;
         params.fogStart = lighting->fogStart;
         params.fogEnd = lighting->fogEnd;

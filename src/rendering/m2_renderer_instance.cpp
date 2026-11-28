@@ -80,6 +80,12 @@ void M2Renderer::setInstanceFade(uint32_t instanceId, float alpha) {
     instances[idxIt->second].fade = std::clamp(alpha, 0.0f, 1.0f);
 }
 
+void M2Renderer::setInstanceSkyLayerOrder(uint32_t instanceId, int32_t order) {
+    auto idxIt = instanceIndexById.find(instanceId);
+    if (idxIt == instanceIndexById.end()) return;
+    instances[idxIt->second].skyLayerOrder = order;
+}
+
 void M2Renderer::setInstanceSkyTimeOfDaySync(uint32_t instanceId, bool enabled, float dayFraction) {
     auto idxIt = instanceIndexById.find(instanceId);
     if (idxIt == instanceIndexById.end()) return;
@@ -1207,9 +1213,10 @@ VkTexture* M2Renderer::loadTexture(const std::string& path, uint32_t texFlags,
         const char* set = std::getenv("WOWEE_SKY_MIP_BIAS");
         return set ? std::strtof(set, nullptr) : 0.0f;
     }();
+    const bool disableMips = m2GroundDetailDisableMipmaps(groundDetailAtlas) ||
+        (skyMode_ && classifyBatchTexture(key).starPointLayer);
     tex->createSampler(vkCtx_->getDevice(), VK_FILTER_LINEAR, wrapS, wrapT,
-                       16.0f, skyMode_ ? skyMipBias : 0.0f,
-                       m2GroundDetailDisableMipmaps(groundDetailAtlas));
+                       16.0f, skyMode_ ? skyMipBias : 0.0f, disableMips);
     if (!tex->isValid()) {
         LOG_WARNING("M2: Texture uploaded without valid view/sampler: ", path);
         return whiteTexture_.get();

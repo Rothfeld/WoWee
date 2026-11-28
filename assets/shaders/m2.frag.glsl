@@ -233,7 +233,7 @@ void main() {
             vec4 air = fogVolumeSky(clip.xy / max(clip.w, 1e-4) * 0.5 + 0.5);
             skyColor = (blendMode >= 3) ? skyColor * air.a : skyColor * air.a + air.rgb;
         }
-        outColor = vec4(skyColor, skyAlpha * vFadeAlpha);
+        outColor = vec4(skyColor, skyAlpha * vFadeAlpha * fadeAlpha);
         return;
     }
 

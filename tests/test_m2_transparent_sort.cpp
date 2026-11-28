@@ -373,4 +373,30 @@ TEST_CASE("Shipped TBC ShadowMoonSkyBox and Outland/CoT skyboxes sort outer dome
         CHECK(ns[1].skyShellRadius > ns[38].skyShellRadius);
         CHECK(ns[38].skyShellRadius > ns[8].skyShellRadius);
     }
+
+    SECTION("BladesedgeNightElfSkyBox.m2 animated cloud rings sort dynamically by bone-scaled shell radius") {
+        const auto be = parseTbcSkyBatches(wowee::test::readTbcData("environments/stars/bladesedgenightelfskybox.m2"));
+        REQUIRE(be.size() == 18u);
+        // Batches 16 (bone 1, r ~ 47.3), 6 (bone 2, r ~ 54.5), 7 (bone 3, r ~ 66.4) share priorityPlane = 3.
+        // At t = 11.1 s (bone 1 scale = 1.6152, bone 2 = 0.6572, bone 3 = 0.7582), batch 16 expands outside
+        // batches 6 and 7 and must draw first when skyShellRadius is scaled by the active bone scale.
+        CHECK(be[16].priorityPlane == 3);
+        CHECK(be[6].priorityPlane == 3);
+        CHECK(be[7].priorityPlane == 3);
+        const float d16 = m2TransparentBatchSortDepth(true, 0.0f, be[16].skyShellRadius, 1.6152f);
+        const float d6 = m2TransparentBatchSortDepth(true, 0.0f, be[6].skyShellRadius, 0.6572f);
+        const float d7 = m2TransparentBatchSortDepth(true, 0.0f, be[7].skyShellRadius, 0.7582f);
+        CHECK(m2TransparentBatchBefore({3, d16}, {3, d7}));
+        CHECK(m2TransparentBatchBefore({3, d7}, {3, d6}));
+    }
+
+    SECTION("Layered skybox instances sort outer-before-inner via skyLayerOrder without interleaving") {
+        // Outermost enclosing skybox (skyLayerOrder = 0, e.g. BladesEdgeSkyBox orange clouds at
+        // priorityPlane = 3, r = 45) must draw completely before inner local skybox overlay
+        // (skyLayerOrder = 1, e.g. BladesedgeNightElfSkyBox purple clouds at priorityPlane = 2, r = 120).
+        M2TransparentBatchKey outerCloud{3, -45.0f, false, 0.0f, 0};
+        M2TransparentBatchKey innerCloud{2, -120.0f, false, 0.0f, 1};
+        CHECK(m2TransparentBatchBefore(outerCloud, innerCloud));
+        CHECK_FALSE(m2TransparentBatchBefore(innerCloud, outerCloud));
+    }
 }

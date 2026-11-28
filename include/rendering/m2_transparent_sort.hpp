@@ -22,10 +22,16 @@ struct M2TransparentBatchKey {
     float viewDepth = 0.0f;
     bool fadedOpaqueBase = false;
     float secondaryViewDepth = 0.0f;
+    // Layered skybox M2 pass order (0 = outermost enclosing skybox drawn first,
+    // higher = inner local skybox overlay drawn on top). Always 0 for world M2s.
+    int32_t skyLayerOrder = 0;
 };
 
 inline bool m2TransparentBatchBefore(const M2TransparentBatchKey& a,
                                      const M2TransparentBatchKey& b) {
+    if (a.skyLayerOrder != b.skyLayerOrder) {
+        return a.skyLayerOrder < b.skyLayerOrder;
+    }
     if (a.priorityPlane != b.priorityPlane) {
         return a.priorityPlane < b.priorityPlane;
     }

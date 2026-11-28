@@ -47,6 +47,7 @@ struct LightingParams {
 
     float celestialGlowThrough = 1.0f;              // Sun/moon glow-through switch (FloatBand 2)
     float cloudDensity = 0.3f;                      // Sky smog / cloud weight (FloatBand 3)
+    float skyDomeWeight = 1.0f;                     // Procedural sky dome visibility behind skybox M2s (FloatBand 5)
     float horizonGlow = 0.3f;                       // Horizon glow intensity
 };
 
@@ -179,6 +180,7 @@ struct LightParamsProfile {
         // Channel 3 is the curve that actually varies: 0 to 5, mean 0.50.
         CLOUD_DENSITY = 3,
         FOG_DENSITY = 3,
+        SKY_DOME_WEIGHT = 5,
         // ... more channels
         FLOAT_CHANNEL_COUNT = 6
     };

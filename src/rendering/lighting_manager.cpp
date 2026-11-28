@@ -537,6 +537,7 @@ void LightingManager::updateWithStormWeight(const glm::vec3& playerPos, uint32_t
         newParams.fogStart = newParams.fogEnd = newParams.fogDensity = 0.0f;
         newParams.celestialGlowThrough = 0.0f;
         newParams.cloudDensity = newParams.horizonGlow = 0.0f;
+        newParams.skyDomeWeight = 0.0f;
         newParams.riverAlpha = glm::vec2(0.0f);
         newParams.oceanAlpha = glm::vec2(0.0f);
         newParams.riverShallowColor = glm::vec3(0.0f);
@@ -581,6 +582,7 @@ void LightingManager::updateWithStormWeight(const glm::vec3& playerPos, uint32_t
             newParams.fogDensity += params.fogDensity * share;
             newParams.celestialGlowThrough += params.celestialGlowThrough * share;
             newParams.cloudDensity += params.cloudDensity * share;
+            newParams.skyDomeWeight += params.skyDomeWeight * share;
             newParams.horizonGlow += params.horizonGlow * share;
             blendedDir += params.directionalDir * share;
         };
@@ -614,6 +616,7 @@ void LightingManager::updateWithStormWeight(const glm::vec3& playerPos, uint32_t
         // sky bands on ground-only sub-volumes never bleed through cloud gaps.
         if (!skyDomeParamShares.empty()) {
             float skyCov = 0.0f;
+            float skyDomeW = 0.0f;
             glm::vec3 skyTop(0.0f), skyMid(0.0f), skyB1(0.0f), skyB2(0.0f), skySmog(0.0f);
             for (const auto& sp : skyDomeParamShares) {
                 const auto it = lightParamsProfiles_.find(sp.paramsId);
@@ -624,6 +627,7 @@ void LightingManager::updateWithStormWeight(const glm::vec3& playerPos, uint32_t
                 skyB1   += p.skyBand1Color * sp.weight;
                 skyB2   += p.skyBand2Color * sp.weight;
                 skySmog += p.skySmogColor * sp.weight;
+                skyDomeW += p.skyDomeWeight * sp.weight;
                 skyCov  += sp.weight;
             }
             skyCov = glm::clamp(skyCov, 0.0f, 1.0f);
@@ -633,11 +637,13 @@ void LightingManager::updateWithStormWeight(const glm::vec3& playerPos, uint32_t
                 newParams.skyBand1Color = skyB1;
                 newParams.skyBand2Color = skyB2;
                 newParams.skySmogColor = skySmog;
+                newParams.skyDomeWeight = skyDomeW;
             } else if (skyCov > 0.0f) {
                 // Across a zone border into a non-skybox zone (e.g. Hellfire ->
                 // Terokkar), fill the uncovered (1 - skyCov) fraction from the
                 // non-skybox volumes so neither side is double-counted.
                 float nonSkyTotal = 0.0f;
+                float nsDomeW = 0.0f;
                 glm::vec3 nsTop(0.0f), nsMid(0.0f), nsB1(0.0f), nsB2(0.0f), nsSmog(0.0f);
                 auto accumNonSky = [&](uint32_t paramsId, float share) {
                     if (share <= 0.0f) return;
@@ -649,6 +655,7 @@ void LightingManager::updateWithStormWeight(const glm::vec3& playerPos, uint32_t
                     nsB1   += p.skyBand1Color * share;
                     nsB2   += p.skyBand2Color * share;
                     nsSmog += p.skySmogColor * share;
+                    nsDomeW += p.skyDomeWeight * share;
                     nonSkyTotal += share;
                 };
                 for (const auto& wv : blend) {
@@ -671,12 +678,14 @@ void LightingManager::updateWithStormWeight(const glm::vec3& playerPos, uint32_t
                     newParams.skyBand1Color = skyB1 + nsB1 * inv;
                     newParams.skyBand2Color = skyB2 + nsB2 * inv;
                     newParams.skySmogColor = skySmog + nsSmog * inv;
+                    newParams.skyDomeWeight = skyDomeW + nsDomeW * inv;
                 } else {
                     newParams.skyTopColor = skyTop + newParams.skyTopColor * rem;
                     newParams.skyMiddleColor = skyMid + newParams.skyMiddleColor * rem;
                     newParams.skyBand1Color = skyB1 + newParams.skyBand1Color * rem;
                     newParams.skyBand2Color = skyB2 + newParams.skyBand2Color * rem;
                     newParams.skySmogColor = skySmog + newParams.skySmogColor * rem;
+                    newParams.skyDomeWeight = skyDomeW + newParams.skyDomeWeight * rem;
                 }
             }
         }
@@ -803,6 +812,7 @@ void LightingManager::updateWithStormWeight(const glm::vec3& playerPos, uint32_t
     currentParams_.fogDensity = glm::mix(currentParams_.fogDensity, newParams.fogDensity, blendFactor);
     currentParams_.celestialGlowThrough = glm::mix(currentParams_.celestialGlowThrough, newParams.celestialGlowThrough, blendFactor);
     currentParams_.cloudDensity = glm::mix(currentParams_.cloudDensity, newParams.cloudDensity, blendFactor);
+    currentParams_.skyDomeWeight = glm::mix(currentParams_.skyDomeWeight, newParams.skyDomeWeight, blendFactor);
     currentParams_.horizonGlow = glm::mix(currentParams_.horizonGlow, newParams.horizonGlow, blendFactor);
     currentParams_.directionalDir = glm::normalize(glm::mix(currentParams_.directionalDir, newParams.directionalDir, blendFactor));
 }
@@ -987,6 +997,7 @@ LightingParams LightingManager::sampleLightParams(const LightParamsProfile* prof
         profile->floatBands[LightParamsProfile::CELESTIAL_GLOW_THROUGH], timeHalfMinutes);
     params.fogDensity = sampleFloatBand(profile->floatBands[LightParamsProfile::FOG_DENSITY], timeHalfMinutes);
     params.cloudDensity = sampleFloatBand(profile->floatBands[LightParamsProfile::CLOUD_DENSITY], timeHalfMinutes);
+    params.skyDomeWeight = sampleFloatBand(profile->floatBands[LightParamsProfile::SKY_DOME_WEIGHT], timeHalfMinutes);
 
     // Debug logging for fog params (first few samples only)
     static int debugCount = 0;

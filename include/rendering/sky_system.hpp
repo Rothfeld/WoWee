@@ -46,6 +46,7 @@ struct SkyParams {
     // Atmospheric effects
     float celestialGlowThrough = 1.0f; // 0-1 (LightFloatBand 2)
     float cloudDensity = 0.0f;         // 0-1 (LightFloatBand 3: sky smog / cloud weight)
+    float skyDomeWeight = 1.0f;        // 0-1 (LightFloatBand 5: CSkyScene dome visibility behind skybox M2s)
     float fogDensity = 0.0f;        // 0-1
     float fogStart = 100.0f;        // Distance fog start (yards)
     float fogEnd = 1000.0f;         // Distance fog end (yards)

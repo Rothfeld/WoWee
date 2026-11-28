@@ -86,6 +86,7 @@ void main() {
         } else {
             sky = push.horizonFogColor.rgb;
         }
+        sky *= clamp(push.zenithColor.w, 0.0, 1.0);
     } else {
         if (elevClamped > 0.4) {
             float t = (elevClamped - 0.4) / 0.6;

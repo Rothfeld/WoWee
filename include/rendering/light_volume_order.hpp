@@ -112,9 +112,14 @@ struct SkyParamsIdShare {
 ///   Eco-Domes LP 552 and Manaforges LP 520 inside Light 502, Netherweb Ridge
 ///   LP 565 inside Light 742, Blade's Edge groves LP 554 inside Light 455) do
 ///   not consume skybox share, leaving enclosing zone skyboxes at full weight.
-/// - Volumes that do name a skybox layer over wider skybox-bearing volumes by
-///   their spatial falloff, and fade smoothly across zone borders where wider
-///   volumes or the map default row have lightSkyboxId == 0.
+/// - Distinct positioned LightSkybox models (e.g. BladesedgeNightElfSkyBox or
+///   BladesedgeForestSkyBox overlays inside BladesEdgeSkyBox / ShadowMoonSkyBox)
+///   each contribute at their own combined spatial falloff so enclosing zone
+///   starfields and backdrops stay visible beneath local cloud overlays, while
+///   overlapping volumes naming the same skyboxId combine without exceeding 1.0.
+/// - The map default row fills only the uncovered `remaining` fraction outside
+///   positioned skybox volumes, and `outSkyParamsShares` keeps normalized layered
+///   weights for the sky dome gradient.
 inline std::vector<SkyboxIdShare> layerLightSkyboxWeights(
     const std::vector<SkyVolumeCandidate>& volumes,
     float stormWeight,
@@ -132,51 +137,63 @@ inline std::vector<SkyboxIdShare> layerLightSkyboxWeights(
     const float wStorm = 1.0f - wClear;
 
     std::vector<SkyboxIdShare> out;
-    auto accumulate = [&](uint32_t skyboxId, uint32_t paramsId, float add) {
+    auto combineSkybox = [&](uint32_t skyboxId, float add) {
         if (skyboxId == 0 || add <= 0.0f) return;
+        const float clampedAdd = std::clamp(add, 0.0f, 1.0f);
         auto it = std::find_if(out.begin(), out.end(),
                                [&](const SkyboxIdShare& s) { return s.skyboxId == skyboxId; });
-        if (it == out.end()) out.push_back({.skyboxId = skyboxId, .weight = add});
-        else it->weight += add;
-
-        if (outSkyParamsShares && paramsId != 0) {
-            auto pit = std::find_if(
-                outSkyParamsShares->begin(), outSkyParamsShares->end(),
-                [&](const SkyParamsIdShare& p) { return p.paramsId == paramsId; });
-            if (pit == outSkyParamsShares->end()) {
-                outSkyParamsShares->push_back({.paramsId = paramsId, .weight = add});
-            } else {
-                pit->weight += add;
-            }
+        if (it == out.end()) {
+            out.push_back({.skyboxId = skyboxId, .weight = clampedAdd});
+        } else {
+            it->weight = 1.0f - (1.0f - it->weight) * (1.0f - clampedAdd);
+        }
+    };
+    auto accumulateParams = [&](uint32_t paramsId, float add) {
+        if (!outSkyParamsShares || paramsId == 0 || add <= 0.0f) return;
+        auto pit = std::find_if(
+            outSkyParamsShares->begin(), outSkyParamsShares->end(),
+            [&](const SkyParamsIdShare& p) { return p.paramsId == paramsId; });
+        if (pit == outSkyParamsShares->end()) {
+            outSkyParamsShares->push_back({.paramsId = paramsId, .weight = add});
+        } else {
+            pit->weight += add;
         }
     };
 
     float remaining = 1.0f;
     for (const auto& v : volumes) {
         const float f = std::clamp(v.falloff, 0.0f, 1.0f);
-        if (f <= 0.0f || remaining <= 0.0f) continue;
+        if (f <= 0.0f) continue;
         const float clearCov = (v.clearSkyboxId != 0) ? wClear : 0.0f;
         const float stormCov = (v.stormSkyboxId != 0) ? wStorm : 0.0f;
         const float own = f * (clearCov + stormCov);
         if (own <= 0.0f) continue;
-        accumulate(v.clearSkyboxId, v.clearParamsId, remaining * f * clearCov);
-        accumulate(v.stormSkyboxId, v.stormParamsId, remaining * f * stormCov);
-        remaining *= (1.0f - own);
+        combineSkybox(v.clearSkyboxId, f * clearCov);
+        combineSkybox(v.stormSkyboxId, f * stormCov);
+        if (remaining > 0.0f) {
+            if (v.clearSkyboxId != 0) accumulateParams(v.clearParamsId, remaining * f * clearCov);
+            if (v.stormSkyboxId != 0) accumulateParams(v.stormParamsId, remaining * f * stormCov);
+            remaining *= (1.0f - own);
+        }
     }
 
     if (mapHasDefault) {
         if (remaining > 0.0f) {
             if (defaultClearSkyboxId != 0) {
-                accumulate(defaultClearSkyboxId, defaultClearParamsId, remaining * wClear);
+                combineSkybox(defaultClearSkyboxId, remaining * wClear);
+                accumulateParams(defaultClearParamsId, remaining * wClear);
             }
             if (defaultStormSkyboxId != 0) {
-                accumulate(defaultStormSkyboxId, defaultStormParamsId, remaining * wStorm);
+                combineSkybox(defaultStormSkyboxId, remaining * wStorm);
+                accumulateParams(defaultStormParamsId, remaining * wStorm);
             }
         }
     } else {
         const float covered = 1.0f - remaining;
         if (covered > 0.0f) {
-            for (auto& s : out) s.weight /= covered;
+            if (out.size() == 1) {
+                out[0].weight = 1.0f;
+            }
             if (outSkyParamsShares) {
                 for (auto& p : *outSkyParamsShares) p.weight /= covered;
             }

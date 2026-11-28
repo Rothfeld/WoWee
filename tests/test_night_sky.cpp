@@ -400,9 +400,15 @@ TEST_CASE("Outland nested Light.dbc sub-volumes inherit enclosing zone LightSkyb
         CHECK(nwClear[0].weight == Catch::Approx(1.0f));
 
         const auto [nwIdS, nwShareS, nwStorm] = evalAt(glm::vec3(-3892.30f, 4327.70f, 6.50f), 1.0f);
-        REQUIRE(nwStorm.size() == 1);
-        CHECK(skyboxPaths[nwStorm[0].skyboxId] == "Environments\\Stars\\BladesedgeNightElfSkyBox.mdx");
-        CHECK(nwStorm[0].weight == Catch::Approx(1.0f));
+        REQUIRE(nwStorm.size() == 2);
+        auto weightForPath = [&](const auto& shares, const std::string& path) -> float {
+            for (const auto& s : shares) {
+                if (skyboxPaths[s.skyboxId] == path) return s.weight;
+            }
+            return 0.0f;
+        };
+        CHECK(weightForPath(nwStorm, "Environments\\Stars\\BladesedgeNightElfSkyBox.mdx") == Catch::Approx(1.0f));
+        CHECK(weightForPath(nwStorm, "Environments\\Stars\\BoneWastesSkyBox.mdx") == Catch::Approx(1.0f));
     }
 
     // 4. Blade's Edge grove (Light 659, LP 554 sb=0) inside Blade's Edge (Light 455 sb=11).
@@ -414,4 +420,47 @@ TEST_CASE("Outland nested Light.dbc sub-volumes inherit enclosing zone LightSkyb
         CHECK(skyboxPaths[beSky[0].skyboxId] == "Environments\\Stars\\BladesEdgeSkyBox.mdx");
         CHECK(beSky[0].weight == Catch::Approx(1.0f));
     }
+
+    // 5. Distinct positioned LightSkybox overlays layer over their enclosing zone skybox
+    //    while keeping MapDefault (HellfireSkyBox) at 0:
+    //    - Singing Ridge (L736 sb=15 inside L455 sb=11 at falloff ~0.9175)
+    //    - Raven's Wood (L500 sb=14 inside L455 sb=11 at falloff 1.0)
+    //    - Illidari Point (L743 sb=15 inside L519 sb=9 at falloff 1.0)
+    auto weightFor = [&](const auto& shares, const std::string& path) -> float {
+        for (const auto& s : shares) {
+            if (skyboxPaths[s.skyboxId] == path) return s.weight;
+        }
+        return 0.0f;
+    };
+    {
+        const auto [srId, srShare, srSky] = evalAt(glm::vec3(1644.70f, 5406.76f, 265.34f));
+        CHECK(srId == 736u);
+        CHECK(srShare == Catch::Approx(1.0f));
+        CHECK(weightFor(srSky, "Environments\\Stars\\BladesedgeNightElfSkyBox.mdx") == Catch::Approx(1.0f));
+        CHECK(weightFor(srSky, "Environments\\Stars\\BladesEdgeSkyBox.mdx") == Catch::Approx(0.9175f).margin(0.005f));
+        CHECK(weightFor(srSky, "Environments\\Stars\\HellfireSkyBox.mdx") == Catch::Approx(0.0f));
+    }
+    {
+        const auto [rwId, rwShare, rwSky] = evalAt(glm::vec3(3565.61f, 6890.04f, 141.48f));
+        CHECK(rwId == 500u);
+        CHECK(rwShare == Catch::Approx(1.0f));
+        CHECK(weightFor(rwSky, "Environments\\Stars\\BladesedgeForestSkyBox.mdx") == Catch::Approx(1.0f));
+        CHECK(weightFor(rwSky, "Environments\\Stars\\BladesEdgeSkyBox.mdx") == Catch::Approx(1.0f));
+        CHECK(weightFor(rwSky, "Environments\\Stars\\HellfireSkyBox.mdx") == Catch::Approx(0.0f));
+    }
+    {
+        const auto [ipId, ipShare, ipSky] = evalAt(glm::vec3(-3809.87f, 2527.49f, 81.55f));
+        CHECK(ipId == 743u);
+        CHECK(ipShare == Catch::Approx(1.0f));
+        CHECK(weightFor(ipSky, "Environments\\Stars\\BladesedgeNightElfSkyBox.mdx") == Catch::Approx(1.0f));
+        CHECK(weightFor(ipSky, "Environments\\Stars\\ShadowMoonSkyBox.mdx") == Catch::Approx(0.6784f).margin(0.005f));
+        CHECK(weightFor(ipSky, "Environments\\Stars\\HellfireSkyBox.mdx") == Catch::Approx(0.0f));
+    }
+}
+
+TEST_CASE("skyParamsFromLighting forwards skyDomeWeight from LightFloatBand[5]", "[sky][skybox][tbc]") {
+    LightingParams lp;
+    lp.skyDomeWeight = 0.0f;
+    const SkyParams sp = skyParamsFromLighting(23.2f, 23.2f, 0.0f, &lp, true);
+    CHECK(sp.skyDomeWeight == Catch::Approx(0.0f));
 }
