@@ -9851,3 +9851,133 @@ TEST_CASE("Shipped TBC ChatFrame.lua + ChatFrame.xml + Bindings.xml preserves le
     CHECK_FALSE(f.lua.editBoxHasFocus());
     f.truth("#__shippedSay == 0 and #__shippedSlash == 3 and __shippedSlash[3] == 'ratio a/b'");
 }
+
+TEST_CASE_METHOD(Integration, "Prospectable and millable crafting resources show profession line only when learned",
+                 "[item-tooltip]") {
+    replay::Session session("tbc");
+    auto& handler = session.handler();
+    handler.skillLineNamesRef()[755] = "Jewelcrafting";
+    handler.skillLineNamesRef()[202] = "Engineering";
+    handler.skillLineNamesRef()[773] = "Inscription";
+    handler.skillLineDbcLoadedRef() = true;
+
+    auto& felIron = handler.itemInfoCacheRef()[23424];
+    felIron.valid = true;
+    felIron.name = "Fel Iron Ore";
+    felIron.quality = 1;
+    felIron.itemClass = 7;
+    felIron.subClass = 7;
+    felIron.itemFlags = 0x00040000u; // ITEM_FLAG_PROSPECTABLE
+    felIron.requiredSkill = 755;
+    felIron.requiredSkillRank = 275;
+
+    auto& copper = handler.itemInfoCacheRef()[2770];
+    copper.valid = true;
+    copper.name = "Copper Ore";
+    copper.quality = 1;
+    copper.itemClass = 7;
+    copper.subClass = 7;
+    copper.itemFlags = 0x00040000u;
+    copper.requiredSkill = 755;
+    copper.requiredSkillRank = 1;
+
+    auto& ironPowder = handler.itemInfoCacheRef()[24190];
+    ironPowder.valid = true;
+    ironPowder.name = "Iron Powder";
+    ironPowder.quality = 0;
+    ironPowder.itemClass = 15;
+    ironPowder.itemFlags = 0x00040000u;
+    ironPowder.requiredSkill = 0;
+    ironPowder.requiredSkillRank = 0;
+
+    auto& dynamite = handler.itemInfoCacheRef()[4358];
+    dynamite.valid = true;
+    dynamite.name = "Rough Dynamite";
+    dynamite.quality = 1;
+    dynamite.itemClass = 7;
+    dynamite.subClass = 2;
+    dynamite.itemFlags = 0x40u;
+    dynamite.requiredSkill = 202;
+    dynamite.requiredSkillRank = 1;
+
+    auto& herb = handler.itemInfoCacheRef()[36901];
+    herb.valid = true;
+    herb.name = "Goldclover";
+    herb.quality = 1;
+    herb.itemClass = 7;
+    herb.subClass = 9;
+    herb.itemFlags = 0x20000000u; // ITEM_FLAG_MILLABLE (WotLK)
+    herb.requiredSkill = 773;
+    herb.requiredSkillRank = 325;
+
+    lua.setGameHandler(&handler);
+    run(R"lua(
+        RED_FONT_COLOR = { r = 1.0, g = 0.1, b = 0.1 }
+        ITEM_MIN_SKILL = "Requires %s (%d)"
+        ITEM_REQ_SKILL = "Requires %s"
+        ITEM_PROSPECTABLE = "Prospectable"
+        ITEM_MILLABLE = "Millable"
+        oreTip = CreateFrame("GameTooltip", "OreTip", UIParent)
+    )lua");
+
+    // 1. No Jewelcrafting: Fel Iron Ore shows only its name (no Requires Jewelcrafting, no Prospectable).
+    run("oreTip:ClearLines(); assert(_WoweePopulateItemTooltip(oreTip, 23424))");
+    const auto* tip = lua.widgets().findByName("OreTip");
+    REQUIRE(tip != nullptr);
+    REQUIRE(tip->tooltipLines.size() == 1);
+    CHECK(tip->tooltipLines[0].left == "Fel Iron Ore");
+    truth("_GetItemTooltipData(23424).requiredSkillName == nil");
+    truth("_GetItemTooltipData(23424).prospectable == nil");
+
+    // Non-prospectable skill-gated Trade Goods still show red Requires Engineering (1).
+    run("oreTip:ClearLines(); assert(_WoweePopulateItemTooltip(oreTip, 4358))");
+    REQUIRE(tip->tooltipLines.size() == 2);
+    CHECK(tip->tooltipLines[1].left == "Requires Engineering (1)");
+    CHECK(tip->tooltipLines[1].lc[0] == Catch::Approx(1.0f));
+    CHECK(tip->tooltipLines[1].lc[1] == Catch::Approx(0.1f));
+
+    // 2. Jewelcrafting 1/375: Fel Iron Ore shows red Prospectable; Copper Ore shows white Prospectable;
+    // Iron Powder (requiredSkill == 0) shows only its name.
+    handler.playerSkillsRef()[755].value = 1;
+    handler.playerSkillsRef()[755].maxValue = 375;
+
+    run("oreTip:ClearLines(); assert(_WoweePopulateItemTooltip(oreTip, 23424))");
+    REQUIRE(tip->tooltipLines.size() == 2);
+    CHECK(tip->tooltipLines[1].left == "Prospectable");
+    CHECK(tip->tooltipLines[1].lc[0] == Catch::Approx(1.0f));
+    CHECK(tip->tooltipLines[1].lc[1] == Catch::Approx(0.1f));
+
+    run("oreTip:ClearLines(); assert(_WoweePopulateItemTooltip(oreTip, 2770))");
+    REQUIRE(tip->tooltipLines.size() == 2);
+    CHECK(tip->tooltipLines[1].left == "Prospectable");
+    CHECK(tip->tooltipLines[1].lc[0] == Catch::Approx(1.0f));
+    CHECK(tip->tooltipLines[1].lc[1] == Catch::Approx(1.0f));
+
+    run("oreTip:ClearLines(); assert(_WoweePopulateItemTooltip(oreTip, 24190))");
+    REQUIRE(tip->tooltipLines.size() == 1);
+    CHECK(tip->tooltipLines[0].left == "Iron Powder");
+
+    // 3. Jewelcrafting 375/375: Fel Iron Ore shows white Prospectable.
+    handler.playerSkillsRef()[755].value = 375;
+    run("oreTip:ClearLines(); assert(_WoweePopulateItemTooltip(oreTip, 23424))");
+    REQUIRE(tip->tooltipLines.size() == 2);
+    CHECK(tip->tooltipLines[1].left == "Prospectable");
+    CHECK(tip->tooltipLines[1].lc[0] == Catch::Approx(1.0f));
+    CHECK(tip->tooltipLines[1].lc[1] == Catch::Approx(1.0f));
+
+    // 4. Millable herb (WotLK 0x20000000): hidden without Inscription, red below rank, white at rank.
+    run("oreTip:ClearLines(); assert(_WoweePopulateItemTooltip(oreTip, 36901))");
+    REQUIRE(tip->tooltipLines.size() == 1);
+    handler.playerSkillsRef()[773].value = 100;
+    run("oreTip:ClearLines(); assert(_WoweePopulateItemTooltip(oreTip, 36901))");
+    REQUIRE(tip->tooltipLines.size() == 2);
+    CHECK(tip->tooltipLines[1].left == "Millable");
+    CHECK(tip->tooltipLines[1].lc[1] == Catch::Approx(0.1f));
+    handler.playerSkillsRef()[773].value = 325;
+    run("oreTip:ClearLines(); assert(_WoweePopulateItemTooltip(oreTip, 36901))");
+    REQUIRE(tip->tooltipLines.size() == 2);
+    CHECK(tip->tooltipLines[1].left == "Millable");
+    CHECK(tip->tooltipLines[1].lc[1] == Catch::Approx(1.0f));
+
+    lua.setGameHandler(nullptr);
+}

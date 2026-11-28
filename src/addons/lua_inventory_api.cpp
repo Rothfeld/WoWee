@@ -493,7 +493,13 @@ bool playerCanUseItem(game::GameHandler* gh, const game::ItemQueryResponseData* 
         usable = usable && info->subClass < 32 && gh->canUseWeaponSubclass(info->subClass);
     if (info->itemClass == 4 /* armor */ && info->subClass != 0)
         usable = usable && info->subClass < 32 && gh->canUseArmorSubclass(info->subClass);
-    if (info->requiredSkill != 0) {
+    // Prospectable ores (0x40000, TBC+) and millable herbs (0x20000000, WotLK)
+    // store their prospecting/milling skill in requiredSkill/requiredSkillRank;
+    // anyone may loot, carry, buy, or smelt them without Jewelcrafting/Inscription.
+    constexpr uint32_t kItemFlagProspectable = 0x00040000u;
+    constexpr uint32_t kItemFlagMillable     = 0x20000000u;
+    if (info->requiredSkill != 0 &&
+        (info->itemFlags & (kItemFlagProspectable | kItemFlagMillable)) == 0) {
         const auto skill = gh->getPlayerSkills().find(info->requiredSkill);
         usable = usable && skill != gh->getPlayerSkills().end() && skill->second.value >= info->requiredSkillRank;
     }
@@ -2580,7 +2586,33 @@ static int lua_GetItemTooltipData(lua_State* L) {
     // Required level
     lua_pushnumber(L, info->requiredLevel);
     lua_setfield(L, -2, "requiredLevel");
-    if (info->requiredSkill != 0) {
+    // Prospectable ores (ITEM_FLAG_PROSPECTABLE = 0x40000) and millable herbs
+    // (ITEM_FLAG_MILLABLE = 0x20000000) carry their prospecting/milling skill
+    // in requiredSkill/requiredSkillRank. Native TBC 2.4.3 (pair 12: Fel Iron
+    // Ore 23424, Copper Ore 2770, Adamantite Ore 23425, Iron Powder 24190) never
+    // prints "Requires Jewelcrafting (N)" on them; instead it prints
+    // ITEM_PROSPECTABLE only when requiredSkill != 0 and the player knows that
+    // skill (white when skill >= requiredSkillRank, red when below).
+    constexpr uint32_t kItemFlagProspectable = 0x00040000u;
+    constexpr uint32_t kItemFlagMillable     = 0x20000000u;
+    const bool isProspectable = (info->itemFlags & kItemFlagProspectable) != 0;
+    const bool isMillable     = (info->itemFlags & kItemFlagMillable) != 0;
+    if (isProspectable || isMillable) {
+        if (info->requiredSkill != 0 && gh->getPlayerSkills().count(info->requiredSkill) != 0) {
+            if (isProspectable) {
+                lua_pushboolean(L, 1);
+                lua_setfield(L, -2, "prospectable");
+                lua_pushboolean(L, met.skill);
+                lua_setfield(L, -2, "prospectableMet");
+            }
+            if (isMillable) {
+                lua_pushboolean(L, 1);
+                lua_setfield(L, -2, "millable");
+                lua_pushboolean(L, met.skill);
+                lua_setfield(L, -2, "millableMet");
+            }
+        }
+    } else if (info->requiredSkill != 0) {
         lua_pushstring(L, gh->getSkillLineName(info->requiredSkill).c_str());
         lua_setfield(L, -2, "requiredSkillName");
         lua_pushnumber(L, info->requiredSkillRank);
