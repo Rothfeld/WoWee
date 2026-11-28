@@ -312,7 +312,11 @@ void EntitySpawner::spawnOnlinePlayer(uint64_t guid,
     }
     auto* charRenderer = renderer_->getCharacterRenderer();
 
-    const auto entity = gameHandler_->getEntityManager().getEntity(guid);
+    const auto entity = gameHandler_ ? gameHandler_->getEntityManager().getEntity(guid) : nullptr;
+    if (gameHandler_ && !entity) {
+        LOG_DEBUG("spawnOnlinePlayer: skipping removed entity guid=0x", std::hex, guid, std::dec);
+        return;
+    }
     const bool bones = entity && entity->getType() == game::ObjectType::CORPSE &&
         (entity->getField(game::CorpseFields::resolve().flags) & game::corpseFlagBones) != 0;
     if (bones) {
@@ -1593,15 +1597,32 @@ void EntitySpawner::updateRemoteUnitState(uint64_t guid, uint32_t instanceId, bo
 }
 
 void EntitySpawner::despawnPlayer(uint64_t guid) {
+    // Cancel any queued spawn or deferred equipment work before checking
+    // playerInstances_: if a player or corpse goes out of range during world
+    // loading before processPlayerSpawnQueue() runs, leaving the entry queued
+    // causes spawnOnlinePlayer() to run after the entity is gone (turning a
+    // bones corpse into a stale naked player model under the same GUID).
+    if (pendingPlayerSpawnGuids_.erase(guid) > 0) {
+        pendingPlayerSpawns_.erase(
+            std::remove_if(pendingPlayerSpawns_.begin(), pendingPlayerSpawns_.end(),
+                           [guid](const PendingPlayerSpawn& s) { return s.guid == guid; }),
+            pendingPlayerSpawns_.end());
+    }
+    pendingOnlinePlayerEquipment_.erase(guid);
+    deferredEquipmentQueue_.erase(
+        std::remove_if(deferredEquipmentQueue_.begin(), deferredEquipmentQueue_.end(),
+                       [guid](const auto& entry) { return entry.first == guid; }),
+        deferredEquipmentQueue_.end());
+    deadCreatureGuids_.erase(guid);
     remoteCastHolds_.erase(guid);
     remoteWasAuraLocomotion_.erase(guid);
     remoteWasStealthed_.erase(guid);
-    if (!renderer_ || !renderer_->getCharacterRenderer()) return;
     remoteStandStates_.erase(guid);
     unitTransformAuraVisuals_.erase(guid);
     remoteIdleAnims_.erase(guid);
     creatureActiveEmotes_.erase(guid);
     pendingRemotePlayerMounts_.erase(guid);
+    if (!renderer_ || !renderer_->getCharacterRenderer()) return;
     removeRemotePlayerMount(guid);
     auto it = playerInstances_.find(guid);
     if (it == playerInstances_.end()) return;
@@ -1613,8 +1634,6 @@ void EntitySpawner::despawnPlayer(uint64_t guid) {
     if (compositeModelId != 0) charRenderer->unloadModelIfUnused(compositeModelId);
     playerInstances_.erase(it);
     onlinePlayerAppearance_.erase(guid);
-    pendingOnlinePlayerEquipment_.erase(guid);
-    deadCreatureGuids_.erase(guid);
     creatureRenderPosCache_.erase(guid);
     creatureSwimmingState_.erase(guid);
     creatureWalkingState_.erase(guid);

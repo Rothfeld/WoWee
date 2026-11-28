@@ -3589,7 +3589,8 @@ void MovementHandler::handleNewWorld(network::Packet& packet) {
         if (guid == owner_.getPlayerGuid()) continue;
         if (entity->getType() == ObjectType::UNIT && owner_.creatureDespawnCallbackRef()) {
             owner_.creatureDespawnCallbackRef()(guid);
-        } else if (entity->getType() == ObjectType::PLAYER && owner_.playerDespawnCallbackRef()) {
+        } else if ((entity->getType() == ObjectType::PLAYER || entity->getType() == ObjectType::CORPSE) &&
+                   owner_.playerDespawnCallbackRef()) {
             owner_.playerDespawnCallbackRef()(guid);
         } else if (entity->getType() == ObjectType::GAMEOBJECT && owner_.gameObjectDespawnCallbackRef()) {
             owner_.gameObjectDespawnCallbackRef()(guid);

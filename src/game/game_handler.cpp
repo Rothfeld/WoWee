@@ -236,7 +236,8 @@ void GameHandler::clearWorld() {
         if (guid == playerGuid) continue;
         if (entity->getType() == ObjectType::UNIT && creatureDespawnCallback_)
             creatureDespawnCallback_(guid);
-        else if (entity->getType() == ObjectType::PLAYER && playerDespawnCallback_)
+        else if ((entity->getType() == ObjectType::PLAYER || entity->getType() == ObjectType::CORPSE) &&
+                 playerDespawnCallback_)
             playerDespawnCallback_(guid);
         else if (entity->getType() == ObjectType::GAMEOBJECT && gameObjectDespawnCallback_)
             gameObjectDespawnCallback_(guid);

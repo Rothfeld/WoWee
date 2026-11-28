@@ -3640,6 +3640,88 @@ TEST_CASE_METHOD(Integration, "TBC corpse recreation keeps snapshot and distingu
     CHECK(equipment == 1);
     CHECK(deaths == 1);
 }
+
+TEST_CASE("Corpse bones entity fires playerDespawnCallback on out-of-range, logout, and SMSG_NEW_WORLD", "[corpse-relogin]") {
+    using namespace wowee::game;
+    replay::Session session("tbc");
+    auto& handler = session.handler();
+    constexpr uint64_t corpseGuid = 0xf101000000000012ULL;
+
+    int spawns = 0;
+    int despawns = 0;
+    handler.setPlayerSpawnCallback([&](uint64_t id, uint32_t, uint8_t race, uint8_t gender,
+                                      uint32_t, uint8_t, float, float, float, float) {
+        CHECK(id == corpseGuid);
+        CHECK(race == 10);
+        CHECK(gender == 0);
+        ++spawns;
+    });
+    handler.setPlayerDespawnCallback([&](uint64_t id) {
+        if (id == corpseGuid) ++despawns;
+    });
+
+    auto sendBonesCreate = [&]() {
+        wowee::network::Packet packet(wireOpcode(Opcode::SMSG_UPDATE_OBJECT));
+        packet.writeUInt32(1);
+        packet.writeUInt8(0);
+        packet.writeUInt8(static_cast<uint8_t>(UpdateType::CREATE_OBJECT2));
+        packet.writePackedGuid(corpseGuid);
+        packet.writeUInt8(static_cast<uint8_t>(ObjectType::CORPSE));
+        packet.writeUInt8(0);
+        std::map<uint16_t, uint32_t> fields{
+            {6, static_cast<uint32_t>(replay::Session::kPlayerGuid)},
+            {34, (10u << 8) | (0u << 16)},
+            {35, 0u},
+            {37, 1u},
+        };
+        packet.writeUInt8(2);
+        std::array<uint32_t, 2> mask{};
+        for (const auto& [index, value] : fields) mask[index / 32] |= 1u << (index % 32);
+        for (auto word : mask) packet.writeUInt32(word);
+        for (const auto& [index, value] : fields) packet.writeUInt32(value);
+        session.receive(packet);
+    };
+
+    // 1. Out-of-range despawn (exact relogin world-load race in 20261128T104349Z)
+    sendBonesCreate();
+    REQUIRE(spawns == 1);
+    REQUIRE(handler.getEntityManager().getEntity(corpseGuid) != nullptr);
+    {
+        wowee::network::Packet oor(wireOpcode(Opcode::SMSG_UPDATE_OBJECT));
+        oor.writeUInt32(1);
+        oor.writeUInt8(0);
+        oor.writeUInt8(static_cast<uint8_t>(UpdateType::OUT_OF_RANGE_OBJECTS));
+        oor.writeUInt32(1);
+        oor.writePackedGuid(corpseGuid);
+        session.receive(oor);
+    }
+    CHECK(despawns == 1);
+    CHECK(handler.getEntityManager().getEntity(corpseGuid) == nullptr);
+
+    // 2. Cross-map SMSG_NEW_WORLD must despawn ObjectType::CORPSE
+    sendBonesCreate();
+    REQUIRE(spawns == 2);
+    REQUIRE(handler.getEntityManager().getEntity(corpseGuid) != nullptr);
+    {
+        wowee::network::Packet newWorld(wireOpcode(Opcode::SMSG_NEW_WORLD));
+        newWorld.writeUInt32(530);
+        newWorld.writeFloat(286.742f);
+        newWorld.writeFloat(5933.1f);
+        newWorld.writeFloat(26.6f);
+        newWorld.writeFloat(0.0f);
+        session.receive(newWorld);
+    }
+    CHECK(despawns == 2);
+    CHECK(handler.getEntityManager().getEntity(corpseGuid) == nullptr);
+
+    // 3. Disconnect / relogin clearWorld() must despawn ObjectType::CORPSE
+    sendBonesCreate();
+    REQUIRE(spawns == 3);
+    REQUIRE(handler.getEntityManager().getEntity(corpseGuid) != nullptr);
+    handler.disconnect();
+    CHECK(despawns == 3);
+    CHECK(handler.getEntityManager().getEntity(corpseGuid) == nullptr);
+}
 TEST_CASE_METHOD(Integration, "Death effect CVar controls compositor independently of glow", "[death-cvar]") {
     bool deathEnabled = true;
     int glowCalls = 0;

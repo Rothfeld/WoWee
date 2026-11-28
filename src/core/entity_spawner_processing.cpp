@@ -1887,9 +1887,9 @@ void EntitySpawner::despawnCreature(uint64_t guid) {
 }
 
 void EntitySpawner::despawnCreatureInternal(uint64_t guid, bool holdInstanceForDisplaySwap) {
-    // If this guid is a PLAYER, it will be tracked in playerInstances_.
-    // Route to the correct despawn path so we don't leak instances.
-    if (playerInstances_.count(guid)) {
+    // If this guid is a PLAYER or CORPSE (active or queued), route to the
+    // player despawn path so we do not leave stale queued spawns or instances.
+    if (playerInstances_.count(guid) || pendingPlayerSpawnGuids_.count(guid)) {
         despawnPlayer(guid);
         return;
     }
