@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -207,6 +208,8 @@ void SessionReplay::openReplay(const std::string& path) {
                                  " as the window's first, and has no pose there");
     }
     applyKeyframes();
+    frameStartNs_.assign(frames_.size() + 1, 0);
+    for (size_t frame = 0; frame < frames_.size(); ++frame) frameStartNs_[frame + 1] = frameStartNs_[frame] + frames_[frame].deltaNs;
     mode_ = Mode::Replay;
     LOG_INFO("Session replay of ", path, ": ", frames_.size(), " frames, window from frame ", windowFirstFrame_,
              ", account ", connectInfo_.account, ", expansion ", connectInfo_.expansion, ", build ", connectInfo_.build);
@@ -317,10 +320,15 @@ int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
     }
     if (trace_) std::fflush(trace_);
     eventCursor_ = 0;
-    if (holding_ || frameIndex_ >= frames_.size()) {
+    if (holding_ || waitingForWorld_ || frameIndex_ >= frames_.size()) {
         groupFirst_ = frameIndex_;  // nothing recorded belongs to this frame
         eventFrame_ = frameIndex_;
         return liveDeltaNs;
+    }
+    if (paused_) {
+        groupFirst_ = frameIndex_;
+        eventFrame_ = frameIndex_;
+        return 0;  // no time passes: what is held in the recording moves nothing
     }
     // From the character's entry into the world straight to the state keyframe the replay starts from.
     if (skipTo_ > skipFrom_ && frameIndex_ == skipFrom_) frameIndex_ = skipTo_;
@@ -333,7 +341,7 @@ int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
     do {
         deltaNs += frames_[frameIndex_].deltaNs;
         ++frameIndex_;
-    } while (frameIndex_ < windowFirstFrame_ && deltaNs + frames_[frameIndex_].deltaNs <= kMergedFrameNs &&
+    } while (mergingFrames_ && frameIndex_ < windowFirstFrame_ && deltaNs + frames_[frameIndex_].deltaNs <= kMergedFrameNs &&
              !frames_[frameIndex_].enterWorld && !frames_[frameIndex_ - 1].enterWorld);
     return deltaNs;
 }
@@ -584,6 +592,44 @@ void SessionReplay::recordPose(const Pose& pose) {
     write(kPose, writer.bytes);
     poseMarks_.push_back({frameIndex_, elapsedNs_});
     lastPoseNs_ = elapsedNs_;
+}
+
+void SessionReplay::setSpeed(double speed) {
+    speed_ = std::clamp(speed, 0.25, 16.0);
+}
+
+double SessionReplay::positionSeconds() const {
+    if (frameStartNs_.empty()) return 0.0;
+    return static_cast<double>(frameStartNs_[std::min<size_t>(frameIndex_, frames_.size())]) * 1e-9;
+}
+
+double SessionReplay::lengthSeconds() const {
+    return frameStartNs_.empty() ? 0.0 : static_cast<double>(frameStartNs_.back()) * 1e-9;
+}
+
+bool SessionReplay::seekTo(double seconds) {
+    if (mode_ != Mode::Replay || !started_ || holding_ || fastForwarding() || frameIndex_ >= frames_.size()) return false;
+    const auto wantedNs = static_cast<int64_t>(seconds * 1e9);
+    for (size_t frame = frameIndex_ + 1; frame < frames_.size(); ++frame) {
+        if (frameStartNs_[frame] >= wantedNs && frames_[frame - 1].pose) {
+            windowFirstFrame_ = frame;
+            windowPoseTaken_ = false;
+            paused_ = false;
+            LOG_INFO("Session replay: running on from frame ", frameIndex_, " to frame ", frame, " (", seconds, " s)");
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<double> SessionReplay::serverPacketSeconds(uint16_t opcode) const {
+    std::vector<double> seconds;
+    for (size_t frame = 0; frame < frames_.size(); ++frame) {
+        for (const PacketRecord& packet : frames_[frame].serverPackets) {
+            if (packet.opcode == opcode) seconds.push_back(static_cast<double>(frameStartNs_[frame]) * 1e-9);
+        }
+    }
+    return seconds;
 }
 
 std::optional<SessionReplay::Pose> SessionReplay::takeWindowPose() {

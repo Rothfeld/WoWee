@@ -139,6 +139,30 @@ public:
     [[nodiscard]] bool holding() const { return holding_; }
     void release() { holding_ = false; }
 
+    // What a viewer of a replay steers (WOWEE_REPLAY_VIEWER=1, see docs/session-replay.md).
+    /// The replay stands: frames pass with no time and nothing recorded in them.
+    [[nodiscard]] bool paused() const { return paused_; }
+    void setPaused(bool paused) { paused_ = paused; }
+    /// The replay stands while the client loads a world it entered on the way to a frame it runs on to: unpaced
+    /// frames would pass the recording by while the loading takes its wall-clock time.
+    void setWaitingForWorld(bool waiting) { waitingForWorld_ = waiting; }
+    /// Whether the part the replay runs through unwatched may merge recorded frames (the client is in the world).
+    /// On the character screen every recorded frame is run by itself: what the client does there (list request,
+    /// list, choice, entry) depends on the order of frames, and merged frames bring answers before their questions.
+    void setMergingFrames(bool merging) { mergingFrames_ = merging; }
+    /// How many recorded seconds pass per second watched (0.25 to 16).
+    [[nodiscard]] double speed() const { return speed_; }
+    void setSpeed(double speed);
+    /// Recorded time up to the frame in progress, and of the whole recording.
+    [[nodiscard]] double positionSeconds() const;
+    [[nodiscard]] double lengthSeconds() const;
+    /// Runs on as the part before a window does (merged, unpaced, undrawn) to the first frame at or after `seconds`
+    /// that has a pose before it, then stands until the world has loaded. False, and nothing changes, while the
+    /// replay stands or runs towards a frame already, or when no such frame lies ahead.
+    bool seekTo(double seconds);
+    /// The recorded times at which the server sent `opcode` (a wire opcode).
+    [[nodiscard]] std::vector<double> serverPacketSeconds(uint16_t opcode) const;
+
     /// The world connect while playing: a new session's records begin here.
     void beginRecording(const ConnectInfo& info);
     /// Replay: what the recorded session connected with.
@@ -251,6 +275,11 @@ private:
     size_t skipTo_ = 0;
     bool windowPoseTaken_ = false;
     bool holding_ = false;
+    bool paused_ = false;
+    bool waitingForWorld_ = false;
+    bool mergingFrames_ = true;
+    double speed_ = 1.0;
+    std::vector<int64_t> frameStartNs_;  // recorded time before frames_[i]; one more entry than frames
     size_t groupFirst_ = 0;          // frames_[groupFirst_ .. frameIndex_) are the frame in progress
     size_t eventFrame_ = 0;
     size_t eventCursor_ = 0;

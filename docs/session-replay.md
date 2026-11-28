@@ -67,6 +67,28 @@ client with a message. A file that cannot be read, has another version, or
 does not begin with a header does the same. A recording cut off inside a
 record (the client was killed) replays up to the last whole record.
 
+## Watching a replay
+
+    python tools/client-loop/replay_view.py ~/.wowee/replays/WoWee_20261128_162130.wsr
+
+starts a replaying client on its own desktop (`:331`) with `WOWEE_REPLAY_VIEWER=1` and a viewer window for it on the
+host display. With `WOWEE_REPLAY_VIEWER=1` the replaying client draws a bar at the top (position and length, speed,
+a red mark at every kill, the keys and buttons the recorded player holds), takes these keys from the live keyboard,
+and stays open when the recording has ended:
+
+| key | does |
+|---|---|
+| Space | pause, play on |
+| Up / Down | twice / half the speed (0.25 to 16) |
+| Right | run on by 30 s (with Shift: 5 min) |
+| PageDown | run on to ten seconds before the next kill (`SMSG_PARTYKILLLOG`) |
+
+Running on works as the part before a saved window does: merged, unpaced, undrawn frames, then the recorded pose,
+then a wait for the world to load. On the character screen (a recording with a logout and a second character) the
+frames are run one by one, and the replay stands while a world loads. There is no way back in a replay: start it
+again. Checked with `_experiments/20261128T180000Z.replay_viewer/viewer_test.py` (workspace): pause passes no
+recorded frame, speed 4 passes about four times the frames, PageDown across a character change reaches the kill.
+
 ## How a replay runs
 
 `Application::run` makes the world connect itself at the top of its first

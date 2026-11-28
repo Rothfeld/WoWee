@@ -271,6 +271,12 @@ private:
     std::unique_ptr<AgentLink> agentLink_;
     /// Apply what the link asked for and send this frame's tick (application_agent_link.cpp).
     void serviceAgentLink(float deltaTime);
+    /// Replay viewer (WOWEE_REPLAY_VIEWER=1 with WOWEE_SESSION_REPLAY): a key the person watching pressed, and the
+    /// bar drawn over the replayed picture. docs/session-replay.md lists the keys.
+    void replayViewerKey(SDL_Scancode key, bool shift);
+    void drawReplayViewer();
+    bool replayViewer_ = false;
+    std::optional<std::vector<double>> replayKillSeconds_;  // when the recording's SMSG_PARTYKILLLOG packets came
     std::chrono::steady_clock::time_point envRecordStart_{};
 
     void setupUICallbacks();

@@ -1651,6 +1651,7 @@ void Application::run() {
     std::array<int, 4> lastPacing{-1, -1, -1, -1};
     auto& sessionReplay = SessionReplay::instance();
     sessionReplay.configureFromEnv();
+    replayViewer_ = sessionReplay.replaying() && core::envFlagEnabled("WOWEE_REPLAY_VIEWER");
     int replaySettledFrames = 0;  // frames in a row with nothing loading, at the start of a replayed window
     while (running && !window->shouldClose()) {
         const auto frameStart = std::chrono::steady_clock::now();
@@ -1748,6 +1749,8 @@ void Application::run() {
         // together from one clock reading so the two cannot disagree about
         // where the frame began.
         // A replay runs on the recorded deltas; a recording keeps the one this frame runs on.
+        sessionReplay.setWaitingForWorld(sessionReplay.fastForwarding() && worldLoader_ && worldLoader_->isLoadingWorld());
+        sessionReplay.setMergingFrames(state == AppState::IN_GAME && gameHandler && gameHandler->isInWorld());
         const std::int64_t pacedNs = pacer.tickNs();
         const std::int64_t deltaNs = sessionReplay.beginFrame(
             agentStepMs > 0U ? static_cast<std::int64_t>(agentStepMs) * 1'000'000LL : pacedNs);
@@ -1810,6 +1813,10 @@ void Application::run() {
                     if (live.type == SDL_EVENT_QUIT || live.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                         *out = live;
                         return true;
+                    }
+                    // The person watching steers the replay with the live keyboard; nothing else live gets through.
+                    if (replayViewer_ && live.type == SDL_EVENT_KEY_DOWN && !live.key.repeat) {
+                        replayViewerKey(live.key.scancode, (live.key.mod & SDL_KMOD_SHIFT) != 0);
                     }
                 }
                 return sessionReplay.nextEvent(out, mainWindowId);
@@ -2435,7 +2442,8 @@ void Application::run() {
                 LOG_INFO("Session replay: world loaded, playing the window");
             }
         }
-        if (sessionReplay.tracing() && sessionReplay.started() && inWorldNow && !sessionReplay.fastForwarding() && !sessionReplay.holding()) {
+        if (sessionReplay.tracing() && sessionReplay.started() && inWorldNow && !sessionReplay.fastForwarding() && !sessionReplay.holding() &&
+            !sessionReplay.paused()) {
             const auto& movement = gameHandler->getMovementInfo();
             uint32_t health = 0;
             if (const auto own = gameHandler->getEntityManager().getEntity(gameHandler->getPlayerGuid())) {
@@ -2448,7 +2456,8 @@ void Application::run() {
                           gameHandler->getEntityManager().getEntities().size());
             sessionReplay.trace(line);
         }
-        if (sessionReplay.finished()) {
+        // A replay ends the main loop with its recording; for a person watching, the client stays as the recording left it.
+        if (sessionReplay.finished() && !replayViewer_) {
             LOG_INFO("Session replay: the recording has ended after ", sessionReplay.frameIndex(), " frames");
             break;
         }
@@ -2496,7 +2505,10 @@ void Application::run() {
         } else if (sessionReplay.replaying() && sessionReplay.started()) {
             // As long as the recorded frame took, so that what the client times by the wall clock runs as it did.
             lap("loop/after render");
-            std::this_thread::sleep_until(frameStart + std::chrono::nanoseconds(deltaNs));
+            // A viewer's speed divides the wait; a paused replay (no recorded time in the frame) idles at 60 Hz.
+            const auto waitNs = sessionReplay.paused() ? std::int64_t{16'666'667}
+                                                       : static_cast<std::int64_t>(static_cast<double>(deltaNs) / sessionReplay.speed());
+            std::this_thread::sleep_until(frameStart + std::chrono::nanoseconds(waitNs));
         } else if (!(agentLink_ && agentLink_->stepMode())) {
             const auto targetFrame = window->isVsyncEnabled()
                 ? std::chrono::microseconds(16667)
@@ -6891,6 +6903,8 @@ void Application::render() {
             }
         });
     }
+
+    if (replayViewer_) drawReplayViewer();
 
     // Render UI on top (ends ImGui frame with ImGui::Render())
     if (uiManager) {

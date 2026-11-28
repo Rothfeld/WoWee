@@ -5,6 +5,7 @@
 #include "addons/addon_manager.hpp"
 #include "game/entity.hpp"
 #include "game/game_handler.hpp"
+#include "game/opcode_table.hpp"
 #include "rendering/camera.hpp"
 #include "rendering/camera_controller.hpp"
 #include "rendering/character_renderer.hpp"
@@ -18,6 +19,7 @@
 #include "rendering/wmo_renderer.hpp"
 #include "ui/scene_pick.hpp"
 
+#include <imgui.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -372,6 +374,87 @@ void Application::serviceAgentLink(float deltaTime) {
         {"tiles", terrain ? terrain->getRemainingTileCount() : 0},
         {"spawns", entitySpawner_ ? entitySpawner_->pendingCreatureSpawnCount() : 0}}.dump();
     agentLink_->endFrame(deltaTime, stateJson, load);
+}
+
+void Application::replayViewerKey(SDL_Scancode key, bool shift) {
+    auto& replay = SessionReplay::instance();
+    const double now = replay.positionSeconds();
+    switch (key) {
+        case SDL_SCANCODE_SPACE:
+            replay.setPaused(!replay.paused());
+            break;
+        case SDL_SCANCODE_UP:
+            replay.setSpeed(replay.speed() * 2.0);
+            break;
+        case SDL_SCANCODE_DOWN:
+            replay.setSpeed(replay.speed() * 0.5);
+            break;
+        case SDL_SCANCODE_RIGHT:
+            if (!replay.seekTo(now + (shift ? 300.0 : 30.0))) LOG_INFO("Replay viewer: nothing to run on to from ", now, " s");
+            break;
+        case SDL_SCANCODE_PAGEDOWN: {
+            // Ten seconds before the next kill that is more than ten seconds ahead.
+            if (!replayKillSeconds_) return;
+            const auto next = std::find_if(replayKillSeconds_->begin(), replayKillSeconds_->end(), [now](double at) { return at > now + 11.0; });
+            if (next == replayKillSeconds_->end() || !replay.seekTo(*next - 10.0)) LOG_INFO("Replay viewer: no kill ahead of ", now, " s");
+            break;
+        }
+        default:
+            return;
+    }
+    LOG_INFO("Replay viewer: key ", SDL_GetScancodeName(key), " at ", now, " s; paused ", replay.paused() ? 1 : 0, ", speed ", replay.speed(),
+             ", running on ", replay.fastForwarding() ? 1 : 0);
+}
+
+void Application::drawReplayViewer() {
+    auto& replay = SessionReplay::instance();
+    if (!replay.started()) return;
+    if (!replayKillSeconds_ && game::getActiveOpcodeTable()) {
+        replayKillSeconds_ = replay.serverPacketSeconds(game::wireOpcode(game::Opcode::SMSG_PARTYKILLLOG));
+    }
+    const double now = replay.positionSeconds();
+    const double length = std::max(replay.lengthSeconds(), 1e-3);
+    const ImGuiIO& io = ImGui::GetIO();
+    const float width = std::min(720.0f, io.DisplaySize.x - 40.0f);
+    ImGui::SetNextWindowPos(ImVec2((io.DisplaySize.x - width) * 0.5f, 8.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    // The recorded pointer moves over this bar as over everything else; it takes no input.
+    ImGui::Begin("##replay_viewer", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                                                 ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings |
+                                                 ImGuiWindowFlags_NoBringToFrontOnFocus);
+    const char* standing = replay.finished() ? "  ended" : replay.holding() ? "  loading" : replay.paused() ? "  paused" : "";
+    ImGui::Text("Replay %d:%02d / %d:%02d   x%.2g%s", static_cast<int>(now) / 60, static_cast<int>(now) % 60, static_cast<int>(length) / 60,
+                static_cast<int>(length) % 60, replay.speed(), standing);
+    // The bar: how far the replay is, and a mark at every kill.
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float barWidth = ImGui::GetContentRegionAvail().x;
+    const float barHeight = 10.0f;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(origin, ImVec2(origin.x + barWidth, origin.y + barHeight), IM_COL32(60, 60, 60, 255));
+    draw->AddRectFilled(origin, ImVec2(origin.x + barWidth * static_cast<float>(now / length), origin.y + barHeight), IM_COL32(90, 150, 230, 255));
+    if (replayKillSeconds_) {
+        for (const double at : *replayKillSeconds_) {
+            const float x = origin.x + barWidth * static_cast<float>(at / length);
+            draw->AddLine(ImVec2(x, origin.y - 2.0f), ImVec2(x, origin.y + barHeight + 2.0f), IM_COL32(230, 90, 70, 255), 2.0f);
+        }
+    }
+    ImGui::Dummy(ImVec2(barWidth, barHeight + 4.0f));
+    // What the recorded player holds in this frame.
+    std::string held;
+    int keyCount = 0;
+    const bool* keys = replay.keyboardState(&keyCount);
+    for (int scancode = 0; scancode < keyCount; ++scancode) {
+        if (keys[scancode]) held += std::string(held.empty() ? "" : " ") + SDL_GetScancodeName(static_cast<SDL_Scancode>(scancode));
+    }
+    float pointerX = 0.0f;
+    float pointerY = 0.0f;
+    const SDL_MouseButtonFlags buttons = replay.mouseState(&pointerX, &pointerY);
+    if (buttons & SDL_BUTTON_LMASK) held += std::string(held.empty() ? "" : " ") + "LeftButton";
+    if (buttons & SDL_BUTTON_RMASK) held += std::string(held.empty() ? "" : " ") + "RightButton";
+    ImGui::Text("Held: %s", held.empty() ? "-" : held.c_str());
+    ImGui::TextDisabled("Space pause   Up/Down speed   Right +30 s (Shift +5 min)   PageDown next kill");
+    ImGui::End();
 }
 
 } // namespace core
