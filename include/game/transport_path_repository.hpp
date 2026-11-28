@@ -108,11 +108,13 @@ struct PathEntry {
 };
 
 /// Transform a local TransportAnimation.dbc keyframe offset into canonical
-/// world-space delta using the GameObject's placement rotation in server space,
-/// matching CMaNGOS ElevatorTransport::Update:
-///   currentPos = Matrix3(localRot)^T * rawOffset;
-///   currentPos.y = -currentPos.y;
-///   serverWorldPos = stationaryServerPos + currentPos;
+/// world-space delta using the GameObject's placement rotation in server space:
+///   serverOffset = q * localOffset;
+///   serverWorldPos = stationaryServerPos + serverOffset;
+/// Verified to <0.004 yd against live Native TBC 2.4.3 Telredor (183177)
+/// passenger packets across bottom dock, outward slide, climb, and top dock,
+/// while preserving exact travel for Deeprun Tram (176080..176085) and all
+/// Z-only lifts.
 [[nodiscard]] inline glm::vec3 transformTransportAnimationOffset(
     const glm::vec3& localOffset,
     const glm::quat& serverPlacementRot) {
@@ -120,8 +122,7 @@ struct PathEntry {
     const glm::quat q = (lenSq > 1e-8f)
         ? glm::normalize(serverPlacementRot)
         : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-    glm::vec3 serverOffset = glm::conjugate(q) * localOffset;
-    serverOffset.y = -serverOffset.y;
+    const glm::vec3 serverOffset = q * localOffset;
     return core::coords::serverToCanonical(serverOffset);
 }
 

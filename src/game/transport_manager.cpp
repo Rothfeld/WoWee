@@ -536,6 +536,26 @@ uint32_t TransportManager::currentTransportTime(uint64_t transportGuid) const {
         std::chrono::steady_clock::now()-clock.receivedAt).count());
 }
 
+std::optional<uint32_t> TransportManager::currentTransportPathTimeMs(uint64_t transportGuid) const {
+    const auto it = transports_.find(transportGuid);
+    if (it == transports_.end() || !transportTimestamps_.contains(transportGuid)) {
+        return std::nullopt;
+    }
+    const auto* pathEntry = pathRepo_.findPath(it->second.pathId);
+    if (!pathEntry) {
+        return std::nullopt;
+    }
+    uint32_t durationMs = 0;
+    if (pathEntry->taxiSchedule && pathEntry->taxiSchedule->durationMs() > 0) {
+        durationMs = pathEntry->taxiSchedule->durationMs();
+    } else if (pathEntry->fromDBC && pathEntry->spline.durationMs() > 0) {
+        durationMs = pathEntry->spline.durationMs();
+    } else {
+        return std::nullopt;
+    }
+    return currentTransportTime(transportGuid) % durationMs;
+}
+
 void TransportManager::applyServerRouteClock(uint64_t transportGuid, float phase,
                                              uint32_t periodMs) {
     if (periodMs == 0) return;

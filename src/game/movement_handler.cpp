@@ -725,11 +725,6 @@ bool MovementHandler::shouldSuppressPreWotlkSetFacing(uint32_t movementTime) con
 
 bool MovementHandler::populateWireTransportInfo() {
     bool includeTransportInWire = owner_.isOnTransport();
-    if (includeTransportInWire && owner_.getTransportManager()) {
-        if (auto* tr = owner_.getTransportManager()->getTransport(owner_.playerTransportGuidRef()); tr && tr->isM2) {
-            includeTransportInWire = false;
-        }
-    }
 
     if (includeTransportInWire) {
         bool transportResolved = false;
@@ -755,9 +750,12 @@ bool MovementHandler::populateWireTransportInfo() {
         movementInfo.transportX = owner_.playerTransportOffsetRef().x;
         movementInfo.transportY = owner_.playerTransportOffsetRef().y;
         movementInfo.transportZ = owner_.playerTransportOffsetRef().z;
-        movementInfo.transportTime = movementInfo.time;
+        const auto transportPathTimeMs = owner_.getTransportManager()
+            ? owner_.getTransportManager()->currentTransportPathTimeMs(movementInfo.transportGuid)
+            : std::nullopt;
+        movementInfo.transportTime = transportPathTimeMs.value_or(movementInfo.time);
         movementInfo.transportSeat = -1;
-        movementInfo.transportTime2 = movementInfo.time;
+        movementInfo.transportTime2 = movementInfo.transportTime;
 
         float transportYawCanonical = 0.0f;
         if (owner_.getTransportManager()) {
@@ -1355,7 +1353,7 @@ bool MovementHandler::resolveActiveWireTransportLocalO(
     if (!owner_.isOnTransport() || !owner_.getTransportManager()) return false;
     const uint64_t tGuid = owner_.playerTransportGuidRef();
     const auto* tr = owner_.getTransportManager()->getTransport(tGuid);
-    if (!tr || tr->isM2) return false;
+    if (!tr) return false;
     outGuid = tGuid;
     outLocalO = core::coords::normalizeAngleRad(
         movementInfo.orientation - tr->canonicalYawRad());

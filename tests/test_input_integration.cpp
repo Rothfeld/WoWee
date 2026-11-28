@@ -1774,6 +1774,62 @@ TEST_CASE_METHOD(Integration, "TBC outgoing boat offsets preserve model-local ax
     CHECK(manager->transportLocalToServer(boat, manager->serverToTransportLocal(boat, {4,-6,8})) == glm::vec3(4,-6,8));
 }
 
+TEST_CASE_METHOD(Integration, "TBC M2 elevator riders send ONTRANSPORT with rotated passenger offsets and path time", "[transport][telredor]") {
+    using namespace wowee::game;
+    replay::Session session("tbc");
+    auto& handler = session.handler();
+    auto* manager = handler.getTransportManager();
+    REQUIRE(manager);
+
+    constexpr uint64_t elevator = 0xf12002cb89005019ULL;
+    announceTbcBoat(session, elevator);
+    constexpr float kTelredorServerO = -1.53589f;
+    const float canonicalO = wowee::core::coords::serverToCanonicalYaw(kTelredorServerO);
+    const glm::vec3 topServerPos(283.583f, 5935.404f, 149.392f);
+    const glm::vec3 topCanonicalPos = wowee::core::coords::serverToCanonical(topServerPos);
+
+    manager->loadPathFromNodes(183177u, {{0.0f, 0.0f, 0.0f}});
+    manager->registerTransport(elevator, 0, 183177u, topCanonicalPos, 183177u, 7028u, /*isM2=*/true, canonicalO);
+    // Rider standing at live Native TBC 2.4.3 Pertybarry position (282.672, 5943.05, 149.412)
+    // facing server yaw +1.5708 rad (North).
+    const glm::vec3 riderServerPos(282.672f, 5943.05f, 149.412f);
+    const glm::vec3 riderCanonicalPos = wowee::core::coords::serverToCanonical(riderServerPos);
+    handler.setPlayerOnTransport(elevator, riderCanonicalPos - topCanonicalPos);
+    handler.movementInfoRef().orientation = wowee::core::coords::serverToCanonicalYaw(1.5708f);
+
+    handler.sendMovement(Opcode::CMSG_MOVE_CHNG_TRANSPORT);
+    auto packets = session.sent().of(Opcode::CMSG_MOVE_CHNG_TRANSPORT);
+    REQUIRE(packets.size() == 1);
+    auto packet = packets.front();
+    CHECK((packet.readUInt32() & static_cast<uint32_t>(MovementFlags::ONTRANSPORT)) != 0);
+    packet.readUInt8();
+    packet.readUInt32();
+    const float wireWorldX = packet.readFloat();
+    const float wireWorldY = packet.readFloat();
+    const float wireWorldZ = packet.readFloat();
+    const float wireWorldO = packet.readFloat();
+    CHECK(wireWorldX == Catch::Approx(riderServerPos.x).margin(0.01f));
+    CHECK(wireWorldY == Catch::Approx(riderServerPos.y).margin(0.01f));
+    CHECK(wireWorldZ == Catch::Approx(riderServerPos.z).margin(0.01f));
+    CHECK(wireWorldO == Catch::Approx(1.5708f).margin(0.01f));
+    CHECK(packet.readUInt64() == elevator);
+    const float localX = packet.readFloat();
+    const float localY = packet.readFloat();
+    const float localZ = packet.readFloat();
+    const float localO = packet.readFloat();
+    // Matches live Native TBC 2.4.3 Pertybarry wire offset (-7.676, -0.643, 0.020)
+    CHECK(localX == Catch::Approx(-7.676f).margin(0.02f));
+    CHECK(localY == Catch::Approx(-0.643f).margin(0.02f));
+    CHECK(localZ == Catch::Approx(0.020f).margin(0.01f));
+    // CMaNGOS GenericTransport::CalculatePassengerPosition reconstructs rider world pos & facing:
+    const float recX = topServerPos.x + localX * std::cos(kTelredorServerO) - localY * std::sin(kTelredorServerO);
+    const float recY = topServerPos.y + localY * std::cos(kTelredorServerO) + localX * std::sin(kTelredorServerO);
+    const float recO = wowee::core::coords::normalizeAngleRad(kTelredorServerO + localO);
+    CHECK(recX == Catch::Approx(riderServerPos.x).margin(0.01f));
+    CHECK(recY == Catch::Approx(riderServerPos.y).margin(0.01f));
+    CHECK(recO == Catch::Approx(1.5708f).margin(0.01f));
+}
+
 TEST_CASE_METHOD(Integration,
                  "TBC boat passengers stay silent when stationary and trigger zone discovery on real movement or facing input",
                  "[transport][explore][boatcam]") {

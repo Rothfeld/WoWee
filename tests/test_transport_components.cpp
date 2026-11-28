@@ -845,11 +845,11 @@ TEST_CASE("Telredor 183177 holds constant level placement orientation across cli
         CHECK(std::abs(wowee::core::coords::normalizeAngleRad(t.canonicalYawRad() - canonicalO)) < 1e-5f);
     }
 
-    // Verify top-dock position (t=20000ms) slides North to (286.71, 5935.42, 149.39).
+    // Verify top-dock position (t=20000ms) centers cleanly in Telredor's V-notch (283.59, 5935.31, 149.39).
     animator.evaluateAndApply(t, path, 20000u);
     const glm::vec3 topServer = wowee::core::coords::canonicalToServer(t.position);
-    CHECK(topServer.x == Catch::Approx(286.7135f).margin(0.02f));
-    CHECK(topServer.y == Catch::Approx(5935.4202f).margin(0.02f));
+    CHECK(topServer.x == Catch::Approx(283.586f).margin(0.02f));
+    CHECK(topServer.y == Catch::Approx(5935.311f).margin(0.02f));
     CHECK(topServer.z == Catch::Approx(149.3916f).margin(0.02f));
 
     // Re-receiving CMaNGOS's stationary spawn echo while at the top of the 123 yd shaft

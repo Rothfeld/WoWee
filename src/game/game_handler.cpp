@@ -2600,19 +2600,19 @@ void GameHandler::updateM2TransportBoarding(const glm::vec3& playerCanonical) {
                     LOG_WARNING("Client ship boarding accepted: guid=0x", std::hex, bestGuid, std::dec,
                                 " entry=", tr->entry,
                                 " local=(", offset.x, ",", offset.y, ",", offset.z, ")");
-                    if (getPlayerTransportGuid() == bestGuid) {
-                        if (getState() == WorldState::IN_WORLD && getSocket() &&
-                            wireOpcode(Opcode::CMSG_MOVE_CHNG_TRANSPORT) != 0xFFFF) {
-                            sendMovement(Opcode::CMSG_MOVE_CHNG_TRANSPORT);
-                        } else if (movementHandler_) {
-                            const float localO = core::coords::normalizeAngleRad(
-                                movementInfo.orientation - tr->canonicalYawRad());
-                            movementHandler_->commitTransportArrival(
-                                playerCanonical, movementInfo.orientation, bestGuid, localO);
-                        }
-                    }
                 } else {
                     LOG_DEBUG("M2 transport boarding: guid=0x", std::hex, bestGuid, std::dec);
+                }
+                if (getPlayerTransportGuid() == bestGuid) {
+                    if (getState() == WorldState::IN_WORLD && getSocket() &&
+                        wireOpcode(Opcode::CMSG_MOVE_CHNG_TRANSPORT) != 0xFFFF) {
+                        sendMovement(Opcode::CMSG_MOVE_CHNG_TRANSPORT);
+                    } else if (movementHandler_) {
+                        const float localO = core::coords::normalizeAngleRad(
+                            movementInfo.orientation - tr->canonicalYawRad());
+                        movementHandler_->commitTransportArrival(
+                            playerCanonical, movementInfo.orientation, bestGuid, localO);
+                    }
                 }
             }
         }
@@ -2738,6 +2738,13 @@ void GameHandler::updateM2TransportBoarding(const glm::vec3& playerCanonical) {
                         " player=(", playerCanonical.x, ",", playerCanonical.y, ",", playerCanonical.z, ")",
                         " tram=(", tr->position.x, ",", tr->position.y, ",", tr->position.z, ")");
             clearPlayerTransport();
+            if (getState() == WorldState::IN_WORLD && getSocket() &&
+                wireOpcode(Opcode::CMSG_MOVE_CHNG_TRANSPORT) != 0xFFFF) {
+                sendMovement(Opcode::CMSG_MOVE_CHNG_TRANSPORT);
+            } else if (movementHandler_) {
+                movementHandler_->commitTransportArrival(
+                    playerCanonical, movementInfo.orientation, 0, 0.0f);
+            }
             LOG_DEBUG("M2 transport disembark");
         }
         return;
@@ -2756,6 +2763,13 @@ void GameHandler::updateM2TransportBoarding(const glm::vec3& playerCanonical) {
         if (!withinExpandedBounds || shipNoDeckSupportFrames_ >= kM2FramesOffDeck) {
             shipNoDeckSupportFrames_ = 0;
             clearPlayerTransport();
+            if (getState() == WorldState::IN_WORLD && getSocket() &&
+                wireOpcode(Opcode::CMSG_MOVE_CHNG_TRANSPORT) != 0xFFFF) {
+                sendMovement(Opcode::CMSG_MOVE_CHNG_TRANSPORT);
+            } else if (movementHandler_) {
+                movementHandler_->commitTransportArrival(
+                    playerCanonical, movementInfo.orientation, 0, 0.0f);
+            }
             LOG_DEBUG("M2 transport disembark");
         }
         return;
@@ -2773,6 +2787,13 @@ void GameHandler::updateM2TransportBoarding(const glm::vec3& playerCanonical) {
         : kM2DisembarkVertDist;
     if (horizDistSq > disembarkHorizDistSq || std::abs(diff.z) > disembarkVertDist) {
         clearPlayerTransport();
+        if (getState() == WorldState::IN_WORLD && getSocket() &&
+            wireOpcode(Opcode::CMSG_MOVE_CHNG_TRANSPORT) != 0xFFFF) {
+            sendMovement(Opcode::CMSG_MOVE_CHNG_TRANSPORT);
+        } else if (movementHandler_) {
+            movementHandler_->commitTransportArrival(
+                playerCanonical, movementInfo.orientation, 0, 0.0f);
+        }
         LOG_DEBUG("M2 transport disembark");
     }
 }

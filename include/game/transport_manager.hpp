@@ -392,6 +392,7 @@ public:
     void applyTransportTimestamp(uint64_t transportGuid, uint32_t timeMs,
                                  std::chrono::steady_clock::time_point receivedAt);
     uint32_t currentTransportTime(uint64_t transportGuid) const;
+    [[nodiscard]] std::optional<uint32_t> currentTransportPathTimeMs(uint64_t transportGuid) const;
 
     // Ship machinery follows the hull: ShipMoving while under way, ShipStop when
     // holding at a dock. Cheap to call every frame - it only reaches the

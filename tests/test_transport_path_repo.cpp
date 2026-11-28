@@ -764,14 +764,15 @@ TEST_CASE("ElevatorTransport placement-rotation law unifies Telredor, Deeprun Tr
     const glm::vec3 telredorSpawnServer(285.749f, 5918.210f, 26.1411f);
     const glm::vec3 telredorSpawnCanonical = core::coords::serverToCanonical(telredorSpawnServer);
 
-    // At top dock (t=20000ms), Telredor slides +17.21 yd North (+serverY) to the
-    // southern cap rim (serverY ~ 5935.42), NOT +17.17 yd East into mid-air.
+    // At top dock (t=20000ms), Telredor slides North (+serverY) and slightly West (-serverX)
+    // to center cleanly in Telredor's southern cap V-notch: server=(283.586, 5935.311, 149.392)
+    // (verified to <0.004 yd against live Native TBC 2.4.3 passenger wire packets).
     const glm::vec3 topLocal = telredorPath.spline.evaluatePosition(20000u);
     const glm::vec3 topCanonical =
         telredorSpawnCanonical + game::transformTransportAnimationOffset(topLocal, kTelredorServerO);
     const glm::vec3 topServer = core::coords::canonicalToServer(topCanonical);
-    CHECK(topServer.x == Catch::Approx(286.7135f).margin(0.02f));
-    CHECK(topServer.y == Catch::Approx(5935.4202f).margin(0.02f));
+    CHECK(topServer.x == Catch::Approx(283.586f).margin(0.02f));
+    CHECK(topServer.y == Catch::Approx(5935.311f).margin(0.02f));
     CHECK(topServer.z == Catch::Approx(149.3916f).margin(0.02f));
 
     // At t=7000ms, the bottom outward slide clears the mushroom stalk South (-serverY ~ 3.72 yd).
