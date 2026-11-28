@@ -113,10 +113,15 @@ void CharacterAnimator::setSprintAuraActive(bool active) {
 // ── Mount ────────────────────────────────────────────────────────────────────
 
 void CharacterAnimator::configureMountFSM(const MountFSM::MountAnimSet& anims, bool taxiFlight) {
+    // Mounting completes/supersedes any mount-cast release (e.g. SpellCastOmni 54);
+    // leaving CombatFSM in SPELL_FINALIZE while mounted would replay that cast
+    // animation when the player later dismounts.
+    combat_.cancelSpellCast();
     mount_.configure(anims, taxiFlight);
 }
 
 void CharacterAnimator::clearMountFSM() {
+    combat_.cancelSpellCast();
     mount_.clear();
 }
 

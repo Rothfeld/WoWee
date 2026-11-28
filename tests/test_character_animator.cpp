@@ -905,3 +905,46 @@ TEST_CASE("MountFSM flying mount directional animations and pitch/roll axes", "[
         CHECK(wingBank.z < -0.2f);
     }
 }
+
+TEST_CASE("CharacterAnimator clears mount-cast finalize so dismount resolves STAND not SPELL_CAST_OMNI",
+          "[character_animator][mount]") {
+    CharacterAnimator animator;
+    AnimCapabilitySet caps;
+    caps.resolvedStand = anim::STAND;
+    caps.resolvedMount = anim::MOUNT;
+    animator.setCapabilities(caps);
+
+    CharacterAnimator::FrameInput fi;
+    fi.grounded = true;
+    fi.haveAnimState = true;
+    fi.currentAnimId = anim::STAND;
+    fi.currentAnimTime = 0.0f;
+    fi.currentAnimDuration = 1000.0f;
+
+    // 1) Mount spell cast starts (USE_STANDING_LOOP 123) and completes into SPELL_FINALIZE (SPELL_CAST_OMNI 54).
+    animator.startSpellCast(0, anim::USE_STANDING_LOOP, true, anim::SPELL_CAST_OMNI);
+    animator.setFrameInput(fi);
+    animator.update(1.0f / 60.0f);
+    CHECK(animator.getLastOutput().animId == anim::USE_STANDING_LOOP);
+
+    animator.stopSpellCast();
+    animator.setFrameInput(fi);
+    animator.update(1.0f / 60.0f);
+    CHECK(animator.getLastOutput().animId == anim::SPELL_CAST_OMNI);
+
+    // 2) Mount spawns (UNIT_FIELD_MOUNTDISPLAYID): CombatFSM spell finalize is cancelled.
+    MountFSM::MountAnimSet mountAnims;
+    mountAnims.stand = anim::STAND;
+    mountAnims.run = anim::RUN;
+    animator.configureMountFSM(mountAnims, false);
+    animator.setFrameInput(fi);
+    animator.update(1.0f / 60.0f);
+    CHECK(animator.getLastOutput().animId == anim::MOUNT);
+
+    // 3) Player dismounts: must resolve immediately to STAND (0), never stale SPELL_CAST_OMNI (54).
+    animator.clearMountFSM();
+    fi.currentAnimId = anim::MOUNT;
+    animator.setFrameInput(fi);
+    animator.update(1.0f / 60.0f);
+    CHECK(animator.getLastOutput().animId == anim::STAND);
+}

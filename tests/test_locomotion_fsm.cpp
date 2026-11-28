@@ -1057,3 +1057,41 @@ TEST_CASE("Blend source time wraps a loop and holds a one-shot in either directi
     CHECK(advanceBlendSourceTime(100.0f, -1.0f, 200.0f, 1000.0f, false) == Catch::Approx(0.0f));
     CHECK(advanceBlendSourceTime(400.0f, 0.0f, 200.0f, 1000.0f, true) == Catch::Approx(400.0f));
 }
+
+TEST_CASE("Mount seat transitions snap without crossfade blend", "[locomotion][blend][mount]") {
+    using wowee::rendering::AnimationBlendTransitionInput;
+    using wowee::rendering::resolveAnimationBlendTransition;
+    namespace anim = wowee::rendering::anim;
+
+    // Entering MOUNT (91) from mount cast (USE_STANDING_LOOP 123 or SPELL_CAST_OMNI 54) snaps immediately.
+    for (uint32_t prevAnim : {anim::USE_STANDING_LOOP, anim::SPELL_CAST_OMNI, anim::STAND}) {
+        AnimationBlendTransitionInput in;
+        in.previousSequenceIndex = 12;
+        in.previousAnimId = prevAnim;
+        in.previousTime = 250.0f;
+        in.previousLoop = (prevAnim != anim::SPELL_CAST_OMNI);
+        in.newSequenceIndex = 91;
+        in.newAnimId = anim::MOUNT;
+        in.newBlendDuration = 150.0f;
+        in.newLoop = true;
+        const auto out = resolveAnimationBlendTransition(in);
+        CHECK(out.blendSequenceIndex == -1);
+        CHECK(out.blendDuration == 0.0f);
+    }
+
+    // Leaving MOUNT (91) on dismount to STAND (0) or RUN (5) snaps immediately.
+    for (uint32_t nextAnim : {anim::STAND, anim::RUN, anim::FALL}) {
+        AnimationBlendTransitionInput in;
+        in.previousSequenceIndex = 91;
+        in.previousAnimId = anim::MOUNT;
+        in.previousTime = 400.0f;
+        in.previousLoop = true;
+        in.newSequenceIndex = 0;
+        in.newAnimId = nextAnim;
+        in.newBlendDuration = 150.0f;
+        in.newLoop = true;
+        const auto out = resolveAnimationBlendTransition(in);
+        CHECK(out.blendSequenceIndex == -1);
+        CHECK(out.blendDuration == 0.0f);
+    }
+}

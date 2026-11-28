@@ -25,8 +25,10 @@
 #include "game/inventory.hpp"
 #include "game/game_handler.hpp"
 #include "core/application.hpp"
+#include "core/creature_ground_alignment.hpp"
 #include "core/entity_spawner.hpp"
 #include "core/logger.hpp"
+#include "rendering/entity_floor_arbitration.hpp"
 #include "audio/audio_coordinator.hpp"
 #include "audio/audio_engine.hpp"
 #include "audio/footstep_manager.hpp"
@@ -955,6 +957,16 @@ void AnimationController::setMounted(uint32_t mountInstId, uint32_t mountDisplay
     LOG_INFO("Mount configured: displayId=", mountDisplayId, " taxiFlight=", taxiFlight_);
     characterAnimator_.configureMountFSM(mountAnims, taxiFlight_);
 
+    // Immediately seat and pose the rider and align the mount on spawn so the
+    // first rendered frame never shows the rider standing on the saddle or a
+    // level mount on a slope.
+    const float mountYawRad = glm::radians(renderer_->getCharacterYaw());
+    const glm::vec3 initialMountRot = taxiFlight_
+        ? MountFSM::flightInstanceRotation(mountPitch_, mountRoll_, mountYawRad)
+        : computeGroundedMountRotation(mountYawRad);
+    applyRiderSeatAnimation();
+    applyMountPositioning(0.0f, initialMountRot);
+
     if (renderer_->getAudioCoordinator()->getMountSoundManager()) {
         bool isFlying = taxiFlight_;
         renderer_->getAudioCoordinator()->getMountSoundManager()->onMount(mountDisplayId, isFlying, modelPath);
@@ -967,9 +979,15 @@ void AnimationController::clearMount() {
     mountHeightOffset_ = 0.0f;
     mountPitch_ = 0.0f;
     mountRoll_ = 0.0f;
+    lastPlayerAnimRequest_ = UINT32_MAX;
     if (auto* characterRenderer = renderer_->getCharacterRenderer();
-        characterRenderer && characterRenderer->hasInstance(renderer_->getCharacterInstanceId()))
-        characterRenderer->setInstanceSeat(renderer_->getCharacterInstanceId(), 0);
+        characterRenderer && characterRenderer->hasInstance(renderer_->getCharacterInstanceId())) {
+        const uint32_t charId = renderer_->getCharacterInstanceId();
+        characterRenderer->setInstanceSeat(charId, 0);
+        characterRenderer->setInstancePosition(charId, renderer_->getCharacterPosition());
+        characterRenderer->setInstanceRotation(
+            charId, glm::vec3(0.0f, 0.0f, glm::radians(renderer_->getCharacterYaw())));
+    }
 
     // Clear MountFSM via CharacterAnimator
     characterAnimator_.clearMountFSM();
@@ -1024,18 +1042,51 @@ void AnimationController::updateMeleeTimers(float deltaTime) {
 
 // ── Mount positioning helper ─────────────────────────────────────────────────
 
-void AnimationController::applyMountPositioning(float mountBob, float mountRoll, float characterYaw) {
+glm::vec3 AnimationController::computeGroundedMountRotation(float mountYawRad) const {
+    const glm::vec3 level(0.0f, 0.0f, mountYawRad);
+    if (!renderer_ || mountInstanceId_ == 0 || taxiFlight_ || m2TransportRiding_) return level;
+    auto* characterRenderer = renderer_->getCharacterRenderer();
+    auto* cameraController = renderer_->getCameraController();
+    if (!characterRenderer || !cameraController) return level;
+    if (!characterRenderer->hasInstance(mountInstanceId_)) return level;
+    if (cameraController->isFlightAirborne() || cameraController->isSwimming() ||
+        !cameraController->isGrounded()) {
+        return level;
+    }
+
+    const auto* model = characterRenderer->getInstanceModelData(mountInstanceId_);
+    if (!model) return level;
+
+    const glm::vec3& pos = renderer_->getCharacterPosition();
+    const float scale = characterRenderer->getInstanceScale(mountInstanceId_);
+    auto* terrain = renderer_->getTerrainManager();
+    auto* wmo = renderer_->getWMORenderer();
+    auto* m2 = renderer_->getM2Renderer();
+
+    auto sampleFloor = [&](const glm::vec3& sample) -> std::optional<float> {
+        const float probeZ = sample.z + kEntityFloorMaxStepUp;
+        const float minZ = sample.z - kEntityFloorMaxDrop;
+        std::optional<float> terrainFloor = terrain ? terrain->getHeightAt(sample.x, sample.y) : std::nullopt;
+        if (terrainFloor && *terrainFloor <= probeZ && *terrainFloor >= minZ &&
+            std::abs(*terrainFloor - sample.z) <= kEntityFloorTerrainExactTolerance) {
+            return terrainFloor;
+        }
+        std::optional<float> wmoFloor = wmo
+            ? wmo->getFloorHeight(sample.x, sample.y, probeZ, nullptr, sample.z, nullptr, kEntityFloorMaxDrop)
+            : std::nullopt;
+        std::optional<float> m2Floor = m2
+            ? m2->getFloorHeight(sample.x, sample.y, probeZ, nullptr, kEntityFloorMaxDrop)
+            : std::nullopt;
+        return arbitrateEntityFloor(sample, pos, /*isSplineOrMoving=*/false, terrainFloor, wmoFloor, m2Floor);
+    };
+
+    return core::creatureGroundRotation(*model, scale, pos, mountYawRad, sampleFloor, /*corpse=*/false);
+}
+
+void AnimationController::applyMountPositioning(float mountBob, const glm::vec3& mountRot) {
     auto* characterRenderer = renderer_->getCharacterRenderer();
     uint32_t characterInstanceId = renderer_->getCharacterInstanceId();
     if (!characterRenderer || characterInstanceId == 0) return;
-
-    auto* cameraController = renderer_->getCameraController();
-    const bool groundMountStrafe = !taxiFlight_ && cameraController &&
-        !cameraController->isFlightAirborne() && !cameraController->isSwimming();
-    float mountYawRad = glm::radians(characterYaw) +
-        (groundMountStrafe ? renderer_->getCharacterLegYawOffsetRad() : 0.0f);
-
-    const glm::vec3 mountRot = MountFSM::flightInstanceRotation(mountPitch_, mountRoll, mountYawRad);
 
     // Position mount model
     if (mountInstanceId_ > 0) {
@@ -1169,7 +1220,10 @@ void AnimationController::updateMountedAnimation(float deltaTime, int turnDirect
     if (!taxiFlight_ && !cameraController->isFlightAirborne()) {
         updateMountedGroundAnimation(deltaTime, turnDirection);
         applyRiderSeatAnimation();
-        applyMountPositioning(0.0f, 0.0f, characterYaw);
+        const bool groundMountStrafe = !cameraController->isSwimming();
+        const float mountYawRad = glm::radians(characterYaw) +
+            (groundMountStrafe ? renderer_->getCharacterLegYawOffsetRad() : 0.0f);
+        applyMountPositioning(0.0f, computeGroundedMountRotation(mountYawRad));
         return;
     }
     // In the air (flying mount) or on a taxi: MountFSM's flight animations.
@@ -1230,9 +1284,11 @@ void AnimationController::updateMountedAnimation(float deltaTime, int turnDirect
 
     // Apply positioning (uses mountBob and mountRoll from MountFSM)
     // For taxi flights, use external mountRoll_ set by setMountPitchRoll
-    // For ground mounts, use MountFSM's computed lean roll
+    // For flying mounts, use MountFSM's computed lean roll
     float finalRoll = taxiFlight_ ? mountRoll_ : mountOut.mountRoll;
-    applyMountPositioning(mountOut.mountBob, finalRoll, characterYaw);
+    const glm::vec3 flightRot = MountFSM::flightInstanceRotation(
+        mountPitch_, finalRoll, glm::radians(characterYaw));
+    applyMountPositioning(mountOut.mountBob, flightRot);
 }
 
 // ── Character animation state machine (delegates to CharacterAnimator) ──────────

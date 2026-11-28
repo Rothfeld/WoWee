@@ -292,7 +292,8 @@ private:
     void updateMountedAnimation(float deltaTime, int turnDirection);
     void updateMountedGroundAnimation(float deltaTime, int turnDirection);
     void applyRiderSeatAnimation();
-    void applyMountPositioning(float mountBob, float mountRoll, float characterYaw);
+    [[nodiscard]] glm::vec3 computeGroundedMountRotation(float mountYawRad) const;
+    void applyMountPositioning(float mountBob, const glm::vec3& mountRot);
 };
 
 } // namespace rendering

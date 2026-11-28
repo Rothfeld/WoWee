@@ -301,8 +301,10 @@ struct AnimationBlendTransition {
 inline AnimationBlendTransition resolveAnimationBlendTransition(
     const AnimationBlendTransitionInput& in) {
     AnimationBlendTransition out;
-    if (in.frozenStandIn || in.previousSequenceIndex < 0 || in.newSequenceIndex < 0 ||
-        (in.previousAnimId == in.newAnimId && in.newLoop)) {
+    const bool mountSeatTransition = in.previousAnimId != in.newAnimId &&
+        (in.previousAnimId == anim::MOUNT || in.newAnimId == anim::MOUNT);
+    if (in.frozenStandIn || mountSeatTransition || in.previousSequenceIndex < 0 ||
+        in.newSequenceIndex < 0 || (in.previousAnimId == in.newAnimId && in.newLoop)) {
         return out;
     }
 

@@ -4203,6 +4203,7 @@ void Application::syncRenderInstancesToEntities(float deltaTime) {
                 }
             }
 
+            const glm::vec3 mountGroundPos = renderPos;
             if (creatureMount) {
                 charRenderer->setInstancePosition(creatureMount->instanceId, renderPos);
                 charRenderer->setLocomotionSpeed(creatureMount->instanceId, entity->getLocomotionSpeed());
@@ -4415,19 +4416,31 @@ void Application::syncRenderInstancesToEntities(float deltaTime) {
             }
             float renderYaw = facing + glm::radians(90.0f);
             glm::vec3 groundRotation(0.0f, 0.0f, renderYaw);
-            if (groundCreature && !onTransport && !creatureMount) {
-                const auto* model = charRenderer->getInstanceModelData(instanceId);
-                assert(model);
-                const auto alignment = creatureGroundAlignment(*model,
-                    charRenderer->getInstanceScale(instanceId), renderPos, renderYaw,
-                    [&](const glm::vec3& sample) {
-                        return movingEntityFloor(renderer.get(), sample, renderPos, false);
-                    }, creatureDeadOrCorpse);
-                groundRotation = alignment.rotation;
-                if (alignment.zLift > 0.0f) {
-                    renderPos.z += alignment.zLift;
-                    charRenderer->setInstancePosition(instanceId, renderPos);
-                    _creatureRenderPosCache[guid] = renderPos;
+            if (groundCreature && !onTransport) {
+                if (creatureMount) {
+                    const auto* mountModel = charRenderer->getInstanceModelData(creatureMount->instanceId);
+                    if (mountModel) {
+                        groundRotation = creatureGroundRotation(*mountModel,
+                            charRenderer->getInstanceScale(creatureMount->instanceId),
+                            mountGroundPos, renderYaw,
+                            [&](const glm::vec3& sample) {
+                                return movingEntityFloor(renderer.get(), sample, mountGroundPos, false);
+                            }, false);
+                    }
+                } else {
+                    const auto* model = charRenderer->getInstanceModelData(instanceId);
+                    assert(model);
+                    const auto alignment = creatureGroundAlignment(*model,
+                        charRenderer->getInstanceScale(instanceId), renderPos, renderYaw,
+                        [&](const glm::vec3& sample) {
+                            return movingEntityFloor(renderer.get(), sample, renderPos, false);
+                        }, creatureDeadOrCorpse);
+                    groundRotation = alignment.rotation;
+                    if (alignment.zLift > 0.0f) {
+                        renderPos.z += alignment.zLift;
+                        charRenderer->setInstancePosition(instanceId, renderPos);
+                        _creatureRenderPosCache[guid] = renderPos;
+                    }
                 }
             }
             charRenderer->setInstanceRotation(instanceId, groundRotation);
@@ -4855,11 +4868,26 @@ void Application::syncRenderInstancesToEntities(float deltaTime) {
             const float renderYaw = facingYaw + smoothedLegYaw;
             charRenderer->setInstanceTorsoYaw(instanceId,
                 !remoteMount ? smoothedTorsoYaw : 0.0f);
-            charRenderer->setInstanceRotation(instanceId, glm::vec3(0.0f, 0.0f, renderYaw));
+            glm::vec3 playerRotation(0.0f, 0.0f, renderYaw);
             if (remoteMount) {
-                charRenderer->setInstanceRotation(remoteMount->instanceId,
-                                                  glm::vec3(0.0f, 0.0f, renderYaw));
+                glm::vec3 mountRotation(0.0f, 0.0f, renderYaw);
+                if (!airborne && !_pCreatureSwimmingState.count(guid) &&
+                    !_pCreatureFlyingState.count(guid) && !onTransport) {
+                    glm::vec3 mountPos(0.0f);
+                    const auto* mountModel = charRenderer->getInstanceModelData(remoteMount->instanceId);
+                    if (mountModel && charRenderer->getInstancePosition(remoteMount->instanceId, mountPos)) {
+                        mountRotation = creatureGroundRotation(*mountModel,
+                            charRenderer->getInstanceScale(remoteMount->instanceId),
+                            mountPos, renderYaw,
+                            [&](const glm::vec3& sample) {
+                                return movingEntityFloor(renderer.get(), sample, mountPos, false);
+                            }, false);
+                    }
+                }
+                charRenderer->setInstanceRotation(remoteMount->instanceId, mountRotation);
+                playerRotation = mountRotation;
             }
+            charRenderer->setInstanceRotation(instanceId, playerRotation);
         }
     }
     {
