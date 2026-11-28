@@ -2604,13 +2604,24 @@ void Renderer::update(float deltaTime) {
                 }
             }
         }
+        const uint32_t mountInstanceId = (mounted && animationController_)
+            ? animationController_->getMountInstanceId()
+            : 0;
+        const bool mountedOnGround = mounted && mountInstanceId != 0 &&
+            characterRenderer->hasInstance(mountInstanceId);
         const bool hasSpineLow = characterRenderer->hasInstanceKeyBone(drawnInstanceId, 4);
+        const bool turnHasSpineLow = mountedOnGround
+            ? characterRenderer->hasInstanceKeyBone(mountInstanceId, 4)
+            : hasSpineLow;
+        const bool turnHasHead = mountedOnGround
+            ? characterRenderer->hasInstanceKeyBone(mountInstanceId, 6)
+            : false;
         const bool playerActivelyTurning = cameraController->isRightMouseHeld() ||
                                            cameraController->isTurningLeft() ||
                                            cameraController->isTurningRight() ||
                                            combatAutoFacing;
         const bool resetBodyLag = taxiFlight || cameraController->isServerControlled() ||
-                                  playerBodyHeld_.has_value() || mounted ||
+                                  playerBodyHeld_.has_value() ||
                                   cameraController->isSwimming() || cameraController->isFlightAirborne() ||
                                   characterRenderer->isInstanceDead(drawnInstanceId) ||
                                   (!playerActivelyTurning && std::abs(logicalDeltaDeg) > 120.0f);
@@ -2634,7 +2645,8 @@ void Renderer::update(float deltaTime) {
                     .dt = deltaTime,
                     .groundedStationary = groundedStationary,
                     .keyTurning = keyTurning,
-                    .hasSpineLow = hasSpineLow,
+                    .hasSpineLow = turnHasSpineLow,
+                    .hasHead = turnHasHead,
                 });
             characterTurnBodyLagDeg_ = turnOut.state.footLagDeg;
             characterTurnBodyAligning_ = turnOut.state.aligningToFacing;
@@ -2652,6 +2664,10 @@ void Renderer::update(float deltaTime) {
         characterRenderer->setInstanceRotation(characterInstanceId, glm::vec3(0.0f, 0.0f, modelYawRad));
         characterRenderer->setInstanceTorsoYaw(characterInstanceId, appliedTorsoYawRad);
         characterRenderer->setInstanceHeadYaw(characterInstanceId, appliedHeadYawRad);
+        if (mountedOnGround) {
+            characterRenderer->setInstanceTorsoYaw(mountInstanceId, turnHasSpineLow ? standingSpineYawRad : 0.0f);
+            characterRenderer->setInstanceHeadYaw(mountInstanceId, (turnHasSpineLow || turnHasHead) ? standingHeadYawRad : 0.0f);
+        }
         if (drawnInstanceId != characterInstanceId && !playerBodyHeld_) {
             characterRenderer->setInstancePosition(drawnInstanceId, characterPosition);
             characterRenderer->setInstanceRotation(drawnInstanceId, glm::vec3(0.0f, 0.0f, modelYawRad));

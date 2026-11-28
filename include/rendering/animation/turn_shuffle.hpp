@@ -80,6 +80,7 @@ struct StandingTurnStepInput {
     bool groundedStationary = false; // !moving && grounded && !sitting
     bool keyTurning = false;         // A/D keyboard turn or combat auto-face active
     bool hasSpineLow = true;         // model has M2 keyBoneId 4 (SpineLow)
+    bool hasHead = false;            // model has M2 keyBoneId 6 (Head) even without SpineLow (e.g. horse/wolf/gryphon mounts)
 };
 
 struct StandingTurnStepOutput {
@@ -96,20 +97,25 @@ inline StandingTurnStepOutput stepStandingTurn(StandingTurnState current,
         ? std::clamp(current.footLagDeg, -kMaxTurnBodyLagDeg, kMaxTurnBodyLagDeg)
         : 0.0f;
     const float delta = std::isfinite(in.logicalDeltaDeg) ? in.logicalDeltaDeg : 0.0f;
+    const bool hasUpperTurnBone = in.hasSpineLow || in.hasHead;
 
     auto makeOutput = [&](float outLag, bool aligning, int shuffleDir) -> StandingTurnStepOutput {
         const float clampedLag = std::clamp(outLag, -kMaxTurnBodyLagDeg, kMaxTurnBodyLagDeg);
         const float lagRad = clampedLag * kDegToRad;
+        const float spineYaw = in.hasSpineLow ? (-kStandingTurnSpineCounterScale * lagRad) : 0.0f;
+        const float headYaw = in.hasSpineLow
+            ? (-kStandingTurnHeadCounterScale * lagRad)
+            : (in.hasHead ? -lagRad : 0.0f);
         return StandingTurnStepOutput{
             .state = {clampedLag, aligning},
             .shuffleDirection = shuffleDir,
-            .spineLowYawRad = in.hasSpineLow ? (-kStandingTurnSpineCounterScale * lagRad) : 0.0f,
-            .headYawRad     = in.hasSpineLow ? (-kStandingTurnHeadCounterScale * lagRad)  : 0.0f,
+            .spineLowYawRad = spineYaw,
+            .headYawRad     = headYaw,
         };
     };
 
     if (!std::isfinite(in.dt) || in.dt <= 0.0f) {
-        return makeOutput(lag, current.aligningToFacing && in.hasSpineLow, 0);
+        return makeOutput(lag, current.aligningToFacing && hasUpperTurnBone, 0);
     }
 
     if (!in.groundedStationary) {
@@ -118,18 +124,18 @@ inline StandingTurnStepOutput stepStandingTurn(StandingTurnState current,
     }
 
     const bool activelyAligning =
-        in.keyTurning || !in.hasSpineLow ||
+        in.keyTurning || !hasUpperTurnBone ||
         (current.aligningToFacing && std::abs(delta) <= 1e-4f);
     if (activelyAligning) {
         lag = stepTurnBodyLagDeg(lag, delta, in.dt, true);
         int shuffleDir = 0;
-        if ((in.keyTurning || !in.hasSpineLow) && delta != 0.0f) {
+        if ((in.keyTurning || !hasUpperTurnBone) && delta != 0.0f) {
             shuffleDir = delta > 0.0f ? 1 : -1;
         } else {
             shuffleDir = turnBodyCatchupDirection(lag);
         }
         const bool keepAligning = (in.keyTurning || current.aligningToFacing) &&
-                                  (lag != 0.0f) && in.hasSpineLow;
+                                  (lag != 0.0f) && hasUpperTurnBone;
         return makeOutput(lag, keepAligning, shuffleDir);
     }
 

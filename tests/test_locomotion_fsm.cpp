@@ -644,7 +644,7 @@ TEST_CASE("StandingTurn: RMB mouse-look twists upper body first and keeps feet p
     CHECK(keyState.footLagDeg == 0.0f);
     CHECK_FALSE(keyState.aligningToFacing);
 
-    // 6. Quadruped models without SpineLow align full body and emit zero bone overrides.
+    // 6. Quadruped models without SpineLow or Head align full body and emit zero bone overrides.
     StandingTurnState quad{};
     out = stepStandingTurn(quad, {
         .logicalDeltaDeg = 20.0f,
@@ -656,6 +656,73 @@ TEST_CASE("StandingTurn: RMB mouse-look twists upper body first and keeps feet p
     CHECK(out.shuffleDirection == 1);
     CHECK(out.spineLowYawRad == 0.0f);
     CHECK(out.headYawRad == 0.0f);
+
+    // 7. Head-only mounts without SpineLow (e.g. RidingHorse, RidingDireWolf, RidingKodo,
+    //    RidingElekk, grounded Gryphon): RMB turns <= 60 deg keep feet planted with zero
+    //    shuffle and counter-rotate Head by -1.0 * lag; > 60 deg clamps and shuffles;
+    //    key turns lead with Head and keep shuffling until the body finishes catching up.
+    {
+        StandingTurnState horse{};
+        auto hOut = stepStandingTurn(horse, {
+            .logicalDeltaDeg = 40.0f,
+            .dt = dt,
+            .groundedStationary = true,
+            .keyTurning = false,
+            .hasSpineLow = false,
+            .hasHead = true,
+        });
+        CHECK(hOut.shuffleDirection == 0);
+        CHECK(hOut.state.footLagDeg == Catch::Approx(-40.0f));
+        CHECK(hOut.spineLowYawRad == 0.0f);
+        CHECK(hOut.headYawRad == Catch::Approx(40.0f * kDegToRad));
+
+        // Pushing past 60 deg pulls the body at -60 deg and shuffles left.
+        hOut = stepStandingTurn(hOut.state, {
+            .logicalDeltaDeg = 35.0f,
+            .dt = dt,
+            .groundedStationary = true,
+            .keyTurning = false,
+            .hasSpineLow = false,
+            .hasHead = true,
+        });
+        CHECK(hOut.shuffleDirection == 1);
+        CHECK(hOut.state.footLagDeg == Catch::Approx(-60.0f));
+        CHECK(hOut.headYawRad == Catch::Approx(60.0f * kDegToRad));
+
+        // Keyboard turn (A) on head-only mount leads with Head and shuffles through catch-up.
+        StandingTurnState horseKey{};
+        for (int i = 0; i < 30; ++i) {
+            hOut = stepStandingTurn(horseKey, {
+                .logicalDeltaDeg = 180.0f * dt,
+                .dt = dt,
+                .groundedStationary = true,
+                .keyTurning = true,
+                .hasSpineLow = false,
+                .hasHead = true,
+            });
+            horseKey = hOut.state;
+        }
+        CHECK(hOut.shuffleDirection == 1);
+        CHECK(hOut.state.footLagDeg < -30.0f);
+        CHECK(hOut.headYawRad > 0.5f);
+        CHECK(hOut.state.aligningToFacing);
+
+        bool sawHorseCatchup = false;
+        for (int i = 0; i < 120; ++i) {
+            hOut = stepStandingTurn(horseKey, {
+                .logicalDeltaDeg = 0.0f,
+                .dt = dt,
+                .groundedStationary = true,
+                .keyTurning = false,
+                .hasSpineLow = false,
+                .hasHead = true,
+            });
+            horseKey = hOut.state;
+            if (hOut.shuffleDirection == 1) sawHorseCatchup = true;
+        }
+        CHECK(sawHorseCatchup);
+        CHECK(horseKey.footLagDeg == 0.0f);
+    }
 }
 
 TEST_CASE("LocomotionFSM: speed-driven ground gait selection across 0.5x..10x and Walk/Run modes", "[locomotion][speed]") {

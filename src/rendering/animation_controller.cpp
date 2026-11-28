@@ -1232,7 +1232,8 @@ void AnimationController::updateMountedAnimation(float deltaTime, int turnDirect
         updateMountedGroundAnimation(deltaTime, turnDirection);
         applyRiderSeatAnimation();
         const bool groundMountStrafe = !cameraController->isSwimming();
-        const float mountYawRad = glm::radians(characterYaw) +
+        const float mountYawRad = glm::radians(
+            characterYaw + (groundMountStrafe ? renderer_->getCharacterTurnBodyLagDeg() : 0.0f)) +
             (groundMountStrafe ? renderer_->getCharacterLegYawOffsetRad() : 0.0f);
         const glm::vec3 targetRot = computeGroundedMountRotation(mountYawRad);
         const float alpha = 1.0f - std::exp(-12.0f * std::clamp(deltaTime, 0.0f, 0.1f));
@@ -1343,25 +1344,17 @@ void AnimationController::updateCharacterAnimation() {
     // Turning in place: the player turned the character's facing since the
     // last update, with the turn keys or by mouse-look, OR the visual body is
     // still catching up after a standing turn ended. Build 8606 shuffles its
-    // standing character's feet until the body finishes aligning.
+    // standing character's (and grounded mount's) feet until the body finishes
+    // aligning.
     const float yaw = renderer_->getCharacterYaw();
-    int mountTurnDirection = 0;
-    if (lastAnimatedYaw_ && (cameraController->isTurningLeft() ||
-                             cameraController->isTurningRight() ||
-                             cameraController->isRightMouseHeld())) {
-        float delta = yaw - *lastAnimatedYaw_;
-        while (delta > 180.0f) delta -= 360.0f;
-        while (delta < -180.0f) delta += 360.0f;
-        if (delta != 0.0f) mountTurnDirection = delta > 0.0f ? 1 : -1;
-    }
     lastAnimatedYaw_ = yaw;
+    const int turnDirection = dead ? 0 : renderer_->getCharacterTurnShuffleDirection();
 
     // When mounted, delegate to MountFSM and handle positioning
     if (!dead && isMounted()) {
-        updateMountedAnimation(lastDeltaTime_, mountTurnDirection);
+        updateMountedAnimation(lastDeltaTime_, turnDirection);
         return;
     }
-    const int turnDirection = dead ? 0 : renderer_->getCharacterTurnShuffleDirection();
 
     // Build FrameInput for CharacterAnimator from camera/renderer state
     CharacterAnimator::FrameInput fi;
