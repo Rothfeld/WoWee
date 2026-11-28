@@ -104,6 +104,15 @@ public:
         float cameraPitch = 0.0f;
         float cameraDistance = 0.0f;
         uint64_t target = 0;
+        // The character as the last physics step left it (canonical position, character yaw in degrees). The
+        // fields above are MovementInfo's, which the frame loop fills from this state at the start of the next
+        // update: one step behind. A replay needs both to go on exactly where the recording was. Recordings
+        // made before these fields existed have hasAhead false.
+        bool hasAhead = false;
+        float aheadX = 0.0f;
+        float aheadY = 0.0f;
+        float aheadZ = 0.0f;
+        float aheadYawDeg = 0.0f;
     };
 
     struct SavedWindow {
@@ -236,7 +245,7 @@ private:
         kServerPacket = 'P', // u16 opcode, bytes
         kClientPacket = 'O', // u16 opcode, bytes
         kEnterWorld = 'W',   // u64 character guid
-        kPose = 'C',         // u32 map, f32 x y z facing, f32 camera yaw pitch distance, u64 target
+        kPose = 'C',         // u32 map, f32 x y z facing, f32 camera yaw pitch distance, u64 target, then f32 x y z yaw of the last physics step
     };
 
     struct Frame {

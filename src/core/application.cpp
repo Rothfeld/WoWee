@@ -1653,6 +1653,7 @@ void Application::run() {
     sessionReplay.configureFromEnv();
     replayViewer_ = sessionReplay.replaying() && core::envFlagEnabled("WOWEE_REPLAY_VIEWER");
     int replaySettledFrames = 0;  // frames in a row with nothing loading, at the start of a replayed window
+    std::optional<SessionReplay::Pose> replayWindowPose;   // placed; the window's first frame is still to come
     while (running && !window->shouldClose()) {
         const auto frameStart = std::chrono::steady_clock::now();
         if (sessionReplay.replaying() && !sessionReplay.started() && state == AppState::AUTHENTICATION) {
@@ -2404,10 +2405,12 @@ void Application::run() {
         auto* replayCamera = renderer ? renderer->getCameraController() : nullptr;
         if (sessionReplay.recording() && inWorldNow && replayCamera) {
             const auto& movement = gameHandler->getMovementInfo();
+            const glm::vec3 ahead = coords::renderToCanonical(renderer->getCharacterPosition());
             sessionReplay.recordPose({.mapId = gameHandler->getCurrentMapId(), .x = movement.x, .y = movement.y, .z = movement.z,
                                       .orientation = movement.orientation, .cameraYaw = replayCamera->getYaw(),
                                       .cameraPitch = replayCamera->getPitch(), .cameraDistance = replayCamera->zoomDistance(),
-                                      .target = gameHandler->getTargetGuid()});
+                                      .target = gameHandler->getTargetGuid(), .hasAhead = true, .aheadX = ahead.x, .aheadY = ahead.y,
+                                      .aheadZ = ahead.z, .aheadYawDeg = renderer->getCharacterYaw()});
         }
         if (const auto pose = sessionReplay.takeWindowPose()) {
             // The part before the window ran on merged frames; the player is put where the recording had them.
@@ -2425,8 +2428,19 @@ void Application::run() {
                 gameHandler->worldEntryCallbackRef()(pose->mapId, server.x, server.y, server.z, false);
             }
             replayCamera->setOrbit(pose->cameraYaw, pose->cameraPitch, pose->cameraDistance);
-            // A teleport keeps the character from moving for a moment; the recording walks on in its next frame.
-            replayCamera->suppressMovementFor(0.0f);
+            // The keys of the recording stay held while the replay stands for the world to load; the character
+            // does not act on them until the window plays (see the release below).
+            replayCamera->suppressMovementFor(3600.0f);
+            if (pose->hasAhead) {
+                // The character itself stands where the last recorded physics step left it, one step on from
+                // MovementInfo (which the next update fills from the character).
+                const glm::vec3 renderPos = coords::canonicalToRender(glm::vec3(pose->aheadX, pose->aheadY, pose->aheadZ));
+                renderer->getCharacterPosition() = renderPos;
+                if (auto* follow = replayCamera->getFollowTargetMutable()) *follow = renderPos;
+                replayCamera->setFacingYaw(pose->aheadYawDeg);
+                renderer->setCharacterYaw(pose->aheadYawDeg);
+            }
+            replayWindowPose = pose;
             if (pose->target != gameHandler->getTargetGuid()) {
                 if (pose->target) gameHandler->setTarget(pose->target); else gameHandler->clearTarget();
             }
@@ -2438,7 +2452,16 @@ void Application::run() {
                                  (entitySpawner_ && entitySpawner_->pendingCreatureSpawnCount() > 0);
             replaySettledFrames = loading ? 0 : replaySettledFrames + 1;
             if (replaySettledFrames >= 30) {
+                // Played from the next frame on: the character acts on the recorded input again, and MovementInfo
+                // is what the recording had at this point (the updates while the replay stood filled it from the
+                // character, which is one physics step on).
                 sessionReplay.release();
+                replayCamera->suppressMovementFor(0.0f);
+                if (replayWindowPose) {
+                    gameHandler->setPosition(replayWindowPose->x, replayWindowPose->y, replayWindowPose->z);
+                    gameHandler->setOrientation(replayWindowPose->orientation);
+                }
+                replayWindowPose.reset();
                 LOG_INFO("Session replay: world loaded, playing the window");
             }
         }

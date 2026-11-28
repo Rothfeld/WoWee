@@ -190,6 +190,13 @@ void SessionReplay::openReplay(const std::string& path) {
                 pose.cameraPitch = reader.get<float>();
                 pose.cameraDistance = reader.get<float>();
                 pose.target = reader.get<uint64_t>();
+                if (reader.left() >= 4 * sizeof(float)) {
+                    pose.hasAhead = true;
+                    pose.aheadX = reader.get<float>();
+                    pose.aheadY = reader.get<float>();
+                    pose.aheadZ = reader.get<float>();
+                    pose.aheadYawDeg = reader.get<float>();
+                }
                 frames_.back().pose = pose;
                 break;
             }
@@ -610,6 +617,12 @@ void SessionReplay::recordPose(const Pose& pose) {
     writer.put<float>(pose.cameraPitch);
     writer.put<float>(pose.cameraDistance);
     writer.put<uint64_t>(pose.target);
+    if (pose.hasAhead) {
+        writer.put<float>(pose.aheadX);
+        writer.put<float>(pose.aheadY);
+        writer.put<float>(pose.aheadZ);
+        writer.put<float>(pose.aheadYawDeg);
+    }
     write(kPose, writer.bytes);
     poseMarks_.push_back({frameIndex_, elapsedNs_});
     lastPoseNs_ = elapsedNs_;
@@ -659,10 +672,9 @@ std::optional<SessionReplay::Pose> SessionReplay::takeWindowPose() {
     }
     windowPoseTaken_ = true;
     holding_ = true;
-    // Nothing is held while the replay stands: the window's first frame brings its own state.
-    keys_.fill(false);
-    mouseButtons_ = 0;
-    mods_ = SDL_KMOD_NONE;
+    // What was held in the frame before the window stays held while the replay stands (the caller keeps the
+    // character from moving meanwhile): a key that is let go and found down again is taken up a frame late by
+    // code that follows key transitions, and the window would begin a frame behind the recording.
     return frames_[windowFirstFrame_ - 1].pose;
 }
 
