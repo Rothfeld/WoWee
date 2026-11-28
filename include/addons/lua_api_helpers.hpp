@@ -419,6 +419,10 @@ inline uint64_t resolveUnitGuid(game::GameHandler* gh, const std::string& uid) {
             return gh->getTrainerSpells().trainerGuid;
         if (gh->isStableWindowOpen() && gh->getStableMasterGuid() != 0)
             return gh->getStableMasterGuid();
+        if (gh->hasPetitionShowlist() && gh->getPetitionNpcGuid() != 0)
+            return gh->getPetitionNpcGuid();
+        if (gh->isBattlefieldWindowOpen() && gh->getActiveBattlemasterGuid() != 0)
+            return gh->getActiveBattlemasterGuid();
         return gh->getTargetGuid();
     }
     // Compound unit IDs: targettarget, focustarget, pettarget, mouseovertarget

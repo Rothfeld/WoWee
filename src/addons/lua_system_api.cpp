@@ -3076,16 +3076,26 @@ static int lua_GetServerTime(lua_State* L) {
 }
 
 
+static const char* mapInstanceTypeName(uint32_t instType) {
+    switch (instType) {
+        case 1:  return "party";
+        case 2:  return "raid";
+        case 3:  return "pvp";
+        case 4:  return "arena";
+        default: return "none";
+    }
+}
+
 static int lua_IsInInstance(lua_State* L) {
     auto* gh = getGameHandler(L);
     if (!gh) { lua_pushboolean(L, 0); lua_pushstring(L, "none"); return 2; }
-    bool inInstance = gh->isInInstance();
-    lua_pushboolean(L, inInstance);
-    lua_pushstring(L, inInstance ? "party" : "none");  // simplified: "none", "party", "raid", "pvp", "arena"
+    const uint32_t instType = gh->getMapInstanceType(gh->getCurrentMapId());
+    lua_pushboolean(L, instType != 0 ? 1 : 0);
+    lua_pushstring(L, mapInstanceTypeName(instType));
     return 2;
 }
 
-// GetInstanceInfo() → name, type, difficultyIndex, difficultyName, maxPlayers, ...
+// GetInstanceInfo() -> name, type, difficultyIndex, difficultyName, maxPlayers, ...
 static int lua_GetInstanceInfo(lua_State* L) {
     auto* gh = getGameHandler(L);
     if (!gh) {
@@ -3096,10 +3106,12 @@ static int lua_GetInstanceInfo(lua_State* L) {
         lua_pushnumber(L, 0); lua_pushboolean(L, 0);
         return 7;
     }
-    std::string mapName = gh->getMapName(gh->getCurrentMapId());
+    const uint32_t mapId = gh->getCurrentMapId();
+    std::string mapName = gh->getMapName(mapId);
+    const uint32_t instType = gh->getMapInstanceType(mapId);
     const uint32_t diff = gh->getInstanceDifficulty();
     lua_pushstring(L, mapName.c_str());                    // 1: name
-    lua_pushstring(L, gh->isInInstance() ? "party" : "none"); // 2: instanceType
+    lua_pushstring(L, mapInstanceTypeName(instType));      // 2: instanceType
     // Counted from one, which is what the interface compares against.
     //
     // The wire value is zero-based - social_handler reads heroic as
@@ -4969,7 +4981,7 @@ static int lua_GetArenaTeam(lua_State* L) {
     uint32_t playerWeekPlayed = 0;
     uint32_t playerSeasonPlayed = 0;
     uint32_t playerRating = 0;
-    bool havePlayerStats = false;
+    bool haveRosterStats = false;
     if (const auto* roster = gh->getArenaTeamRoster(t.teamId)) {
         const uint64_t selfGuid = gh->getPlayerGuid();
         for (const auto& m : roster->members) {
@@ -4977,23 +4989,29 @@ static int lua_GetArenaTeam(lua_State* L) {
                 playerWeekPlayed   = m.weekGames;
                 playerSeasonPlayed = m.seasonGames;
                 playerRating       = m.personalRating;
-                havePlayerStats    = true;
+                haveRosterStats    = true;
                 break;
             }
         }
     }
-    if (!havePlayerStats) {
-        const uint16_t base = game::fieldIndex(game::UF::PLAYER_FIELD_ARENA_TEAM_INFO_1_1);
-        const auto player = gh->getEntityManager().getEntity(gh->getPlayerGuid());
-        if (base != 0xFFFF && player) {
-            const uint16_t stride = game::isActiveExpansion("wotlk") ? 7u : 6u;
-            for (uint16_t slot = 0; slot < 3; ++slot) {
-                if (player->getField(base + slot * stride) == t.teamId) {
-                    playerWeekPlayed   = player->getField(base + slot * stride + 2);
-                    playerSeasonPlayed = player->getField(base + slot * stride + 3);
-                    playerRating       = player->getField(base + slot * stride + 5);
-                    break;
+    // Also read live PLAYER_FIELD_ARENA_TEAM_INFO_1_1 update fields; if they
+    // are newer than a pre-match cached roster snapshot (or no roster is cached),
+    // prefer them so post-match Played counts refresh immediately.
+    const uint16_t base = game::fieldIndex(game::UF::PLAYER_FIELD_ARENA_TEAM_INFO_1_1);
+    const auto player = gh->getEntityManager().getEntity(gh->getPlayerGuid());
+    if (base != 0xFFFF && player) {
+        const uint16_t stride = game::isActiveExpansion("wotlk") ? 7u : 6u;
+        for (uint16_t slot = 0; slot < 3; ++slot) {
+            if (player->getField(base + slot * stride) == t.teamId) {
+                const uint32_t fieldWeek   = player->getField(base + slot * stride + 2);
+                const uint32_t fieldSeason = player->getField(base + slot * stride + 3);
+                const uint32_t fieldRating = player->getField(base + slot * stride + 5);
+                if (!haveRosterStats || fieldSeason > playerSeasonPlayed || fieldWeek > playerWeekPlayed) {
+                    playerWeekPlayed   = fieldWeek;
+                    playerSeasonPlayed = fieldSeason;
+                    playerRating       = fieldRating;
                 }
+                break;
             }
         }
     }
@@ -5152,6 +5170,12 @@ static int lua_IsActiveBattlefieldArena(lua_State* L) {
     if (isRegistered) lua_pushboolean(L, 1);
     else lua_pushnil(L);
     return 2;
+}
+
+static int lua_GetBattlefieldArenaFaction(lua_State* L) {
+    auto* gh = getGameHandler(L);
+    lua_pushnumber(L, gh ? static_cast<double>(gh->getPlayerArenaFaction()) : 0.0);
+    return 1;
 }
 
 // CanHearthAndResurrectFromArea() → whether the zone offers the combined
@@ -6579,6 +6603,7 @@ void registerSystemLuaAPI(lua_State* L) {
                 {"LFGTeleport",              lua_LFGTeleport},
                 {"IsBattlefieldArena",       lua_IsBattlefieldArena},
                 {"IsActiveBattlefieldArena", lua_IsActiveBattlefieldArena},
+                {"GetBattlefieldArenaFaction", lua_GetBattlefieldArenaFaction},
                 {"CanHearthAndResurrectFromArea", lua_CanHearthAndResurrectFromArea},
                 {"GetWorldPVPQueueStatus",   lua_GetWorldPVPQueueStatus},
                 {"LeaveBattlefield",         lua_LeaveBattlefield},

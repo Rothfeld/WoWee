@@ -3118,8 +3118,12 @@ void registerUnitLuaAPI(lua_State* L) {
                 lua_pushboolean(L, pm && (pm->onlineStatus & 0x0010u) != 0 ? 1 : 0);
                 return 1;
             }
-            // FFA PvP is PLAYER_FLAGS bit 0x80, NOT UNIT_FIELD_FLAGS bit 0x00080000
-            // (which is UNIT_FLAG_PACIFIED - would flag pacified mobs as FFA-PVP).
+            // FFA PvP is PLAYER_FLAGS bit 0x80 on the unit or its controlling
+            // player (including player-controlled pets/charmed units).
+            if (entity->isUnit()) {
+                lua_pushboolean(L, gh->isUnitPvpFreeForAll(*static_cast<const game::Unit*>(entity.get())) ? 1 : 0);
+                return 1;
+            }
             uint32_t pf = entity->getField(game::fieldIndex(game::UF::PLAYER_FLAGS));
             lua_pushboolean(L, (pf & 0x00000080) ? 1 : 0);
             return 1;

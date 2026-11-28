@@ -5437,6 +5437,16 @@ void InventoryHandler::handleItemQueryResponse(network::Packet& packet) {
         if (owner_.addonEventCallbackRef()) {
             owner_.addonEventCallbackRef()("GET_ITEM_INFO_RECEIVED",
                                            {std::to_string(data.entry)});
+            if (owner_.hasPetitionShowlist()) {
+                for (int idx = 1; idx <= 3; ++idx) {
+                    uint32_t itemId = 0, displayId = 0, cost = 0;
+                    if (owner_.getPetitionCharter(idx, itemId, displayId, cost) &&
+                        itemId == data.entry) {
+                        owner_.addonEventCallbackRef()("PETITION_VENDOR_UPDATE", {});
+                        break;
+                    }
+                }
+            }
         }
         // Loot rolls held back for this item open now, if there is room.
         announceQueuedLootRolls();

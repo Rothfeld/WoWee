@@ -1742,7 +1742,7 @@ EntityController::UnitFieldUpdateResult EntityController::applyUnitFieldsOnUpdat
                         pendingEvents_.emit("UNIT_FACTION", {"target"});
                 }
             } else {
-                unit->setHostile(owner_.isDuelOpponent(*unit) || owner_.isHostileFaction(val));
+                unit->setHostile(owner_.isUnitHostileToPlayer(*unit));
                 if (val != oldFt) {
                     auto uid = owner_.guidToUnitId(block.guid);
                     if (!uid.empty())
@@ -2759,7 +2759,7 @@ void EntityController::onCreateUnit(const UpdateBlock& block, std::shared_ptr<En
     }
 
     // Hostility
-    unit->setHostile(owner_.isDuelOpponent(*unit) || owner_.isHostileFaction(unit->getFactionTemplate()));
+    unit->setHostile(owner_.isUnitHostileToPlayer(*unit));
 
     // Spawn dispatch
     if (unit->getDisplayId() == 0) {
@@ -2856,7 +2856,13 @@ void EntityController::onCreatePlayer(const UpdateBlock& block, std::shared_ptr<
     syncPreWotlkAurasFromFields(entity);
 
     // Hostility
-    unit->setHostile(owner_.isDuelOpponent(*unit) || owner_.isHostileFaction(unit->getFactionTemplate()));
+    if (block.guid == owner_.getPlayerGuid()) {
+        // Local player may spawn already flagged FFA PvP (e.g. entering Arena),
+        // so refresh any units created before self in the same update packet.
+        owner_.refreshUnitHostility();
+    } else {
+        unit->setHostile(owner_.isUnitHostileToPlayer(*unit));
+    }
 
     // Spawn dispatch
     if (unit->getDisplayId() != 0) {
@@ -3308,9 +3314,13 @@ void EntityController::onValuesUpdatePlayer(const UpdateBlock& block, std::share
 
     const auto duelTeam = fieldIndex(UF::PLAYER_DUEL_TEAM);
     const auto duelArbiter = fieldIndex(UF::PLAYER_DUEL_ARBITER);
-    if (duelTeam != 0xFFFF && duelArbiter != 0xFFFF &&
+    const auto playerFlagsIdx = fieldIndex(UF::PLAYER_FLAGS);
+    const bool duelChanged = duelTeam != 0xFFFF && duelArbiter != 0xFFFF &&
         (block.fields.find(duelTeam) != block.fields.end() || block.fields.find(duelArbiter) != block.fields.end() ||
-         block.fields.find(duelArbiter + 1) != block.fields.end())) {
+         block.fields.find(duelArbiter + 1) != block.fields.end());
+    const bool playerFlagsChanged =
+        playerFlagsIdx != 0xFFFF && block.fields.find(playerFlagsIdx) != block.fields.end();
+    if (duelChanged || playerFlagsChanged) {
         owner_.refreshUnitHostility();
         pendingEvents_.emit("UNIT_FACTION", {"target"});
         pendingEvents_.emit("UNIT_FACTION", {"player"});

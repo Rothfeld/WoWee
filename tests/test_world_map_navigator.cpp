@@ -329,3 +329,13 @@ TEST_CASE("MapNavigator opens Arathi Basin and updates 5 base landmarks across N
     CHECK(marks[4].description == "Alliance Controlled");
     CHECK(marks[4].texture == 38);
 }
+
+TEST_CASE("MapNavigator opens cosmic map for Arena maps without WorldMapArea rows",
+          "[world_map][navigator][arena]") {
+    auto nav = navigator();
+    // Ruins of Lordaeron (map 572) has no continent and no WorldMapArea row.
+    nav.setToPosition(572, 1286.0f, 1667.0f, 3968);
+    CHECK(nav.continent() == MapNavigator::kCosmic);
+    CHECK(nav.zone() == 0);
+    CHECK_FALSE(nav.mapFile().has_value());
+}

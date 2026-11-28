@@ -196,7 +196,9 @@ void MapNavigator::setToPosition(uint32_t mapId, float x, float y, uint32_t zone
             standaloneMapArea_ = best;
             return;
         }
-        setZoom(kWorld);
+        // Maps without a continent or standalone WorldMapArea row (e.g. Arenas
+        // 559/562/572) open at the cosmic map (-1) on TBC 2.4.3.
+        setZoom(kCosmic);
         return;
     }
     const auto& zones = continents_[static_cast<size_t>(c) - 1].zones;

@@ -1951,23 +1951,23 @@ bool PvpLogDataPacket::parse(network::Packet& packet, BgScoreboardData& out,
     out.isArena = (packet.readUInt8() != 0);
     if (out.isArena) {
         if (!wotlkFormat) {
-            // CMaNGOS TBC BuildPvpLogDataPacket:
-            // uint32 team1OldRating, uint32 team1NewRating,
-            // uint32 team0OldRating, uint32 team0NewRating,
-            // cstring team1Name, cstring team0Name.
+            // CMaNGOS TBC BuildPvpLogDataPacket sends faction 0 (Horde/Green,
+            // server index 1) first, then faction 1 (Alliance/Gold, server index 0):
+            // uint32 greenOld, uint32 greenNew, uint32 goldOld, uint32 goldNew,
+            // cstring greenName, cstring goldName.
             if (remaining() < 16) { packet.skipAll(); return false; }
-            const int32_t team1Old = static_cast<int32_t>(packet.readUInt32());
-            const int32_t team1New = static_cast<int32_t>(packet.readUInt32());
             const int32_t team0Old = static_cast<int32_t>(packet.readUInt32());
             const int32_t team0New = static_cast<int32_t>(packet.readUInt32());
-            out.arenaTeams[1].oldRating    = team1Old;
-            out.arenaTeams[1].newRating    = team1New;
-            out.arenaTeams[1].ratingChange = team1New - team1Old;
+            const int32_t team1Old = static_cast<int32_t>(packet.readUInt32());
+            const int32_t team1New = static_cast<int32_t>(packet.readUInt32());
             out.arenaTeams[0].oldRating    = team0Old;
             out.arenaTeams[0].newRating    = team0New;
             out.arenaTeams[0].ratingChange = team0New - team0Old;
-            out.arenaTeams[1].teamName = remaining() > 0 ? packet.readString() : "";
+            out.arenaTeams[1].oldRating    = team1Old;
+            out.arenaTeams[1].newRating    = team1New;
+            out.arenaTeams[1].ratingChange = team1New - team1Old;
             out.arenaTeams[0].teamName = remaining() > 0 ? packet.readString() : "";
+            out.arenaTeams[1].teamName = remaining() > 0 ? packet.readString() : "";
         } else {
             for (auto& arenaTeam : out.arenaTeams) {
                 if (remaining() < 20) { packet.skipAll(); return false; }

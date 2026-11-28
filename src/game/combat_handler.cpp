@@ -2364,7 +2364,7 @@ uint64_t CombatHandler::acquireAttackTarget(uint64_t explicitTargetGuid) {
 
 bool CombatHandler::isEnemyTarget(uint64_t guid, const Unit& unit) const {
     return isTabTargetable(unit.isHostile(),
-                           owner_.isFriendlyFaction(unit.getFactionTemplate()),
+                           owner_.playerIsFriendOf(unit),
                            isAggressiveTowardPlayer(guid),
                            owner_.getCreatureType(unit.getEntry()),
                            unit.getUnitFlags());

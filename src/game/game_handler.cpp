@@ -3863,26 +3863,98 @@ bool GameHandler::isDuelOpponent(const Unit& unit) const {
         self->getField(arbiter + 1) == unit.getField(arbiter + 1);
 }
 
+uint64_t GameHandler::controllingPlayerGuid(const Unit& unit) const {
+    if (unit.getType() == ObjectType::PLAYER) return unit.getGuid();
+    const auto readGuidBase = [&](UF baseField) -> uint64_t {
+        const uint16_t lo = fieldIndex(baseField);
+        if (lo == 0xFFFF) return 0;
+        return static_cast<uint64_t>(unit.getField(lo)) |
+               (static_cast<uint64_t>(unit.getField(lo + 1)) << 32);
+    };
+    const auto readGuidPair = [&](UF loField, UF hiField) -> uint64_t {
+        const uint16_t lo = fieldIndex(loField);
+        const uint16_t hi = fieldIndex(hiField);
+        if (lo == 0xFFFF || hi == 0xFFFF) return 0;
+        return static_cast<uint64_t>(unit.getField(lo)) |
+               (static_cast<uint64_t>(unit.getField(hi)) << 32);
+    };
+    for (const uint64_t ownerGuid : {
+             readGuidBase(UF::UNIT_FIELD_CHARMEDBY),
+             readGuidPair(UF::UNIT_FIELD_SUMMONEDBY_LO, UF::UNIT_FIELD_SUMMONEDBY_HI)}) {
+        if (ownerGuid == 0) continue;
+        if (ownerGuid == getPlayerGuid()) return ownerGuid;
+        if (const auto owner = getEntityManager().getEntity(ownerGuid);
+            owner && owner->getType() == ObjectType::PLAYER) {
+            return ownerGuid;
+        }
+    }
+    return 0;
+}
+
+bool GameHandler::isPlayerInGroup(uint64_t playerGuid) const {
+    if (playerGuid == 0) return false;
+    if (playerGuid == getPlayerGuid()) return true;
+    const auto& party = getPartyData();
+    if (party.isEmpty()) return false;
+    for (const auto& m : party.members) {
+        if (m.guid == playerGuid) return true;
+    }
+    return false;
+}
+
+bool GameHandler::isUnitPvpFreeForAll(const Unit& unit) const {
+    const uint64_t ctrlGuid = controllingPlayerGuid(unit);
+    if (ctrlGuid == 0) return false;
+    const auto ctrl = getEntityManager().getEntity(ctrlGuid);
+    if (!ctrl) return false;
+    const uint16_t pfIdx = fieldIndex(UF::PLAYER_FLAGS);
+    if (pfIdx == 0xFFFF) return false;
+    constexpr uint32_t kPlayerFlagsFfaPvp = 0x00000080u;
+    return (ctrl->getField(pfIdx) & kPlayerFlagsFfaPvp) != 0;
+}
+
+bool GameHandler::isFfaPvpOpponent(const Unit& unit) const {
+    const uint64_t otherCtrl = controllingPlayerGuid(unit);
+    if (otherCtrl == 0 || otherCtrl == getPlayerGuid()) return false;
+    if (isPlayerInGroup(otherCtrl)) return false;
+    const auto self = std::dynamic_pointer_cast<Unit>(getEntityManager().getEntity(getPlayerGuid()));
+    if (!self) return false;
+    return isUnitPvpFreeForAll(*self) && isUnitPvpFreeForAll(unit);
+}
+
+bool GameHandler::isUnitHostileToPlayer(const Unit& unit) const {
+    if (unit.getGuid() == getPlayerGuid()) return false;
+    if (isDuelOpponent(unit)) return true;
+    if (const uint64_t otherCtrl = controllingPlayerGuid(unit); otherCtrl != 0) {
+        if (otherCtrl == getPlayerGuid() || isPlayerInGroup(otherCtrl)) return false;
+        if (isFfaPvpOpponent(unit)) return true;
+    }
+    return isHostileFaction(unit.getFactionTemplate());
+}
+
 bool GameHandler::canPlayerAttackUnit(const Unit& unit) const {
     if (unit.getGuid() == getPlayerGuid() ||
         (unit.getUnitFlags() & (UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_IMMUNE_TO_PC))) return false;
-    // The immunity cross-check of CGUnit_C::CanAttack (CMaNGOS Relations.cpp)
-    // runs the other way too: a player immune to NPCs attacks no creature, one
-    // immune to players no player or pet. A game master (.gm on sets both)
-    // gets the plain pointer over the Talbuk Thorngrazer and Warmaul Brute in
-    // the original 2.4.3, not the sword (pair 8).
+    // The immunity cross-check runs the other way too: a player immune to NPCs
+    // attacks no creature, one immune to players no player or pet. A game
+    // master (.gm on sets both) gets the plain pointer over the Talbuk
+    // Thorngrazer and Warmaul Brute in the original 2.4.3, not the sword.
     if (const auto self = std::dynamic_pointer_cast<Unit>(getEntityManager().getEntity(getPlayerGuid()))) {
         const bool targetPlayerControlled = (unit.getUnitFlags() & UNIT_FLAG_PLAYER_CONTROLLED) != 0;
         if (self->getUnitFlags() & (targetPlayerControlled ? UNIT_FLAG_IMMUNE_TO_PC : UNIT_FLAG_IMMUNE_TO_NPC))
             return false;
     }
-    if (isDuelOpponent(unit)) return true;
+    if (isDuelOpponent(unit) || isFfaPvpOpponent(unit)) return true;
+    if (const uint64_t otherCtrl = controllingPlayerGuid(unit); otherCtrl != 0 && isPlayerInGroup(otherCtrl))
+        return false;
     return !isFriendlyFaction(unit.getFactionTemplate()) && unitReactionToPlayer(unit) <= 4;
 }
 
 bool GameHandler::playerIsFriendOf(const Unit& unit) const {
     if (unit.getGuid() == getPlayerGuid()) return true;
-    if (isDuelOpponent(unit)) return false;
+    if (isDuelOpponent(unit) || isFfaPvpOpponent(unit)) return false;
+    if (const uint64_t otherCtrl = controllingPlayerGuid(unit); otherCtrl != 0 && isPlayerInGroup(otherCtrl))
+        return true;
     // Players and their pets: the reaction they hold towards the player.
     if (unit.getUnitFlags() & UNIT_FLAG_PLAYER_CONTROLLED)
         return !unit.isHostile() && unitReactionToPlayer(unit) >= 5;
@@ -3903,7 +3975,9 @@ std::optional<int> GameHandler::forcedReactionRank(uint32_t factionTemplateId) c
 }
 
 int GameHandler::unitReactionToPlayer(const Unit& unit) const {
-    if (isDuelOpponent(unit)) return 2;
+    if (isDuelOpponent(unit) || isFfaPvpOpponent(unit)) return 2;
+    if (const uint64_t otherCtrl = controllingPlayerGuid(unit); otherCtrl != 0 && isPlayerInGroup(otherCtrl))
+        return 5;
     const uint32_t ft = unit.getFactionTemplate();
     // UnitReaction numbers ranks from 1 (hated); ReputationRank from 0.
     if (const auto forced = forcedReactionRank(ft)) return *forced + 1;
@@ -4221,7 +4295,7 @@ void GameHandler::refreshUnitHostility() {
     for (const auto& [guid, entity] : getEntityManager().getEntities()) {
         if (!entity || !entity->isUnit()) continue;
         auto* unit = static_cast<Unit*>(entity.get());
-        unit->setHostile(isDuelOpponent(*unit) || isHostileFaction(unit->getFactionTemplate()));
+        unit->setHostile(isUnitHostileToPlayer(*unit));
     }
 }
 
@@ -5496,10 +5570,14 @@ bool GameHandler::isInInstance() const {
     // Difficulty packets advertise the player's preferred dungeon setting and
     // are also sent in the open world, so they cannot establish instance
     // presence. Map.dbc InstanceType is authoritative: 1=party, 2=raid.
+    const uint32_t instType = getMapInstanceType(currentMapId_);
+    return instType == 1 || instType == 2;
+}
+
+uint32_t GameHandler::getMapInstanceType(uint32_t mapId) const {
     loadMapNameCache();
-    auto it = mapInstanceTypeCache_.find(currentMapId_);
-    return it != mapInstanceTypeCache_.end() &&
-           (it->second == 1 || it->second == 2);
+    auto it = mapInstanceTypeCache_.find(mapId);
+    return (it != mapInstanceTypeCache_.end()) ? it->second : 0u;
 }
 
 bool GameHandler::hasPendingDuelRequest() const {

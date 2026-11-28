@@ -180,14 +180,16 @@ TEST_CASE("MSG_PVP_LOG_DATA parses TBC 2.4.3 Arena and EotS layouts",
     };
 
     SECTION("TBC 2.4.3 Arena Skirmish parses 4 uint32s + 2 team names and player teams") {
+        // CMaNGOS TBC sends faction 0 (Green, server index 1) first and
+        // faction 1 (Gold, server index 0) second.
         std::vector<uint8_t> body;
         body.push_back(1);            // isArena = 1
-        pushU32(body, 1500);          // team1 (Gold) oldRating
-        pushU32(body, 1516);          // team1 (Gold) newRating
-        pushU32(body, 1500);          // team0 (Green) oldRating
-        pushU32(body, 1484);          // team0 (Green) newRating
-        pushStr(body, "GoldTeam");    // team1 name
-        pushStr(body, "GreenTeam");   // team0 name
+        pushU32(body, 1500);          // faction 0 (Green) oldRating
+        pushU32(body, 1484);          // faction 0 (Green) newRating
+        pushU32(body, 1500);          // faction 1 (Gold) oldRating
+        pushU32(body, 1516);          // faction 1 (Gold) newRating
+        pushStr(body, "GreenTeam");   // faction 0 (Green) name
+        pushStr(body, "GoldTeam");    // faction 1 (Gold) name
         body.push_back(1);            // hasWinner = 1
         body.push_back(1);            // winner = 1 (Gold)
         pushU32(body, 2);             // playerCount = 2
@@ -411,4 +413,56 @@ TEST_CASE("TBC SMSG_BATTLEFIELD_STATUS STATUS_IN_PROGRESS retains trailing arena
     CHECK(d.autoLeaveMs == 120000u);
     CHECK(d.runTimeMs == 45000u);
     CHECK(d.arenaTeam == 1u);
+}
+
+TEST_CASE("TBC MSG_PVP_LOG_DATA maps faction 0 (Green) first and faction 1 (Gold) second",
+          "[battleground][arena][packet]") {
+    // CMaNGOS TBC BattleGroundMgr::BuildPvpLogDataPacket sends faction 0
+    // (Horde/Green, server index 1) first and faction 1 (Alliance/Gold,
+    // server index 0) second.
+    std::vector<uint8_t> b;
+    auto u32 = [&](uint32_t v) {
+        b.push_back(uint8_t(v)); b.push_back(uint8_t(v >> 8));
+        b.push_back(uint8_t(v >> 16)); b.push_back(uint8_t(v >> 24));
+    };
+    auto u64 = [&](uint64_t v) {
+        u32(static_cast<uint32_t>(v & 0xFFFFFFFFULL));
+        u32(static_cast<uint32_t>(v >> 32));
+    };
+    auto str = [&](const std::string& s) {
+        for (char ch : s) b.push_back(static_cast<uint8_t>(ch));
+        b.push_back(0);
+    };
+
+    b.push_back(1);            // isArena = 1
+    u32(1500); u32(1516);      // faction 0 (Green, GoldVanguard): 1500 -> 1516 (+16)
+    u32(1500); u32(1484);      // faction 1 (Gold, GreenRaiders): 1500 -> 1484 (-16)
+    str("GoldVanguard");       // faction 0 name
+    str("GreenRaiders");       // faction 1 name
+    b.push_back(1);            // hasWinner = 1
+    b.push_back(0);            // winner = 0 (Green / GoldVanguard)
+    u32(2);                    // 2 players
+
+    // Player 1: Green team (0), 2 killing blows, 100000 dmg
+    u64(35); u32(2); b.push_back(0); u32(100000); u32(0); u32(0);
+    // Player 2: Gold team (1), 0 killing blows, 0 dmg
+    u64(47); u32(0); b.push_back(1); u32(0); u32(0); u32(0);
+
+    wowee::network::Packet pkt(0x28A, b);
+    BgScoreboardData sb;
+    REQUIRE(PvpLogDataPacket::parse(pkt, sb, /*wotlkFormat=*/false));
+    REQUIRE(sb.isArena);
+    REQUIRE(sb.hasWinner);
+    CHECK(sb.winner == 0);
+    CHECK(sb.arenaTeams[0].teamName == "GoldVanguard");
+    CHECK(sb.arenaTeams[0].oldRating == 1500);
+    CHECK(sb.arenaTeams[0].newRating == 1516);
+    CHECK(sb.arenaTeams[0].ratingChange == 16);
+    CHECK(sb.arenaTeams[1].teamName == "GreenRaiders");
+    CHECK(sb.arenaTeams[1].oldRating == 1500);
+    CHECK(sb.arenaTeams[1].newRating == 1484);
+    CHECK(sb.arenaTeams[1].ratingChange == -16);
+    REQUIRE(sb.players.size() == 2u);
+    CHECK(sb.players[0].team == 0);
+    CHECK(sb.players[1].team == 1);
 }

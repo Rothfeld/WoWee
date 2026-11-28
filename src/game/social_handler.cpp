@@ -2641,6 +2641,7 @@ void SocialHandler::handleGroupList(network::Packet& packet) {
         // one left behind alike, without a line or an event (pair 5).
         resetReadyCheck();
     }
+    owner_.refreshUnitHostility();
     if (!nowInGroup && wasInGroup) {
         LOG_INFO("Left group");
     } else if (nowInGroup && !wasInGroup) {
@@ -3577,6 +3578,12 @@ void SocialHandler::handlePetitionShowlist(network::Packet& packet) {
     if (owner_.addonEventCallbackRef()) {
         owner_.addonEventCallbackRef()(
             petitionIsGuildCharter_ ? "GUILD_REGISTRAR_SHOW" : "PETITION_VENDOR_SHOW", {});
+        if (!petitionIsGuildCharter_) {
+            for (const auto& c : petitionCharters_) {
+                if (c.itemId != 0) owner_.ensureItemInfo(c.itemId);
+            }
+            owner_.addonEventCallbackRef()("PETITION_VENDOR_UPDATE", {});
+        }
     }
 }
 
@@ -4279,38 +4286,58 @@ void SocialHandler::handleBattlefieldStatus(network::Packet& packet) {
     // and also for each queue slot at zone change / login. Only emit a chat line
     // when the slot's statusId actually transitions; otherwise the same "Queued
     // for X." or "Entered X." spams chat every tick.
+    uint32_t effectiveSlot = queueSlot;
+    if (effectiveSlot >= bgQueues_.size() && arenaType > 0) {
+        // CMaNGOS TBC Skirmish invites can arrive with queueSlot == 3 when the
+        // server omits arenaType on the queue entry; remap onto the existing
+        // arena slot matching arenaType so the invite is not dropped.
+        for (uint32_t i = 0; i < bgQueues_.size(); ++i) {
+            if (bgQueues_[i].arenaType == arenaType && bgQueues_[i].statusId != 0) {
+                effectiveSlot = i;
+                break;
+            }
+        }
+        if (effectiveSlot >= bgQueues_.size()) {
+            for (uint32_t i = 0; i < bgQueues_.size(); ++i) {
+                if (bgQueues_[i].statusId == 0) {
+                    effectiveSlot = i;
+                    break;
+                }
+            }
+        }
+    }
     bool statusChanged = false;
-    if (queueSlot < bgQueues_.size()) {
-        uint32_t prevStatus = bgQueues_[queueSlot].statusId;
+    if (effectiveSlot < bgQueues_.size()) {
+        uint32_t prevStatus = bgQueues_[effectiveSlot].statusId;
         bool wasInvite = (prevStatus == 2);
-        statusChanged = (prevStatus != statusId) || (bgQueues_[queueSlot].bgTypeId != bgTypeId);
-        bgQueues_[queueSlot].queueSlot = queueSlot;
-        bgQueues_[queueSlot].bgTypeId = bgTypeId;
-        bgQueues_[queueSlot].arenaType = arenaType;
-        bgQueues_[queueSlot].statusId = statusId;
-        bgQueues_[queueSlot].bgName = bgName;
-        bgQueues_[queueSlot].minLevel = status.minLevel;
-        bgQueues_[queueSlot].maxLevel = status.maxLevel;
-        bgQueues_[queueSlot].instanceId = status.instanceId;
-        bgQueues_[queueSlot].isRated = status.isRated;
+        statusChanged = (prevStatus != statusId) || (bgQueues_[effectiveSlot].bgTypeId != bgTypeId);
+        bgQueues_[effectiveSlot].queueSlot = effectiveSlot;
+        bgQueues_[effectiveSlot].bgTypeId = bgTypeId;
+        bgQueues_[effectiveSlot].arenaType = arenaType;
+        bgQueues_[effectiveSlot].statusId = statusId;
+        bgQueues_[effectiveSlot].bgName = bgName;
+        bgQueues_[effectiveSlot].minLevel = status.minLevel;
+        bgQueues_[effectiveSlot].maxLevel = status.maxLevel;
+        bgQueues_[effectiveSlot].instanceId = status.instanceId;
+        bgQueues_[effectiveSlot].isRated = status.isRated;
         if (statusId == 1) {
-            bgQueues_[queueSlot].avgWaitTimeSec = avgWaitSec;
-            bgQueues_[queueSlot].timeInQueueSec = timeInQueueSec;
-            bgQueues_[queueSlot].queueTimeReceivedAt = std::chrono::steady_clock::now();
+            bgQueues_[effectiveSlot].avgWaitTimeSec = avgWaitSec;
+            bgQueues_[effectiveSlot].timeInQueueSec = timeInQueueSec;
+            bgQueues_[effectiveSlot].queueTimeReceivedAt = std::chrono::steady_clock::now();
         }
         // Only TBC's status carries the two times (see BattlefieldStatusData).
         if (statusId == 3 && isPreWotlk() && !isClassicLikeExpansion()) {
-            bgQueues_[queueSlot].autoLeaveMs = status.autoLeaveMs;
-            bgQueues_[queueSlot].runTimeMs = status.runTimeMs;
-            bgQueues_[queueSlot].inProgressReceivedAt = std::chrono::steady_clock::now();
+            bgQueues_[effectiveSlot].autoLeaveMs = status.autoLeaveMs;
+            bgQueues_[effectiveSlot].runTimeMs = status.runTimeMs;
+            bgQueues_[effectiveSlot].inProgressReceivedAt = std::chrono::steady_clock::now();
         }
-        if (statusId == 2 && !wasInvite) { bgQueues_[queueSlot].inviteTimeout = inviteTimeout; bgQueues_[queueSlot].inviteReceivedTime = std::chrono::steady_clock::now(); }
+        if (statusId == 2 && !wasInvite) { bgQueues_[effectiveSlot].inviteTimeout = inviteTimeout; bgQueues_[effectiveSlot].inviteReceivedTime = std::chrono::steady_clock::now(); }
     } else {
         statusChanged = true;
     }
 
     if (statusChanged) {
-        LOG_WARNING("Battleground queue ", queueSlot + 1, ": status ", statusId,
+        LOG_WARNING("Battleground queue ", effectiveSlot + 1, ": status ", statusId,
                     " for type ", bgTypeId, " (", bgName, "), average wait ",
                     avgWaitSec, " s, waited ", timeInQueueSec, " s");
         // No chat line: the minimap queue icon and BattlefieldFrame's
@@ -4323,7 +4350,7 @@ void SocialHandler::handleBattlefieldStatus(network::Packet& packet) {
     // status, an invitation (2) to the first queue named the second, and the
     // prompt never came up however long the player had waited for it.
     if (owner_.addonEventCallbackRef())
-        owner_.addonEventCallbackRef()("UPDATE_BATTLEFIELD_STATUS", {std::to_string(queueSlot + 1)});
+        owner_.addonEventCallbackRef()("UPDATE_BATTLEFIELD_STATUS", {std::to_string(effectiveSlot + 1)});
 }
 
 void SocialHandler::handleBattlefieldList(network::Packet& packet) {
@@ -4390,6 +4417,12 @@ void SocialHandler::acceptBattlefield(uint32_t queueSlot) {
     if (queueSlot == 0xFFFFFFFF) { for (const auto& s : bgQueues_) { if (s.statusId == 2) { slot = &s; break; } } }
     else if (queueSlot < bgQueues_.size() && bgQueues_[queueSlot].statusId == 2) slot = &bgQueues_[queueSlot];
     if (!slot) { LOG_WARNING("No battleground invitation pending"); return; }
+    // Never send CMSG_BATTLEFIELD_PORT(action=1) with virtual BATTLEGROUND_AA (6)
+    // "All Arenas"; the server expects a concrete arena bgTypeId (4/5/8).
+    if (slot->bgTypeId == 6u) {
+        LOG_WARNING("Refusing battlefield port with virtual BATTLEGROUND_AA (bgTypeId=6)");
+        return;
+    }
     network::Packet pkt(wireOpcode(Opcode::CMSG_BATTLEFIELD_PORT));
     pkt.writeUInt8(slot->arenaType); pkt.writeUInt8(0x00); pkt.writeUInt32(slot->bgTypeId);
     pkt.writeUInt16(0x0000); pkt.writeUInt8(1);

@@ -2101,6 +2101,11 @@ public:
     /// has changed. A unit's is worked out when it appears and kept.
     void refreshUnitHostility();
     bool isDuelOpponent(const Unit& unit) const;
+    [[nodiscard]] uint64_t controllingPlayerGuid(const Unit& unit) const;
+    [[nodiscard]] bool isPlayerInGroup(uint64_t playerGuid) const;
+    [[nodiscard]] bool isUnitPvpFreeForAll(const Unit& unit) const;
+    [[nodiscard]] bool isFfaPvpOpponent(const Unit& unit) const;
+    [[nodiscard]] bool isUnitHostileToPlayer(const Unit& unit) const;
     /// How a unit regards the player, numbered as UnitReaction numbers it:
     /// 1 hated to 8 exalted. For a faction the player has a standing with,
     /// that standing - no better than neutral while at war - and otherwise 2
@@ -2328,6 +2333,8 @@ public:
     void respondInstanceLock(bool accept);
     bool isInstanceHeroic() const;
     bool isInInstance() const;
+    /// Map.dbc InstanceType for mapId: 0=none, 1=party, 2=raid, 3=pvp, 4=arena.
+    [[nodiscard]] uint32_t getMapInstanceType(uint32_t mapId) const;
 
     /** True when ghost is within 40 yards of corpse position (same map). */
     bool canReclaimCorpse() const;
