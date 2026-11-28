@@ -107,10 +107,14 @@ public:
     };
 
     struct SavedWindow {
-        uint64_t firstFrame = 0;   // 0: the whole session, from the connect
+        uint64_t firstFrame = 0;   // in the file's numbering; 0: the whole session, from the connect
         uint64_t lastFrame = 0;
         double seconds = 0.0;      // length of the window
         size_t bytes = 0;
+        // The file holds the connect and character choice, then the session from the last state keyframe before
+        // the window on, `leadSeconds` before the window. False: no such keyframe, the file holds the whole session.
+        bool fromKeyframe = false;
+        double leadSeconds = 0.0;
     };
 
     static SessionReplay& instance();
@@ -210,10 +214,11 @@ public:
     /// player in. The replay holds from then until release().
     std::optional<Pose> takeWindowPose();
 
-    /// Writes the session so far to `path`, to be replayed from `seconds`
-    /// before now (from the connect when the session is shorter, or when it
-    /// has no pose that far back). Throws std::runtime_error when nothing is
-    /// being recorded or the file cannot be written.
+    /// Writes the last `seconds` of the session to `path`: the connect and character choice, then everything from
+    /// the last state keyframe before that window on (see kKeyframeBeginOpcode). A session without a keyframe
+    /// before the window (a server that sends none, a window reaching back before the first) is written whole,
+    /// with the window marked; SavedWindow says which. Throws std::runtime_error when nothing is being recorded
+    /// or the file cannot be written.
     SavedWindow saveWindow(const std::string& path, double seconds);
 
     [[nodiscard]] bool tracing() const { return trace_ != nullptr; }
@@ -265,6 +270,24 @@ private:
     int64_t elapsedNs_ = 0;
     int64_t lastPoseNs_ = 0;
     std::vector<PoseMark> poseMarks_;
+    // What saveWindow needs to leave out the part before a keyframe. Frames here are numbered as a replay holds
+    // them (frames_ index: the header's frame is 0).
+    struct EntryMark {
+        uint64_t frame = 0;
+        uint64_t guid = 0;
+        size_t guidOffset = 0;      // of the guid in log_
+    };
+    struct KeyframeMark {
+        uint64_t frame = 0;         // the begin marker's
+        size_t frameOffset = 0;     // of that frame's kFrame record in log_
+        int64_t elapsedNs = 0;
+        uint64_t endFrame = 0;
+        bool whole = false;         // the end marker has come
+    };
+    std::vector<EntryMark> entryMarks_;
+    std::vector<KeyframeMark> keyframeMarks_;
+    size_t frameOffset_ = 0;                        // of the kFrame record of the frame in progress
+    std::optional<size_t> afterFirstEntryOffset_;   // of the kFrame record after the first entry's frame
 
     // Replay.
     std::vector<Frame> frames_;

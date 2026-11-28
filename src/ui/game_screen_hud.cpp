@@ -2147,8 +2147,17 @@ void GameScreen::saveReplay(double seconds) {
     try {
         const auto saved = core::SessionReplay::instance().saveWindow(path, seconds);
         char text[512];
-        std::snprintf(text, sizeof(text), "Replay of the last %.0f s saved: %s (%.1f MB). Play it with WOWEE_SESSION_REPLAY=<file>.",
-                      saved.seconds, path.c_str(), static_cast<double>(saved.bytes) / (1024.0 * 1024.0));
+        if (saved.fromKeyframe) {
+            std::snprintf(text, sizeof(text), "Replay of the last %.0f s saved: %s (%.1f MB; the file begins %.0f s before that, at a state keyframe). "
+                          "Play it with WOWEE_SESSION_REPLAY=<file>.",
+                          saved.seconds, path.c_str(), static_cast<double>(saved.bytes) / (1024.0 * 1024.0), saved.leadSeconds);
+        } else {
+            // No state keyframe to begin at (the server sends none, or none lies before the window): the replay
+            // needs the session from the connect on, so that is what the file holds.
+            std::snprintf(text, sizeof(text), "Whole session saved, to be replayed from %.0f s before now: %s (%.1f MB; the server sent no state "
+                          "keyframe before that). Play it with WOWEE_SESSION_REPLAY=<file>.",
+                          saved.seconds, path.c_str(), static_cast<double>(saved.bytes) / (1024.0 * 1024.0));
+        }
         msg.message = text;
     } catch (const std::runtime_error& error) {
         LOG_ERROR("Saving a session replay to ", path, " failed: ", error.what());

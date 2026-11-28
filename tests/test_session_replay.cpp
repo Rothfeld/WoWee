@@ -339,9 +339,18 @@ TEST_CASE("a window replay starts from the last state keyframe before it", "[ses
         session.recordPose({.mapId = 1, .x = static_cast<float>(frame), .y = 0.0f, .z = 0.0f, .orientation = 0.0f,
                             .cameraYaw = 0.0f, .cameraPitch = 0.0f, .cameraDistance = 10.0f, .target = 0});
     }
-    const auto saved = session.saveWindow(path, 3.0);  // window begins near frame 141
-    REQUIRE(saved.firstFrame > 100);
-    session.saveWindow(whole, 3600.0);
+    // The window begins near the session's frame 141. The file holds frames up to the entry (5) and from the
+    // keyframe's (100) on: 94 frames fewer, and the window's first frame is numbered accordingly.
+    const auto saved = session.saveWindow(path, 3.0);
+    REQUIRE(saved.fromKeyframe);
+    REQUIRE(saved.firstFrame > 40);
+    REQUIRE(saved.firstFrame < 50);
+    REQUIRE(saved.lastFrame == 201 - 94);
+    REQUIRE(saved.leadSeconds > 0.0);
+    const auto all = session.saveWindow(whole, 3600.0);
+    REQUIRE_FALSE(all.fromKeyframe);
+    REQUIRE(all.lastFrame == 201);
+    REQUIRE(std::filesystem::file_size(path) < std::filesystem::file_size(whole) * 6 / 10);
 
     SECTION("with a window: connect and character choice, then the keyframe, then the stream after it") {
         SessionReplay replay = load(path);

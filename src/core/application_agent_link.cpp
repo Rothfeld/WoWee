@@ -278,6 +278,8 @@ void Application::serviceAgentLink(float deltaTime) {
             reply["last_frame"] = saved.lastFrame;
             reply["seconds"] = saved.seconds;
             reply["bytes"] = saved.bytes;
+            reply["from_keyframe"] = saved.fromKeyframe;
+            reply["lead_seconds"] = saved.leadSeconds;
         } catch (const std::runtime_error& error) {
             LOG_ERROR("Agent link: save_replay to ", request->path, " failed: ", error.what());
             reply["error"] = error.what();

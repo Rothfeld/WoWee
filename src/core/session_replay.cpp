@@ -226,6 +226,10 @@ void SessionReplay::beginRecording(const ConnectInfo& info) {
     log_.clear();
     overflowed_ = false;
     poseMarks_.clear();
+    entryMarks_.clear();
+    keyframeMarks_.clear();
+    frameOffset_ = 0;
+    afterFirstEntryOffset_.reset();
     elapsedNs_ = 0;
     lastPoseNs_ = 0;
     connectInfo_ = info;
@@ -321,6 +325,8 @@ int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
         if (trace_) std::fflush(trace_);
         Writer writer;
         writer.put<int64_t>(liveDeltaNs);
+        frameOffset_ = log_.size();
+        if (!entryMarks_.empty() && !afterFirstEntryOffset_) afterFirstEntryOffset_ = frameOffset_;
         write(kFrame, writer.bytes);
         ++frameIndex_;
         elapsedNs_ += liveDeltaNs;
@@ -545,6 +551,12 @@ void SessionReplay::recordServerPacket(uint16_t opcode, const std::vector<uint8_
     Writer writer;
     writer.put<uint16_t>(opcode);
     writer.putBytes(data.data(), data.size());
+    if (opcode == kKeyframeBeginOpcode && (keyframeMarks_.empty() || keyframeMarks_.back().whole)) {
+        keyframeMarks_.push_back({.frame = frameIndex_ - 1, .frameOffset = frameOffset_, .elapsedNs = elapsedNs_});
+    } else if (opcode == kKeyframeEndOpcode && !keyframeMarks_.empty() && !keyframeMarks_.back().whole) {
+        keyframeMarks_.back().endFrame = frameIndex_ - 1;
+        keyframeMarks_.back().whole = true;
+    }
     write(kServerPacket, writer.bytes);
 }
 
@@ -570,6 +582,7 @@ void SessionReplay::recordEnterWorld(uint64_t characterGuid) {
     if (!recording()) return;
     Writer writer;
     writer.put<uint64_t>(characterGuid);
+    entryMarks_.push_back({.frame = frameIndex_ - 1, .guid = characterGuid, .guidOffset = log_.size() + 5});
     write(kEnterWorld, writer.bytes);
 }
 
@@ -668,20 +681,53 @@ SessionReplay::SavedWindow SessionReplay::saveWindow(const std::string& path, do
         firstNs = mark.elapsedNs;
     }
     saved.seconds = static_cast<double>(elapsedNs_ - firstNs) * 1e-9;
-    std::FILE* out = std::fopen(path.c_str(), "wb");
-    if (!out) throw std::runtime_error("cannot write " + path);
+    // The last whole keyframe that a replay of this window would start from (the rule of applyKeyframes): after
+    // the first entry into the world, ended before the window's first frame.
+    const KeyframeMark* keyframe = nullptr;
+    if (saved.firstFrame > 0 && afterFirstEntryOffset_) {
+        for (const KeyframeMark& mark : keyframeMarks_) {
+            if (mark.whole && mark.frame > entryMarks_.front().frame && mark.endFrame + 1 < saved.firstFrame) keyframe = &mark;
+        }
+    }
+    // Head: header, window mark, the frames up to the first entry into the world. Then, with a keyframe, the
+    // session from the keyframe's frame on; without, all of it.
+    std::vector<uint8_t> head(log_.begin(), log_.begin() + static_cast<std::ptrdiff_t>(headerBytes_));
+    size_t headEnd = headerBytes_;
+    size_t restBegin = headerBytes_;
+    if (keyframe) {
+        const uint64_t leftOut = keyframe->frame - entryMarks_.front().frame - 1;
+        saved.firstFrame -= leftOut;
+        saved.lastFrame -= leftOut;
+        saved.fromKeyframe = true;
+        saved.leadSeconds = static_cast<double>(firstNs - keyframe->elapsedNs) * 1e-9;
+        headEnd = *afterFirstEntryOffset_;
+        restBegin = keyframe->frameOffset;
+    }
     Writer window;
     window.put<uint8_t>(kWindow);
     window.put<uint32_t>(sizeof(uint64_t));
     window.put<uint64_t>(saved.firstFrame);
-    const bool written = std::fwrite(log_.data(), 1, headerBytes_, out) == headerBytes_ &&
-                         std::fwrite(window.bytes.data(), 1, window.bytes.size(), out) == window.bytes.size() &&
-                         std::fwrite(log_.data() + headerBytes_, 1, log_.size() - headerBytes_, out) == log_.size() - headerBytes_;
+    head.insert(head.end(), window.bytes.begin(), window.bytes.end());
+    const size_t entriesBegin = head.size();
+    head.insert(head.end(), log_.begin() + static_cast<std::ptrdiff_t>(headerBytes_), log_.begin() + static_cast<std::ptrdiff_t>(headEnd));
+    if (keyframe) {
+        // The one entry the file keeps is made as the character the keyframe describes: the last chosen before it.
+        uint64_t guid = entryMarks_.front().guid;
+        for (const EntryMark& entry : entryMarks_) {
+            if (entry.frame <= keyframe->frame) guid = entry.guid;
+        }
+        std::memcpy(head.data() + entriesBegin + (entryMarks_.front().guidOffset - headerBytes_), &guid, sizeof(guid));
+    }
+    std::FILE* out = std::fopen(path.c_str(), "wb");
+    if (!out) throw std::runtime_error("cannot write " + path);
+    const bool written = std::fwrite(head.data(), 1, head.size(), out) == head.size() &&
+                         std::fwrite(log_.data() + restBegin, 1, log_.size() - restBegin, out) == log_.size() - restBegin;
     const bool closed = std::fclose(out) == 0;
     if (!written || !closed) throw std::runtime_error("writing " + path + " failed");
-    saved.bytes = log_.size() + window.bytes.size();
+    saved.bytes = head.size() + log_.size() - restBegin;
     LOG_INFO("Session replay saved: ", path, ", ", saved.bytes, " bytes, frames ", saved.firstFrame, "..", saved.lastFrame,
-             " (", saved.seconds, " s)");
+             " (", saved.seconds, " s)", saved.fromKeyframe ? ", from the state keyframe " + std::to_string(saved.leadSeconds) + " s before the window"
+                                                              : std::string(", whole session (no state keyframe before the window)"));
     return saved;
 }
 

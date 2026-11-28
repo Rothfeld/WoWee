@@ -46,6 +46,11 @@ saving is refused until the next connect (a warning says so once).
   300 seconds;
 - `/replay [seconds]`: that many seconds back from now, 300 without a number.
 
+What a saved file holds: the connect and character choice, then the session from the last state keyframe before the
+window on (a server that sends keyframes: CMaNGOS agent realm with `MANGOS_KEYFRAME_SECONDS`). The chat line names how
+far before the window the file begins. With no keyframe before the window (a server that sends none) the whole
+session is written, the window marked in it, and the chat line says "Whole session saved".
+
 Both need recording on (`WOWEE_SESSION_KEEP=1` or `WOWEE_SESSION_RECORD`). Both write `~/.wowee/replays/WoWee_YYYYMMDD_HHMMSS.wsr` and say so in the
 chat frame. The client plays on.
 
