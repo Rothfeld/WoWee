@@ -175,10 +175,11 @@ inline ModelPickSphere modelPickSphere(const pipeline::M2Model& model, int seque
 /// with `bones` exactly as the vertex shader does, tested triangle by
 /// triangle. Returns the nearest hit parameter below `limit`, or `limit`.
 /// Model-space ray; an unnormalized direction keeps world distances.
-template<class BatchDrawn>
-float pickSkinnedModel(const pipeline::M2Model& model, std::span<const glm::mat4> bones,
-                       BatchDrawn&& batchDrawn, const glm::vec3& origin,
-                       const glm::vec3& direction, float limit) {
+///
+/// skinnedModelPositions is the skinning half on its own, for a caller that
+/// asks about many rays at one pose (the agent link's pick grid).
+inline std::vector<glm::vec3> skinnedModelPositions(const pipeline::M2Model& model,
+                                                    std::span<const glm::mat4> bones) {
     std::vector<glm::vec3> positions;
     positions.reserve(model.vertices.size());
     for (const auto& vertex : model.vertices) {
@@ -193,6 +194,14 @@ float pickSkinnedModel(const pipeline::M2Model& model, std::span<const glm::mat4
         }
         positions.emplace_back(skin * glm::vec4(vertex.position, 1.0f));
     }
+    return positions;
+}
+
+template<class BatchDrawn>
+float pickSkinnedModel(const pipeline::M2Model& model, std::span<const glm::mat4> bones,
+                       BatchDrawn&& batchDrawn, const glm::vec3& origin,
+                       const glm::vec3& direction, float limit) {
+    const std::vector<glm::vec3> positions = skinnedModelPositions(model, bones);
     for (const auto& batch : model.batches) {
         if (!batchDrawn(batch)) continue;
         assert(batch.indexStart + batch.indexCount <= model.indices.size());

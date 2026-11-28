@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/agent_link.hpp"
 #include "core/window.hpp"
 #include "core/draw_schedule.hpp"
 #include "core/npc_interaction_facing.hpp"
@@ -266,6 +267,10 @@ private:
     int screenshotFrames_ = 0;
     /// WOWEE_RECORD: a recording from start-up, then quit. See runFrame.
     int envRecordFrames_ = 0;
+    /// WOWEE_AGENT_SOCKET: frames and consumed input for tools/agent.
+    std::unique_ptr<AgentLink> agentLink_;
+    /// Apply what the link asked for and send this frame's tick (application_agent_link.cpp).
+    void serviceAgentLink(float deltaTime);
     std::chrono::steady_clock::time_point envRecordStart_{};
 
     void setupUICallbacks();

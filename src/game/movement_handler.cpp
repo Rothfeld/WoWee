@@ -484,7 +484,27 @@ void MovementHandler::handleClientControlUpdate(network::Packet& packet) {
 // Movement Timestamp
 // ============================================================
 
+void MovementHandler::setStepClockMode(bool enabled) {
+    if (enabled && !stepClockMode_) {
+        stepClockMs_ = std::max(movementClockNowMs(), lastMovementTimestampMs_);
+        stepClockMode_ = true;
+    } else if (!enabled && stepClockMode_) {
+        stepClockMode_ = false;
+        movementClockStart_ = std::chrono::steady_clock::now() - std::chrono::milliseconds(stepClockMs_);
+    }
+}
+
+void MovementHandler::advanceStepClockMs(uint32_t dtMs) {
+    if (!stepClockMode_) setStepClockMode(true);
+    stepClockMs_ += dtMs;
+}
+
 uint32_t MovementHandler::nextMovementTimestampMs() {
+    if (stepClockMode_) {
+        uint32_t candidate = std::max(stepClockMs_, lastMovementTimestampMs_ + 1U);
+        lastMovementTimestampMs_ = candidate;
+        return candidate;
+    }
     auto now = std::chrono::steady_clock::now();
     uint64_t elapsed = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(now - movementClockStart_).count()) + 1ULL;
@@ -507,6 +527,7 @@ uint32_t MovementHandler::nextMovementTimestampMs() {
 }
 
 uint32_t MovementHandler::movementClockNowMs() const {
+    if (stepClockMode_) return stepClockMs_;
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - movementClockStart_).count();
     return static_cast<uint32_t>(elapsed) + 1U;

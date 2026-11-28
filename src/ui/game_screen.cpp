@@ -1,3 +1,4 @@
+#include "core/agent_link.hpp"
 #include "core/session_replay.hpp"
 #include "ui/graphics_choices.hpp"
 #include "game/game_utils.hpp"
@@ -2169,6 +2170,12 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
     // Record the press position; the action only fires on release for a tap (below),
     // never for a right-drag camera rotate - otherwise turning the view toward a nearby
     // mob would auto-attack it without the player intending to engage.
+    if (core::agentDiagnostics() && input.isMouseButtonJustPressed(SDL_BUTTON_RIGHT) && (io.WantCaptureMouse || frameXmlOwnsMouse())) {
+        // One line per swallowed press: says why a right-click on the world did nothing.
+        const glm::vec2 pressPos = input.getMousePressPosition(SDL_BUTTON_RIGHT);
+        LOG_INFO("Right-click press at (", pressPos.x, ",", pressPos.y, ") not for the world: imguiWantsMouse=",
+                 io.WantCaptureMouse, " frameXmlOwnsMouse=", frameXmlOwnsMouse());
+    }
     if (!io.WantCaptureMouse && !frameXmlOwnsMouse() &&
         input.isMouseButtonJustPressed(SDL_BUTTON_RIGHT) && !input.isMouseButtonPressed(SDL_BUTTON_LEFT)) {
         rightClickPressPos_ = input.getMousePressPosition(SDL_BUTTON_RIGHT);
@@ -2184,6 +2191,9 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
         const float RCLICK_THRESHOLD = clickDragThreshold();
         if (glm::dot(rDragDelta, rDragDelta) >= RCLICK_THRESHOLD * RCLICK_THRESHOLD) {
             // Treated as a camera rotate - do not interact/attack.
+            if (core::agentDiagnostics())
+                LOG_INFO("Right-click release at (", rightClickReleasePos.x, ",", rightClickReleasePos.y,
+                     ") is a drag from (", rightClickPressPos_.x, ",", rightClickPressPos_.y, "): no interaction");
             return;
         }
         // A right-click puts an armed ground or unit spell down and does
@@ -2350,6 +2360,43 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
                     }
                     gameHandler.setTarget(closestGuid);
                     clickedUnit = closestGuid;
+                }
+                if (core::agentDiagnostics()) LOG_INFO("Right-click release at (", mousePos.x, ",", mousePos.y, ") picked 0x", std::hex, closestGuid, std::dec);
+                if (core::agentDiagnostics() && closestGuid == 0) {
+                    // Why nothing: each unit near the ray, whether its drawn triangles are hit, and what stands in front.
+                    auto& app = core::Application::getInstance();
+                    auto* spawner = app.getEntitySpawner();
+                    auto* characters = renderer->getCharacterRenderer();
+                    const glm::vec3 camPos = camera->getPosition();
+                    for (const auto& [guid, entity] : gameHandler.getEntityManager().getEntities()) {
+                        if (!entity || entity->getType() != game::ObjectType::UNIT || !spawner || !characters) continue;
+                        glm::vec3 center;
+                        float radius = 0.0f;
+                        if (!app.getRenderBoundsForGuid(guid, center, radius)) continue;
+                        float sphereT = 0.0f;
+                        if (!raySphereIntersect(ray, center, radius * 2.0f, sphereT)) continue;
+                        float hitT = 0.0f;
+                        const uint32_t drawn = spawner->drawnInstanceIdForGuid(guid);
+                        const bool mesh = characters->intersectInstance(drawn, ray.origin, ray.direction, hitT);
+                        const char* block = "";
+                        if (mesh) {
+                            const auto* wmo = renderer->getWMORenderer();
+                            const auto* m2 = renderer->getM2Renderer();
+                            const auto* terrain = renderer->getTerrainManager();
+                            if (wmo && wmo->raycastVisibleGeometry(ray.origin, ray.direction, hitT) < hitT) block = "wmo";
+                            else if (m2 && m2->raycastVisibleGeometry(ray.origin, ray.direction, hitT, 0) < hitT) block = "m2";
+                            else if (terrain && ui::terrainOccludesSceneRay(ray, hitT, [terrain](float x, float y) {
+                                         return terrain->isHoleAt(x, y) ? std::optional<float>{} : terrain->getHeightAt(x, y);
+                                     })) block = "terrain";
+                            else block = "none";
+                        }
+                        auto unit = std::static_pointer_cast<game::Unit>(entity);
+                        LOG_INFO("  near ray: unit 0x", std::hex, guid, std::dec, " health=", unit->getHealth(),
+                                 " dynFlags=", unit->getDynamicFlags(), " unitFlags=", unit->getUnitFlags(),
+                                 " instance=", drawn, " roomHidden=", characters->isInstanceRoomHidden(spawner->characterInstanceIdForGuid(guid)),
+                                 " meshHit=", mesh, " hitT=", hitT, " block=", block,
+                                 " boundsRadius=", radius, " cam=(", camPos.x, ",", camPos.y, ",", camPos.z, ")");
+                    }
                 }
             }
         }

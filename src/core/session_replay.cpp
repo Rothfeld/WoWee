@@ -206,6 +206,7 @@ void SessionReplay::openReplay(const std::string& path) {
         throw std::runtime_error("session replay: " + path + " marks frame " + std::to_string(windowFirstFrame_) +
                                  " as the window's first, and has no pose there");
     }
+    applyKeyframes();
     mode_ = Mode::Replay;
     LOG_INFO("Session replay of ", path, ": ", frames_.size(), " frames, window from frame ", windowFirstFrame_,
              ", account ", connectInfo_.account, ", expansion ", connectInfo_.expansion, ", build ", connectInfo_.build);
@@ -234,6 +235,73 @@ void SessionReplay::beginRecording(const ConnectInfo& info) {
     LOG_INFO("Session recording begins: account ", info.account, ", expansion ", info.expansion, ", build ", info.build);
 }
 
+void SessionReplay::applyKeyframes() {
+    // Where the state keyframes lie: (frame, packet) of each begin and end marker.
+    struct Mark {
+        size_t frame;
+        size_t packet;
+    };
+    std::vector<std::pair<Mark, Mark>> keyframes;
+    std::optional<Mark> open;
+    std::optional<size_t> entered;
+    for (size_t frame = 0; frame < frames_.size(); ++frame) {
+        if (frames_[frame].enterWorld && !entered) entered = frame;
+        const auto& packets = frames_[frame].serverPackets;
+        for (size_t packet = 0; packet < packets.size(); ++packet) {
+            if (packets[packet].opcode == kKeyframeBeginOpcode) {
+                // A begin inside a keyframe (a server fault) opens nothing new: the playing client left out
+                // everything from the first begin to the end marker, and so does the replay.
+                if (open) LOG_WARNING("Session replay: keyframe begin inside a keyframe, frame ", frame);
+                else open = Mark{frame, packet};
+            } else if (packets[packet].opcode == kKeyframeEndOpcode && open) {
+                keyframes.push_back({*open, Mark{frame, packet}});
+                open.reset();
+            }
+        }
+    }
+    // The last whole keyframe that ends before the window's first frame (frames_[windowFirstFrame_ - 1]) is where
+    // the replay starts; without a window, or without one before it, the replay starts at the connect.
+    std::optional<size_t> chosen;
+    if (windowFirstFrame_ > 0 && entered) {
+        for (size_t i = 0; i < keyframes.size(); ++i) {
+            if (keyframes[i].first.frame > *entered && keyframes[i].second.frame + 1 < windowFirstFrame_) chosen = i;
+        }
+    }
+    // Last to first, so that earlier packet positions stay valid while packets are taken out.
+    for (size_t i = keyframes.size(); i-- > 0;) {
+        const auto [begin, end] = keyframes[i];
+        if (chosen && i == *chosen) {
+            // Kept: what lies between the markers, and all that follows. Gone: the markers and what the keyframe's
+            // first frame brought before it, which belongs to the state the keyframe replaces.
+            auto& last = frames_[end.frame].serverPackets;
+            last.erase(last.begin() + static_cast<std::ptrdiff_t>(end.packet));
+            auto& first = frames_[begin.frame].serverPackets;
+            first.erase(first.begin(), first.begin() + static_cast<std::ptrdiff_t>(begin.packet) + 1);
+            skipFrom_ = *entered + 1;
+            skipTo_ = begin.frame;
+            continue;
+        }
+        // As the playing client did: the keyframe is left out, markers included.
+        for (size_t frame = end.frame + 1; frame-- > begin.frame;) {
+            auto& packets = frames_[frame].serverPackets;
+            const size_t from = frame == begin.frame ? begin.packet : 0;
+            const size_t to = frame == end.frame ? end.packet + 1 : packets.size();
+            packets.erase(packets.begin() + static_cast<std::ptrdiff_t>(from), packets.begin() + static_cast<std::ptrdiff_t>(to));
+        }
+    }
+    if (open) {
+        // A recording cut off inside a keyframe: its part is left out like a whole one.
+        for (size_t frame = frames_.size(); frame-- > open->frame;) {
+            auto& packets = frames_[frame].serverPackets;
+            packets.erase(packets.begin() + static_cast<std::ptrdiff_t>(frame == open->frame ? open->packet : 0), packets.end());
+        }
+    }
+    LOG_INFO("Session replay: ", keyframes.size(), " state keyframes in the recording",
+             chosen ? ", starting from the one at frame " + std::to_string(skipTo_ + 1) + " (frames " + std::to_string(skipFrom_ + 1) + ".." +
+                          std::to_string(skipTo_) + " left out)"
+                    : std::string(", starting from the connect"));
+}
+
 int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
     if (!started_) return liveDeltaNs;
     if (mode_ == Mode::Record) {
@@ -254,6 +322,8 @@ int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
         eventFrame_ = frameIndex_;
         return liveDeltaNs;
     }
+    // From the character's entry into the world straight to the state keyframe the replay starts from.
+    if (skipTo_ > skipFrom_ && frameIndex_ == skipFrom_) frameIndex_ = skipTo_;
     groupFirst_ = frameIndex_;
     eventFrame_ = frameIndex_;
     int64_t deltaNs = 0;

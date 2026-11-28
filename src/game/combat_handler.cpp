@@ -1,3 +1,4 @@
+#include "core/agent_link.hpp"
 #include "game/combat_handler.hpp"
 #include "game/combat_text_update.hpp"
 #include "game/spell_handler.hpp"
@@ -114,10 +115,12 @@ void CombatHandler::registerOpcodes(DispatchTable& table) {
         // Said every time: CMaNGOS sends it once per change of swing error,
         // and the original shows it even right after its own (startAutoAttack).
         autoAttackOutOfRange_ = true;
+        if (core::agentDiagnostics()) LOG_INFO("Own swing refused: not in range");
         owner_.errorGlobal("ERR_BADATTACKPOS");
         autoAttackRangeRepeat_ = kSwingRangeRepeatSeconds;
     };
     table[Opcode::SMSG_ATTACKSWING_BADFACING] = [this](network::Packet& /*packet*/) {
+        if (core::agentDiagnostics()) LOG_INFO("Own swing refused: bad facing");
         autoAttackOutOfRange_ = false;
         // Reported, not corrected. This used to turn the character to face the
         // target, which is not something the server may do to a player: the
@@ -993,6 +996,9 @@ void CombatHandler::handleAttackerStateUpdate(network::Packet& packet) {
     bool suppressedForRangedShot = false;
 
     if (isPlayerAttacker) {
+        // victimState: 0 unaffected (miss when hitInfo has 0x10), 1 hit, 2 dodge, 3 parry, 5 block, 6 evade, 7 immune.
+        if (core::agentDiagnostics()) LOG_INFO("Own swing on 0x", std::hex, data.targetGuid, " hitInfo=0x", data.hitInfo, std::dec,
+                 " victimState=", static_cast<int>(data.victimState), " damage=", data.totalDamage);
         autoAttackOutOfRange_ = false;
         lastMeleeSwingMs_ = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(

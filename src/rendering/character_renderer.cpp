@@ -6835,8 +6835,31 @@ bool CharacterRenderer::intersectInstance(uint32_t instanceId, const glm::vec3& 
         .sequenceIndex = instance.currentSequenceIndex,
         .sampleTimeMs = sampleTime,
         .globalTimeMs = instance.globalSequenceTime};
-    float nearest = pickUnitModel(model, state, localOrigin, localDirection,
-                                  std::numeric_limits<float>::infinity());
+    float nearest = std::numeric_limits<float>::infinity();
+    if (pickPoseCacheOn_) {
+        // pickUnitModel with the skinning kept between rays: same sphere
+        // test, same batches, same triangles.
+        const ModelPickSphere sphere = modelPickSphere(model, state.sequenceIndex);
+        const glm::vec3 oc = localOrigin - sphere.center;
+        const float a = glm::dot(localDirection, localDirection);
+        const float b = glm::dot(oc, localDirection);
+        const float c = glm::dot(oc, oc) - sphere.radius * sphere.radius;
+        const float disc = b * b - a * c;
+        if (a > 0.0f && disc >= 0.0f && (-b + std::sqrt(disc)) / a >= 0.0f) {
+            auto cached = pickPoseCache_.find(instanceId);
+            if (cached == pickPoseCache_.end())
+                cached = pickPoseCache_.emplace(instanceId, skinnedModelPositions(model, state.bones)).first;
+            for (const auto& batch : model.batches) {
+                if (!unitPickBatchDrawn(model, batch, state)) continue;
+                assert(batch.indexStart + batch.indexCount <= model.indices.size());
+                nearest = pickVisualTriangles(cached->second,
+                    std::span<const uint16_t>(model.indices).subspan(batch.indexStart, batch.indexCount),
+                    localOrigin, localDirection, nearest);
+            }
+        }
+    } else {
+        nearest = pickUnitModel(model, state, localOrigin, localDirection, nearest);
+    }
     for (const auto& weapon : instance.weaponAttachments) {
         float weaponHit = 0.0f;
         if (intersectInstance(weapon.weaponInstanceId, origin, direction, weaponHit))
@@ -6844,6 +6867,40 @@ bool CharacterRenderer::intersectInstance(uint32_t instanceId, const glm::vec3& 
     }
     if (!std::isfinite(nearest)) return false;
     distance = nearest;
+    return true;
+}
+
+bool CharacterRenderer::appendInstancePickTriangles(uint32_t instanceId, std::vector<glm::vec3>& out) const {
+    // Same model matrix, pose and drawn batches as intersectInstance.
+    const auto found = instances.find(instanceId);
+    if (found == instances.end()) return false;
+    const auto& instance = found->second;
+    const auto& model = models.at(instance.modelId).data;
+    const glm::mat4 world = instance.hasOverrideModelMatrix
+        ? instance.overrideModelMatrix : getModelMatrix(instance);
+    const float sampleTime = instance.currentSequenceIndex >= 0
+        ? animationSampleTime(instance.currentAnimationId,
+              model.sequences[instance.currentSequenceIndex], instance.animationTime, instance.playReversed)
+        : 0.0f;
+    const size_t boneCount = std::min(instance.boneMatrices.size(), model.bones.size());
+    const UnitPickState state{
+        .bones = std::span<const glm::mat4>(instance.boneMatrices.data(), boneCount),
+        .activeGeosets = &instance.activeGeosets,
+        .opacity = instance.opacity,
+        .sequenceIndex = instance.currentSequenceIndex,
+        .sampleTimeMs = sampleTime,
+        .globalTimeMs = instance.globalSequenceTime};
+    const std::vector<glm::vec3> positions = skinnedModelPositions(model, state.bones);
+    for (const auto& batch : model.batches) {
+        if (!unitPickBatchDrawn(model, batch, state)) continue;
+        assert(batch.indexStart + batch.indexCount <= model.indices.size());
+        for (uint32_t i = 0; i < batch.indexCount; ++i) {
+            out.emplace_back(world * glm::vec4(positions[model.indices[batch.indexStart + i]], 1.0f));
+        }
+    }
+    for (const auto& weapon : instance.weaponAttachments) {
+        appendInstancePickTriangles(weapon.weaponInstanceId, out);
+    }
     return true;
 }
 

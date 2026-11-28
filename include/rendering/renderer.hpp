@@ -20,6 +20,7 @@
 #include "rendering/sky_system.hpp"
 #include "rendering/unit_shadow.hpp"
 #include "core/screen_recorder.hpp"
+#include "core/agent_link.hpp"
 #include "pipeline/custom_zone_discovery.hpp"
 
 #include "pipeline/grass_biomes.hpp"
@@ -247,6 +248,10 @@ public:
 
     // Screenshot capture - copies swapchain image to PNG file
     bool captureScreenshot(const std::string& outputPath);
+
+    /// The agent link pictures of finished frames go to, when it asks for
+    /// them; null for none. Not owned.
+    void setAgentLink(core::AgentLink* link) { agentLink_ = link; }
 
     /// Start writing the screen, interface included, and what the client
     /// plays to a video file. False, with the reason in error, when it cannot.
@@ -712,6 +717,15 @@ private:
     /// The frame recorded with `frameSlot`, once the GPU has finished it.
     void collectRecordedFrame(uint32_t frameSlot);
     void recordScreenCapture();
+
+    // Pictures for the agent link: its own readback, at the size it asks for,
+    // tagged with the link's frame number.
+    core::AgentLink* agentLink_ = nullptr;
+    std::unique_ptr<ScreenCapture> agentCapture_;
+    uint32_t agentCaptureWidth_ = 0;
+    uint32_t agentCaptureHeight_ = 0;
+    void collectAgentFrame(uint32_t frameSlot);
+    void recordAgentFrame();
 
     // Screen-space sun shafts, built from the finished frame at the end of
     // endFrame and added in the overlay pass ahead of the interface.

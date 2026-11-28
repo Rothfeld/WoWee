@@ -23,7 +23,7 @@ namespace {
 /// Every id the grid offers for a query box.
 std::vector<uint32_t> query(const SpatialGrid& grid, const glm::vec3& lo,
                             const glm::vec3& hi) {
-    std::unordered_set<uint32_t> seen;
+    IdScratchSet seen;
     std::vector<uint32_t> out;
     gatherIds(grid, lo, hi, seen, [&](uint32_t id) { out.push_back(id); });
     std::sort(out.begin(), out.end());
@@ -110,7 +110,8 @@ TEST_CASE("the scratch set is cleared by the query, not by the caller",
     SpatialGrid grid;
     insertBounds(grid, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, 5);
 
-    std::unordered_set<uint32_t> seen{5, 6, 7};
+    IdScratchSet seen;
+    for (uint32_t id : {5u, 6u, 7u}) seen.insert(id);
     std::vector<uint32_t> out;
     gatherIds(grid, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, seen,
               [&](uint32_t id) { out.push_back(id); });

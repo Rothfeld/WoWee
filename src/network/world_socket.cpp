@@ -150,6 +150,7 @@ WorldSocket::~WorldSocket() {
 }
 
 bool WorldSocket::connect(const std::string& host, uint16_t port) {
+    inStateKeyframe_ = false;  // a connection lost inside a keyframe never saw its end marker
     LOG_INFO("Connecting to world server: ", host, ":", port);
 
     if (core::SessionReplay::instance().replaying()) {
@@ -966,8 +967,17 @@ void WorldSocket::dispatchQueuedPackets() {
     auto& replay = core::SessionReplay::instance();
     while (!localPackets.empty()) {
         // Recorded in the frame the game handler gets it, which is the frame a replay hands it out in.
-        replay.recordServerPacket(localPackets.front().getOpcode(), localPackets.front().getData());
-        packetCallback(localPackets.front());
+        const uint16_t opcode = localPackets.front().getOpcode();
+        replay.recordServerPacket(opcode, localPackets.front().getData());
+        // A state keyframe (core/session_replay.hpp) repeats what this client already has: recorded, not handled.
+        if (opcode == core::kKeyframeBeginOpcode) {
+            if (inStateKeyframe_) LOG_WARNING("State keyframe begins inside a state keyframe");
+            inStateKeyframe_ = true;
+        } else if (opcode == core::kKeyframeEndOpcode) {
+            inStateKeyframe_ = false;
+        } else if (!inStateKeyframe_) {
+            packetCallback(localPackets.front());
+        }
         localPackets.pop_front();
     }
 }

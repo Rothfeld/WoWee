@@ -71,7 +71,7 @@ constexpr float kWallMaxAbsNormalZ = 0.65f;
 // Thread-local scratch buffers for collision queries (allows concurrent getFloorHeight/checkWallCollision calls)
 static thread_local std::vector<size_t> tl_candidateScratch;
 static thread_local std::vector<uint32_t> tl_triScratch;
-static thread_local std::unordered_set<uint32_t> tl_candidateIdScratch;
+static thread_local IdScratchSet tl_candidateIdScratch;
 
 static void transformAABB(const glm::mat4& modelMatrix,
                           const glm::vec3& localMin,

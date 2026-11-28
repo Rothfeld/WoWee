@@ -66,6 +66,15 @@
 
 namespace wowee::core {
 
+/// State keyframes. A server built for it (CMaNGOS agent realm, `Player::SendStateKeyframe`, switched on with
+/// MANGOS_KEYFRAME_SECONDS) sends, every so often, what a client logging in at that moment would be sent, between
+/// these two opcodes, which no expansion uses. A client that is playing leaves out what lies between them (it has
+/// that state); the recorder keeps it. A replay of a saved window then begins at the last keyframe before the
+/// window with a blank client - the connect and character choice, then the keyframe in place of the original login,
+/// then the stream from there - instead of running the whole session up to the window.
+inline constexpr uint16_t kKeyframeBeginOpcode = 0x4F0;
+inline constexpr uint16_t kKeyframeEndOpcode = 0x4F1;
+
 class SessionReplay {
 public:
     enum class Mode { Off, Record, Replay };
@@ -216,6 +225,7 @@ private:
     };
 
     void write(Tag tag, const std::vector<uint8_t>& payload);
+    void applyKeyframes();
 
     Mode mode_ = Mode::Off;
     bool started_ = false;
@@ -235,6 +245,10 @@ private:
     // Replay.
     std::vector<Frame> frames_;
     uint64_t windowFirstFrame_ = 0;
+    // A replay that starts from a state keyframe leaves out frames_[skipFrom_ .. skipTo_): everything between the
+    // character's entry into the world and the keyframe (see applyKeyframes).
+    size_t skipFrom_ = 0;
+    size_t skipTo_ = 0;
     bool windowPoseTaken_ = false;
     bool holding_ = false;
     size_t groupFirst_ = 0;          // frames_[groupFirst_ .. frameIndex_) are the frame in progress

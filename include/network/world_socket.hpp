@@ -97,6 +97,7 @@ private:
     void tryParsePackets(bool peerClosed = false);
     void pumpNetworkIO();
     void dispatchQueuedPackets();
+    bool inStateKeyframe_ = false;  // between the two keyframe markers of a server built for session replays
     void asyncPumpLoop();
     void startAsyncPump();
     void stopAsyncPump();

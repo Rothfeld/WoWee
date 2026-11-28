@@ -1,3 +1,4 @@
+#include "core/agent_link.hpp"
 #include "game/spell_handler.hpp"
 #include "game/spell_chain_targets.hpp"
 #include "game/cast_result_text.hpp"
@@ -3801,6 +3802,7 @@ void SpellHandler::handleCastFailed(network::Packet& packet) {
                                     : CastFailedParser::parse(packet, data);
     if (!ok) return;
     clearPendingCast();
+    if (core::agentDiagnostics()) LOG_INFO("Own cast failed: spell=", data.spellId, " result=", static_cast<int>(data.result));
 
     if (spellclass::isFishingCast(data.spellId)) {
         const auto& movement = owner_.movementInfoRef();
@@ -7039,6 +7041,8 @@ void SpellHandler::handleSpellLogMiss(network::Packet& packet) {
         const bool emitUnitCombat = (ct != CombatTextEntry::IMMUNE);
         const bool petCaster = owner_.getPetGuid() != 0 && casterGuid == owner_.getPetGuid();
         if (casterGuid == owner_.getPlayerGuid() || petCaster) {
+            // missInfo: 1 miss, 2 resist, 3 dodge, 4 parry, 5 block, 6 evade, 7 immune.
+            if (!petCaster && core::agentDiagnostics()) LOG_INFO("Own spell ", spellId, " missed 0x", std::hex, victimGuid, std::dec, " missInfo=", static_cast<int>(miss.missInfo));
             // We (or our pet) cast a spell and it missed the target
             owner_.addCombatText(ct, 0, spellId, !petCaster, 0, casterGuid, victimGuid, schoolMask, false, emitUnitCombat);
         } else if (victimGuid == owner_.getPlayerGuid()) {

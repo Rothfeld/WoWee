@@ -1583,6 +1583,8 @@ void Application::run() {
         LOG_WARNING("Draw schedule: one tick in ", drawSchedule_.every(),
                     " is drawn while in the world (WOWEE_DRAW_EVERY)");
     }
+    agentLink_ = AgentLink::fromEnvironment();
+    if (renderer) renderer->setAgentLink(agentLink_.get());
 
     frameProfileEnabled_ = core::envFlagEnabled("WOWEE_FRAME_PROFILE", false);
     core::frameStageNotes().detailEnabled = frameProfileEnabled_;
@@ -1710,8 +1712,13 @@ void Application::run() {
         //
         // A replay has its own pace: the recorded length of each tick in its
         // window, none before it (see the end of this loop). This client's
-        // caps would stretch both.
-        if (window && !(sessionReplay.replaying() && sessionReplay.started())) {
+        // caps would stretch both. A stepped tick has the pace of whoever steps it.
+        if (agentLink_) agentLink_->beginFrame();
+        const uint32_t agentStepMs = (agentLink_ && agentLink_->stepMode()) ? agentLink_->waitForStepMs() : 0U;
+        // A stepped tick draws its picture when the step command asks for one (core/draw_schedule.hpp).
+        if (agentStepMs > 0U) drawSchedule_.request(agentLink_->stepShouldRender());
+
+        if (window && agentStepMs == 0U && !(sessionReplay.replaying() && sessionReplay.started())) {
             SDL_Window* sdlWindow = window->getSDLWindow();
             const bool minimised =
                 sdlWindow && (SDL_GetWindowFlags(sdlWindow) & SDL_WINDOW_MINIMIZED) != 0;
@@ -1742,15 +1749,21 @@ void Application::run() {
         // where the frame began.
         // A replay runs on the recorded deltas; a recording keeps the one this frame runs on.
         const std::int64_t pacedNs = pacer.tickNs();
-        const std::int64_t deltaNs = sessionReplay.beginFrame(pacedNs);
+        const std::int64_t deltaNs = sessionReplay.beginFrame(
+            agentStepMs > 0U ? static_cast<std::int64_t>(agentStepMs) * 1'000'000LL : pacedNs);
         // Movement integrates in bounded collision substeps. Preserve elapsed
         // time here so low rendering rates do not slow movement relative to
         // the server clock.
-        const float deltaTime = FramePacer::toSeconds(deltaNs, std::numeric_limits<float>::max());
+        const float deltaTime = agentStepMs > 0U && !sessionReplay.replaying()
+            ? static_cast<float>(agentStepMs) * 0.001f
+            : FramePacer::toSeconds(deltaNs, std::numeric_limits<float>::max());
         // The instant this frame's physics integrates up to; movement packets
         // are stamped with it (MovementHandler::beginFrame).
         if (gameHandler && gameHandler->getMovementHandler()) {
-            gameHandler->getMovementHandler()->beginFrame();
+            auto* mh = gameHandler->getMovementHandler();
+            mh->setStepClockMode(agentStepMs > 0U);
+            if (agentStepMs > 0U) mh->advanceStepClockMs(agentStepMs);
+            mh->beginFrame();
         }
 
         if (renderer && renderer->getCameraController() && ImGui::GetIO().WantCaptureMouse) {
@@ -1806,6 +1819,7 @@ void Application::run() {
             return true;
         };
         while (pollEvent(&event)) {
+            if (agentLink_) agentLink_->noteEvent(event);
             if (core::envFlagEnabled("WOWEE_INPUT_TRACE") &&
                 (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_MOTION)) {
                 float mx = 0, my = 0;
@@ -2301,6 +2315,7 @@ void Application::run() {
             }
         }
         sessionReplay.syncInputState();
+        if (agentLink_) serviceAgentLink(deltaTime);
 
         if (window->shouldClose()) {
             break;
@@ -2482,7 +2497,7 @@ void Application::run() {
             // As long as the recorded frame took, so that what the client times by the wall clock runs as it did.
             lap("loop/after render");
             std::this_thread::sleep_until(frameStart + std::chrono::nanoseconds(deltaNs));
-        } else {
+        } else if (!(agentLink_ && agentLink_->stepMode())) {
             const auto targetFrame = window->isVsyncEnabled()
                 ? std::chrono::microseconds(16667)
                 : std::chrono::microseconds(4167);
@@ -2686,6 +2701,7 @@ void Application::shutdown() {
     // before VkContext::shutdown() calls vmaDestroyAllocator().
     LOG_DEBUG("Shutting down renderer...");
     if (renderer) {
+        renderer->setAgentLink(nullptr);
         renderer->shutdown();
     }
     LOG_DEBUG("Renderer shutdown complete, resetting...");
@@ -3773,9 +3789,14 @@ void Application::applyServerMovementState(float deltaTime) {
         auto* movement = gameHandler->getMovementHandler();
         const bool splineJustLanded =
             movement && movement->consumePlayerServerSplineLanding(landedSplineFlags);
+        // An unreleased corpse is server controlled only to lock its input and facing: the
+        // server moves it by teleport (a summon, a GM, the agent episode reset), which sets
+        // the movement position and not the entity's. Taking the entity's position here put
+        // the character back on the spot it died on after such a teleport.
+        const bool deadCorpse = gameHandler->isPlayerDead() && !gameHandler->isPlayerGhost();
         const bool serverDrivenNow =
             (renderer->getCameraController() &&
-             renderer->getCameraController()->isServerControlled()) ||
+             renderer->getCameraController()->isServerControlled() && !deadCorpse) ||
             splineJustLanded;
         if (serverDrivenNow) {
             if (auto self = gameHandler->getEntityManager().getEntity(gameHandler->getPlayerGuid())) {
