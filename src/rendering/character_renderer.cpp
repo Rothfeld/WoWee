@@ -49,6 +49,7 @@
 #include "rendering/normal_map.hpp"
 #include "rendering/m2_track_sampler.hpp"
 #include "rendering/animation/sequence_variation.hpp"
+#include "rendering/animation/sample_time.hpp"
 #include "rendering/animation/animation_ids.hpp"
 #include "rendering/animation/freeze_anim_policy.hpp"
 #include "rendering/spell_launch_origin.hpp"
@@ -97,20 +98,13 @@ constexpr int32_t kKeyBoneHead = 6;      // M2 key bone of the head
 
 namespace {
 
-// AnimationData.dbc declares LootHold (188) and LootUp (189) as aliases
-// of Loot (50) with flags 0x20 (hold end) and 0x10 (reverse). TBC player
-// models ship only sequence 50. Native 188/189 sequences take precedence.
-// A stand-in with playable lookup flag 1 (playable_animation.hpp) runs
-// backwards: Walk for a model without Walkbackwards.
+// Held and reversed animations (LootHold, LootUp, backwards stand-ins):
+// rendering/animation/sample_time.hpp. Native 188/189 sequences take
+// precedence over the Loot (50) alias.
 float animationSampleTime(uint32_t requestedId, const pipeline::M2Sequence& sequence,
                           float elapsed, bool reversed) {
-    if (reversed) return std::max(0.0f, static_cast<float>(sequence.duration) - elapsed);
-    if (sequence.id == anim::LOOT) {
-        if (requestedId == anim::LOOT_HOLD) return static_cast<float>(sequence.duration);
-        if (requestedId == anim::LOOT_UP)
-            return std::max(0.0f, static_cast<float>(sequence.duration) - elapsed);
-    }
-    return elapsed;
+    return rendering::animationSampleTime(requestedId, sequence.id,
+                                          static_cast<float>(sequence.duration), elapsed, reversed);
 }
 
 size_t approxTextureBytesWithMips(int w, int h) {
@@ -2341,7 +2335,9 @@ void CharacterRenderer::playAnimation(uint32_t instanceId, uint32_t animationId,
                     instance.upperBodyBlendTime = instance.upperBodyAnimationTime;
                 } else if (instance.currentSequenceIndex >= 0) {
                     instance.upperBodyBlendSequence = instance.currentSequenceIndex;
-                    instance.upperBodyBlendTime = instance.animationTime;
+                    instance.upperBodyBlendTime = animationSampleTime(
+                        instance.currentAnimationId, model.sequences[instance.currentSequenceIndex],
+                        instance.animationTime, instance.playReversed);
                 }
                 instance.upperBodyBlendElapsed = 0.0f;
                 instance.upperBodyBlendDuration = static_cast<float>(model.sequences[seqIdx].blendTime);
@@ -2614,11 +2610,22 @@ void CharacterRenderer::playAnimation(uint32_t instanceId, uint32_t animationId,
              static_cast<size_t>(instance.currentSequenceIndex) < model.sequences.size())
                 ? static_cast<float>(model.sequences[instance.currentSequenceIndex].blendTime)
                 : 0.0f;
+        // The outgoing pose is the one shown: LootHold's held end, LootUp's
+        // and a backwards stand-in's mirrored clock (sample_time.hpp).
+        const bool previousSequenceValid = previousSequence >= 0 &&
+            static_cast<size_t>(previousSequence) < model.sequences.size();
+        const float previousShownTime = previousSequenceValid
+            ? animationSampleTime(previousId, model.sequences[previousSequence], previousTime, previousReversed)
+            : previousTime;
+        const float previousShownRate = previousSequenceValid
+            ? animationSampleRate(previousId, model.sequences[previousSequence].id, previousReversed,
+                                  instance.playbackRate)
+            : instance.playbackRate;
         const AnimationBlendTransition blend = resolveAnimationBlendTransition({
             .previousSequenceIndex = previousSequence,
             .previousAnimId = previousId,
-            .previousTime = previousTime,
-            .previousPlaybackRate = instance.playbackRate,
+            .previousTime = previousShownTime,
+            .previousPlaybackRate = previousShownRate,
             .previousLoop = previousLoop,
             .previousBlendSequenceIndex = previousBlendSequence,
             .previousBlendAnimId = previousBlendAnimId,
@@ -2636,7 +2643,10 @@ void CharacterRenderer::playAnimation(uint32_t instanceId, uint32_t animationId,
         if (blend.resumePreviousBlendPose && previousBlendSequence >= 0 &&
             static_cast<size_t>(previousBlendSequence) < model.sequences.size()) {
             instance.currentSequenceIndex = previousBlendSequence;
-            instance.animationTime = previousBlendTime;
+            // The blend source holds a shown time; a backwards stand-in's clock mirrors it.
+            const float duration = static_cast<float>(model.sequences[previousBlendSequence].duration);
+            instance.animationTime = instance.playReversed
+                ? std::max(0.0f, duration - previousBlendTime) : previousBlendTime;
         }
         instance.blendSequenceIndex = blend.blendSequenceIndex;
         instance.blendAnimationTime = blend.blendAnimationTime;
@@ -3139,13 +3149,11 @@ void CharacterRenderer::update(float deltaTime, const glm::vec3& cameraPos,
             if (inst.blendSequenceIndex >= 0) {
                 inst.blendElapsed += deltaTime * 1000.0f;
                 const auto& outgoing = inst.cachedModel->data.sequences[inst.blendSequenceIndex];
-                inst.blendAnimationTime += deltaTime * 1000.0f * inst.blendPlaybackRate;
-                if (outgoing.duration > 0) {
-                    const float duration = static_cast<float>(outgoing.duration);
-                    inst.blendAnimationTime = inst.blendAnimationLoop
-                        ? std::fmod(inst.blendAnimationTime, duration)
-                        : std::min(inst.blendAnimationTime, duration);
-                }
+                // Source time is the shown sequence time; its rate is signed
+                // (0 held, negative backwards): sample_time.hpp.
+                inst.blendAnimationTime = advanceBlendSourceTime(
+                    inst.blendAnimationTime, inst.blendPlaybackRate, deltaTime * 1000.0f,
+                    static_cast<float>(outgoing.duration), inst.blendAnimationLoop);
                 if (inst.blendElapsed >= inst.blendDuration) inst.blendSequenceIndex = -1;
             }
             if (seq.duration > 0 && inst.animationTime >= static_cast<float>(seq.duration)) {
@@ -3986,7 +3994,9 @@ void CharacterRenderer::setUpperBodyAnimation(uint32_t instanceId, uint32_t anim
         // Just cleared (above): keep fading from that pose.
     } else if (instance.currentSequenceIndex >= 0) {
         instance.upperBodyBlendSequence = instance.currentSequenceIndex;
-        instance.upperBodyBlendTime = instance.animationTime;
+        instance.upperBodyBlendTime = animationSampleTime(
+            instance.currentAnimationId, model.sequences[instance.currentSequenceIndex],
+            instance.animationTime, instance.playReversed);
     }
     instance.upperBodyBlendElapsed = 0.0f;
     instance.upperBodyBlendDuration = static_cast<float>(sequence->blendTime);

@@ -4,6 +4,7 @@
 #include "rendering/animation/locomotion_fsm.hpp"
 #include "rendering/animation/animation_ids.hpp"
 #include "rendering/animation/creature_locomotion.hpp"
+#include "rendering/animation/sample_time.hpp"
 
 using namespace wowee::rendering;
 namespace anim = wowee::rendering::anim;
@@ -949,4 +950,110 @@ TEST_CASE("SpellVisualKit one-shot preserves hovering or combat idle return anim
 
     // Frozen pose returns 0 (STAND).
     CHECK(resolveOneShotResumeAnimation(false, true, anim::DEAD, anim::HOVER) == 0);
+}
+
+// Herb gathering on a Blood Elf Male (BloodElfMale.m2: Loot 50 is sequence
+// 133, 500 ms, blend 150 ms; no 188/189 sequences). FSM order from
+// _experiments/20261127T230712Z.herb_kneel_standup_anim/wowee_client_snapshot.log:
+// Loot -> LootHold (loop) -> LootUp (released at clock 272.241 ms of the
+// looping hold) -> Stand (LootUp clock at 500 ms).
+TEST_CASE("Loot alias cross-fades start from the pose that was shown", "[locomotion][blend][loot]") {
+    using wowee::rendering::AnimationBlendTransitionInput;
+    using wowee::rendering::advanceBlendSourceTime;
+    using wowee::rendering::animationSampleRate;
+    using wowee::rendering::animationSampleTime;
+    using wowee::rendering::resolveAnimationBlendTransition;
+    constexpr int kLootSeq = 133;
+    constexpr int kStandSeq = 50;
+    constexpr float kLootMs = 500.0f;
+
+    // Shown time per animation playing sequence 50.
+    CHECK(animationSampleTime(anim::LOOT, anim::LOOT, kLootMs, 250.0f, false) == Catch::Approx(250.0f));
+    CHECK(animationSampleTime(anim::LOOT_HOLD, anim::LOOT, kLootMs, 272.241f, false) == Catch::Approx(kLootMs));
+    CHECK(animationSampleTime(anim::LOOT_UP, anim::LOOT, kLootMs, 0.0f, false) == Catch::Approx(kLootMs));
+    CHECK(animationSampleTime(anim::LOOT_UP, anim::LOOT, kLootMs, kLootMs, false) == Catch::Approx(0.0f));
+    // Native sequences 188/189 play as authored.
+    CHECK(animationSampleTime(anim::LOOT_UP, anim::LOOT_UP, kLootMs, 100.0f, false) == Catch::Approx(100.0f));
+    // A backwards stand-in (Walkbackwards -> Walk, 1000 ms) mirrors its clock.
+    CHECK(animationSampleTime(anim::WALK_BACKWARDS, anim::WALK, 1000.0f, 300.0f, true) == Catch::Approx(700.0f));
+
+    CHECK(animationSampleRate(anim::LOOT_HOLD, anim::LOOT, false, 1.0f) == Catch::Approx(0.0f));
+    CHECK(animationSampleRate(anim::LOOT_UP, anim::LOOT, false, 1.0f) == Catch::Approx(-1.0f));
+    CHECK(animationSampleRate(anim::LOOT, anim::LOOT, false, 1.0f) == Catch::Approx(1.0f));
+    CHECK(animationSampleRate(anim::WALK_BACKWARDS, anim::WALK, true, 1.25f) == Catch::Approx(-1.25f));
+
+    // LootHold -> LootUp: the outgoing pose is fully knelt and stays there,
+    // whatever the looping hold's clock read (was sequence 50 at 272 ms,
+    // half risen, drifting with the clock).
+    {
+        AnimationBlendTransitionInput in;
+        in.previousSequenceIndex = kLootSeq;
+        in.previousAnimId = anim::LOOT_HOLD;
+        in.previousTime = animationSampleTime(anim::LOOT_HOLD, anim::LOOT, kLootMs, 272.241f, false);
+        in.previousPlaybackRate = animationSampleRate(anim::LOOT_HOLD, anim::LOOT, false, 1.0f);
+        in.previousLoop = true;
+        in.newSequenceIndex = kLootSeq;
+        in.newAnimId = anim::LOOT_UP;
+        in.newBlendDuration = 150.0f;
+        in.newLoop = false;
+        const auto out = resolveAnimationBlendTransition(in);
+        REQUIRE(out.blendSequenceIndex == kLootSeq);
+        CHECK(out.blendAnimationTime == Catch::Approx(kLootMs));
+        float t = out.blendAnimationTime;
+        for (int frame = 0; frame < 9; ++frame)
+            t = advanceBlendSourceTime(t, out.blendPlaybackRate, 16.7f, kLootMs, out.blendAnimationLoop);
+        CHECK(t == Catch::Approx(kLootMs));
+    }
+
+    // LootUp finished -> Stand: the outgoing pose is upright (sequence 50 at
+    // 0 ms). From the clock (500 ms) it was fully knelt, and Stand's blend
+    // knelt the character a second time after it had stood up.
+    {
+        AnimationBlendTransitionInput in;
+        in.previousSequenceIndex = kLootSeq;
+        in.previousAnimId = anim::LOOT_UP;
+        in.previousTime = animationSampleTime(anim::LOOT_UP, anim::LOOT, kLootMs, kLootMs, false);
+        in.previousPlaybackRate = animationSampleRate(anim::LOOT_UP, anim::LOOT, false, 1.0f);
+        in.previousLoop = false;
+        in.newSequenceIndex = kStandSeq;
+        in.newAnimId = anim::STAND;
+        in.newBlendDuration = 150.0f;
+        in.newLoop = true;
+        const auto out = resolveAnimationBlendTransition(in);
+        REQUIRE(out.blendSequenceIndex == kLootSeq);
+        CHECK(out.blendAnimationTime == Catch::Approx(0.0f));
+        CHECK_FALSE(out.blendAnimationLoop);
+        // Running further backwards stays on the upright first frame.
+        const float t = advanceBlendSourceTime(out.blendAnimationTime, out.blendPlaybackRate, 100.0f,
+                                               kLootMs, out.blendAnimationLoop);
+        CHECK(t == Catch::Approx(0.0f));
+    }
+
+    // LootUp interrupted halfway (clock 200 ms, shown 300 ms) by a run: the
+    // source keeps rising while it fades out.
+    {
+        AnimationBlendTransitionInput in;
+        in.previousSequenceIndex = kLootSeq;
+        in.previousAnimId = anim::LOOT_UP;
+        in.previousTime = animationSampleTime(anim::LOOT_UP, anim::LOOT, kLootMs, 200.0f, false);
+        in.previousPlaybackRate = animationSampleRate(anim::LOOT_UP, anim::LOOT, false, 1.0f);
+        in.previousLoop = false;
+        in.newSequenceIndex = 53;
+        in.newAnimId = anim::RUN;
+        in.newBlendDuration = 150.0f;
+        in.newLoop = true;
+        const auto out = resolveAnimationBlendTransition(in);
+        CHECK(out.blendAnimationTime == Catch::Approx(300.0f));
+        CHECK(advanceBlendSourceTime(out.blendAnimationTime, out.blendPlaybackRate, 50.0f, kLootMs,
+                                     out.blendAnimationLoop) == Catch::Approx(250.0f));
+    }
+}
+
+TEST_CASE("Blend source time wraps a loop and holds a one-shot in either direction", "[locomotion][blend]") {
+    using wowee::rendering::advanceBlendSourceTime;
+    CHECK(advanceBlendSourceTime(900.0f, 1.0f, 200.0f, 1000.0f, true) == Catch::Approx(100.0f));
+    CHECK(advanceBlendSourceTime(100.0f, -1.0f, 200.0f, 1000.0f, true) == Catch::Approx(900.0f));
+    CHECK(advanceBlendSourceTime(900.0f, 1.0f, 200.0f, 1000.0f, false) == Catch::Approx(1000.0f));
+    CHECK(advanceBlendSourceTime(100.0f, -1.0f, 200.0f, 1000.0f, false) == Catch::Approx(0.0f));
+    CHECK(advanceBlendSourceTime(400.0f, 0.0f, 200.0f, 1000.0f, true) == Catch::Approx(400.0f));
 }
