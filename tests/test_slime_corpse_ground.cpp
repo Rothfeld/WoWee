@@ -91,3 +91,39 @@ TEST_CASE("Corpse ground alignment lifts wide puddle out of concave terrain holl
     const auto deadDome = creatureGroundAlignment(slime, 1.5f, pos, 0.0f, dome, true);
     REQUIRE(deadDome.zLift == 0.0f);
 }
+
+TEST_CASE("Mount ground alignment uses vertexBox wheelbase, rejects step outliers, and clamps slope",
+          "[mount][ground_alignment]") {
+    wowee::pipeline::M2Model bear;
+    bear.globalFlags = 0x3u; // BearMount.m2: TiltX | TiltY
+    bear.boundMin = glm::vec3(-0.306f, -0.306f, 0.0f);
+    bear.boundMax = glm::vec3(0.306f, 0.306f, 2.031f);
+    bear.vertexBoxMin = glm::vec3(-1.866f, -1.697f, 0.0f);
+    bear.vertexBoxMax = glm::vec3(1.913f, 3.689f, 3.536f);
+
+    const glm::vec3 pos(100.0f, 100.0f, 20.0f);
+
+    // 1) Smooth 20-deg planar slope tilts accurately.
+    const float slope = std::tan(glm::radians(20.0f));
+    const auto smooth = creatureGroundAlignment(bear, 1.35f, pos, 0.0f,
+        [&](const glm::vec3& p) -> std::optional<float> {
+            return 20.0f + slope * (p.x - 100.0f);
+        }, false);
+    CHECK(smooth.rotation.y == Catch::Approx(-glm::radians(20.0f)).margin(1e-4f));
+    CHECK(smooth.rotation.x == Catch::Approx(0.0f).margin(1e-4f));
+
+    // 2) Adjacent WMO/fence/curb +2.5 yd outlier on front sample is rejected (stays level, never flips 80 deg).
+    const auto outlier = creatureGroundAlignment(bear, 1.35f, pos, 0.0f,
+        [&](const glm::vec3& p) -> std::optional<float> {
+            return (p.x > 100.0f) ? 22.5f : 20.0f;
+        }, false);
+    CHECK(outlier.rotation.y == Catch::Approx(0.0f).margin(1e-5f));
+
+    // 3) Steep 65-deg cliff within outlier threshold still clamps to <= 50 deg.
+    const float steep = std::tan(glm::radians(65.0f));
+    const auto clamped = creatureGroundAlignment(bear, 1.35f, pos, 0.0f,
+        [&](const glm::vec3& p) -> std::optional<float> {
+            return 20.0f + std::clamp(steep * (p.x - 100.0f), -1.8f, 1.8f);
+        }, false);
+    CHECK(std::abs(clamped.rotation.y) <= glm::radians(50.0f) + 1e-4f);
+}

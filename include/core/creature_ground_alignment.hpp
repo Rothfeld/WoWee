@@ -35,23 +35,44 @@ CreatureGroundAlignment creatureGroundAlignment(const pipeline::M2Model& model, 
     const glm::vec3 forward(std::cos(yaw), std::sin(yaw), 0.0f);
     const glm::vec3 left(-forward.y, forward.x, 0.0f);
 
+    constexpr float kMaxGroundTiltRad = 0.87266463f; // 50 degrees (max walkable slope)
+
     glm::vec3 halfSpan = (model.boundMax - model.boundMin) * (0.25f * scale);
-    if (corpse) {
-        const glm::vec3 vMin = glm::min(model.vertexBoxMin, model.vertexBoxMax);
-        const glm::vec3 vMax = glm::max(model.vertexBoxMin, model.vertexBoxMax);
-        const glm::vec3 vertexHalf = glm::clamp((vMax - vMin) * (0.25f * scale),
-                                                glm::vec3(0.0f), glm::vec3(2.0f));
-        halfSpan.x = std::max(halfSpan.x, vertexHalf.x);
-        halfSpan.y = std::max(halfSpan.y, vertexHalf.y);
+    const glm::vec3 vMin = glm::min(model.vertexBoxMin, model.vertexBoxMax);
+    const glm::vec3 vMax = glm::max(model.vertexBoxMin, model.vertexBoxMax);
+    const glm::vec3 vExtent = vMax - vMin;
+    if (vExtent.x > 0.0f || vExtent.y > 0.0f) {
+        if (corpse) {
+            const glm::vec3 vertexHalf = glm::clamp(vExtent * (0.25f * scale),
+                                                    glm::vec3(0.0f), glm::vec3(2.0f));
+            halfSpan.x = std::max(halfSpan.x, vertexHalf.x);
+            halfSpan.y = std::max(halfSpan.y, vertexHalf.y);
+        } else {
+            // Door-clearance collision boxes (e.g. BearMount.m2 [-0.306, +0.306]) are
+            // far narrower than the mount's actual wheelbase. Clamp to the vertex box
+            // up to 1.0 * scale so small curbs/seams do not amplify into extreme tilt.
+            const glm::vec3 vertexHalf = glm::clamp(vExtent * (0.25f * scale),
+                                                    glm::vec3(0.0f), glm::vec3(1.0f * scale));
+            halfSpan.x = std::max(halfSpan.x, vertexHalf.x);
+            halfSpan.y = std::max(halfSpan.y, vertexHalf.y);
+        }
     }
+
+    auto validSample = [&](const std::optional<float>& h, float span) -> bool {
+        if (!h || !std::isfinite(*h)) return false;
+        const float maxDelta = std::max(0.75f, span * 1.5f);
+        return std::abs(*h - position.z) <= maxDelta;
+    };
 
     float chordSum = 0.0f;
     int chordCount = 0;
     if ((corpse || (model.globalFlags & 0x1u)) && halfSpan.x > 0.0f) {
         const auto front = sampleFloor(position + forward * halfSpan.x);
         const auto back = sampleFloor(position - forward * halfSpan.x);
-        if (front && back) {
-            out.rotation.y = -std::atan2(*front - *back, 2.0f * halfSpan.x);
+        if (validSample(front, halfSpan.x) && validSample(back, halfSpan.x)) {
+            out.rotation.y = std::clamp(
+                -std::atan2(*front - *back, 2.0f * halfSpan.x),
+                -kMaxGroundTiltRad, kMaxGroundTiltRad);
             chordSum += 0.5f * (*front + *back);
             ++chordCount;
         }
@@ -59,8 +80,10 @@ CreatureGroundAlignment creatureGroundAlignment(const pipeline::M2Model& model, 
     if ((corpse || (model.globalFlags & 0x2u)) && halfSpan.y > 0.0f) {
         const auto leftHeight = sampleFloor(position + left * halfSpan.y);
         const auto rightHeight = sampleFloor(position - left * halfSpan.y);
-        if (leftHeight && rightHeight) {
-            out.rotation.x = std::atan2(*leftHeight - *rightHeight, 2.0f * halfSpan.y);
+        if (validSample(leftHeight, halfSpan.y) && validSample(rightHeight, halfSpan.y)) {
+            out.rotation.x = std::clamp(
+                std::atan2(*leftHeight - *rightHeight, 2.0f * halfSpan.y),
+                -kMaxGroundTiltRad, kMaxGroundTiltRad);
             chordSum += 0.5f * (*leftHeight + *rightHeight);
             ++chordCount;
         }

@@ -275,6 +275,8 @@ private:
     float mountHeightOffset_ = 0.0f;
     float mountPitch_ = 0.0f;
     float mountRoll_ = 0.0f;       // External roll for taxi flights (lean roll computed by MountFSM)
+    float mountGroundPitch_ = 0.0f;
+    float mountGroundRoll_ = 0.0f;
     bool taxiFlight_ = false;
     bool m2TransportRiding_ = false;
     // On the ground (and swimming) the mount model plays the player's own

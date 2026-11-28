@@ -964,6 +964,8 @@ void AnimationController::setMounted(uint32_t mountInstId, uint32_t mountDisplay
     const glm::vec3 initialMountRot = taxiFlight_
         ? MountFSM::flightInstanceRotation(mountPitch_, mountRoll_, mountYawRad)
         : computeGroundedMountRotation(mountYawRad);
+    mountGroundRoll_ = taxiFlight_ ? 0.0f : initialMountRot.x;
+    mountGroundPitch_ = taxiFlight_ ? 0.0f : initialMountRot.y;
     applyRiderSeatAnimation();
     applyMountPositioning(0.0f, initialMountRot);
 
@@ -979,6 +981,8 @@ void AnimationController::clearMount() {
     mountHeightOffset_ = 0.0f;
     mountPitch_ = 0.0f;
     mountRoll_ = 0.0f;
+    mountGroundPitch_ = 0.0f;
+    mountGroundRoll_ = 0.0f;
     lastPlayerAnimRequest_ = UINT32_MAX;
     if (auto* characterRenderer = renderer_->getCharacterRenderer();
         characterRenderer && characterRenderer->hasInstance(renderer_->getCharacterInstanceId())) {
@@ -1049,8 +1053,10 @@ glm::vec3 AnimationController::computeGroundedMountRotation(float mountYawRad) c
     auto* cameraController = renderer_->getCameraController();
     if (!characterRenderer || !cameraController) return level;
     if (!characterRenderer->hasInstance(mountInstanceId_)) return level;
-    if (cameraController->isFlightAirborne() || cameraController->isSwimming() ||
-        !cameraController->isGrounded()) {
+    const bool animGrounded = effectiveAnimationGrounded(
+        cameraController->isGrounded(), cameraController->isJumping(),
+        cameraController->getAirborneSeconds(), false);
+    if (cameraController->isFlightAirborne() || cameraController->isSwimming() || !animGrounded) {
         return level;
     }
 
@@ -1063,19 +1069,24 @@ glm::vec3 AnimationController::computeGroundedMountRotation(float mountYawRad) c
     auto* wmo = renderer_->getWMORenderer();
     auto* m2 = renderer_->getM2Renderer();
 
+    // When the mount's feet sit on bare terrain, sample terrain height directly
+    // so adjacent WMO/M2 walls, fences, or curbs never inject +2 yd step outliers.
+    const std::optional<float> terrainCenter = terrain ? terrain->getHeightAt(pos.x, pos.y) : std::nullopt;
+    const bool onBareTerrain = terrainCenter && std::abs(*terrainCenter - pos.z) <= 0.25f;
+
     auto sampleFloor = [&](const glm::vec3& sample) -> std::optional<float> {
-        const float probeZ = sample.z + kEntityFloorMaxStepUp;
-        const float minZ = sample.z - kEntityFloorMaxDrop;
         std::optional<float> terrainFloor = terrain ? terrain->getHeightAt(sample.x, sample.y) : std::nullopt;
-        if (terrainFloor && *terrainFloor <= probeZ && *terrainFloor >= minZ &&
-            std::abs(*terrainFloor - sample.z) <= kEntityFloorTerrainExactTolerance) {
+        if (onBareTerrain && terrainFloor) {
             return terrainFloor;
         }
+        constexpr float kSlopeProbeUp = 1.25f;
+        constexpr float kSlopeProbeDown = 1.50f;
+        const float probeZ = sample.z + kSlopeProbeUp;
         std::optional<float> wmoFloor = wmo
-            ? wmo->getFloorHeight(sample.x, sample.y, probeZ, nullptr, sample.z, nullptr, kEntityFloorMaxDrop)
+            ? wmo->getFloorHeight(sample.x, sample.y, probeZ, nullptr, sample.z, nullptr, kSlopeProbeDown)
             : std::nullopt;
         std::optional<float> m2Floor = m2
-            ? m2->getFloorHeight(sample.x, sample.y, probeZ, nullptr, kEntityFloorMaxDrop)
+            ? m2->getFloorHeight(sample.x, sample.y, probeZ, nullptr, kSlopeProbeDown)
             : std::nullopt;
         return arbitrateEntityFloor(sample, pos, /*isSplineOrMoving=*/false, terrainFloor, wmoFloor, m2Floor);
     };
@@ -1223,9 +1234,15 @@ void AnimationController::updateMountedAnimation(float deltaTime, int turnDirect
         const bool groundMountStrafe = !cameraController->isSwimming();
         const float mountYawRad = glm::radians(characterYaw) +
             (groundMountStrafe ? renderer_->getCharacterLegYawOffsetRad() : 0.0f);
-        applyMountPositioning(0.0f, computeGroundedMountRotation(mountYawRad));
+        const glm::vec3 targetRot = computeGroundedMountRotation(mountYawRad);
+        const float alpha = 1.0f - std::exp(-12.0f * std::clamp(deltaTime, 0.0f, 0.1f));
+        mountGroundRoll_ += (targetRot.x - mountGroundRoll_) * alpha;
+        mountGroundPitch_ += (targetRot.y - mountGroundPitch_) * alpha;
+        applyMountPositioning(0.0f, glm::vec3(mountGroundRoll_, mountGroundPitch_, mountYawRad));
         return;
     }
+    mountGroundRoll_ = 0.0f;
+    mountGroundPitch_ = 0.0f;
     // In the air (flying mount) or on a taxi: MountFSM's flight animations.
     if (mountInstanceId_ > 0 && characterRenderer && characterRenderer->hasInstance(mountInstanceId_)) {
         characterRenderer->setLocomotionSpeed(mountInstanceId_, cameraController->getGroundLocomotionSpeed());
