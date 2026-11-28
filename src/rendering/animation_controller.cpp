@@ -880,19 +880,8 @@ void AnimationController::setMounted(uint32_t mountInstId, uint32_t mountDisplay
     mountAnims.rearUp    = findFirst({anim::MOUNT_SPECIAL, anim::RUN_RIGHT, anim::FALL});
     mountAnims.run       = findFirst({anim::RUN, anim::WALK});
     mountAnims.stand     = findFirst({anim::STAND});
-    // Discover flight animations (flying mounts only - may all be 0 for ground mounts)
-    //
-    // A 3.3.5 flying mount has Fly for moving and Hover for staying put - or
-    // Fly for that too, when it has no Hover (the wyvern) - and RunRight and
-    // RunLeft for strafing. Those two are the bank it leans into in the air:
-    // three or four seconds long, moving nothing, and carried by fliers alone -
-    // no ground mount has them - so they are strafing in flight, not on the
-    // ground. It has nothing for climbing, diving or backing up, so those stay
-    // empty and the FSM falls back.
-    mountAnims.flyForward   = findFirst({anim::FLY_FORWARD});
-    mountAnims.flyIdle      = findFirst({anim::FLY_IDLE, anim::FLY_FORWARD});
-    mountAnims.flyLeft      = findFirst({anim::RUN_LEFT});
-    mountAnims.flyRight     = findFirst({anim::RUN_RIGHT});
+    // Discover flight animations (flying mounts only - may all be 0 for ground mounts).
+    MountFSM::populateFlightAnims(mountAnims, [&](uint32_t id) { return findFirst({id}) != 0; });
 
     // Discover idle fidget animations using proper WoW M2 metadata
     core::Logger::getInstance().debug("Scanning for fidget animations in ", sequences.size(), " sequences");
@@ -1046,11 +1035,13 @@ void AnimationController::applyMountPositioning(float mountBob, float mountRoll,
     float mountYawRad = glm::radians(characterYaw) +
         (groundMountStrafe ? renderer_->getCharacterLegYawOffsetRad() : 0.0f);
 
+    const glm::vec3 mountRot = MountFSM::flightInstanceRotation(mountPitch_, mountRoll, mountYawRad);
+
     // Position mount model
     if (mountInstanceId_ > 0) {
         const glm::vec3& characterPosition = renderer_->getCharacterPosition();
         characterRenderer->setInstancePosition(mountInstanceId_, characterPosition);
-        characterRenderer->setInstanceRotation(mountInstanceId_, glm::vec3(mountPitch_, mountRoll, mountYawRad));
+        characterRenderer->setInstanceRotation(mountInstanceId_, mountRot);
     }
 
     // The rider sits on the mount's MountMain as the mount's pose carries
@@ -1066,13 +1057,13 @@ void AnimationController::applyMountPositioning(float mountBob, float mountRoll,
     // No seat on the model: over the mount's origin at the estimated height.
     const glm::vec3& characterPosition = renderer_->getCharacterPosition();
     glm::mat4 mountRotation = glm::mat4(1.0f);
-    mountRotation = glm::rotate(mountRotation, mountYawRad, glm::vec3(0.0f, 0.0f, 1.0f));
-    mountRotation = glm::rotate(mountRotation, mountRoll, glm::vec3(1.0f, 0.0f, 0.0f));
-    mountRotation = glm::rotate(mountRotation, mountPitch_, glm::vec3(0.0f, 1.0f, 0.0f));
+    mountRotation = glm::rotate(mountRotation, mountRot.z, glm::vec3(0.0f, 0.0f, 1.0f));
+    mountRotation = glm::rotate(mountRotation, mountRot.x, glm::vec3(1.0f, 0.0f, 0.0f));
+    mountRotation = glm::rotate(mountRotation, mountRot.y, glm::vec3(0.0f, 1.0f, 0.0f));
     glm::vec3 localOffset(0.0f, 0.0f, mountHeightOffset_ + mountBob);
     glm::vec3 worldOffset = glm::vec3(mountRotation * glm::vec4(localOffset, 0.0f));
     characterRenderer->setInstancePosition(characterInstanceId, characterPosition + worldOffset);
-    characterRenderer->setInstanceRotation(characterInstanceId, glm::vec3(mountPitch_, mountRoll, mountYawRad));
+    characterRenderer->setInstanceRotation(characterInstanceId, mountRot);
 }
 
 // ── Mounted animation update (uses MountFSM) ────────────────────────────────

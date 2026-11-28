@@ -4741,14 +4741,25 @@ void Application::syncRenderInstancesToEntities(float deltaTime) {
                                 // The rider keeps the mounted seat pose; locomotion
                                 // belongs to the separately rendered mount model.
                                 uint32_t mountAnim = rendering::anim::STAND;
-                                if (isMovingNow) {
-                                    if (isFlyingNow) mountAnim = rendering::anim::FLY_FORWARD;
-                                    else if (isSwimmingNow) mountAnim = rendering::anim::SWIM;
+                                if (isFlyingNow) {
+                                    rendering::MountFSM::MountAnimSet flySet;
+                                    rendering::MountFSM::populateFlightAnims(
+                                        flySet, [&](uint32_t id) { return charRenderer->hasAnimation(moverInstance, id); });
+                                    if (isMovingNow) {
+                                        if (movingBackward && flySet.flyBackwards != 0)
+                                            mountAnim = flySet.flyBackwards;
+                                        else if (flySet.flyForward != 0)
+                                            mountAnim = flySet.flyForward;
+                                        else if (flySet.flyIdle != 0)
+                                            mountAnim = flySet.flyIdle;
+                                    } else if (flySet.flyIdle != 0) {
+                                        mountAnim = flySet.flyIdle;
+                                    }
+                                } else if (isMovingNow) {
+                                    if (isSwimmingNow) mountAnim = rendering::anim::SWIM;
                                     else if (movingBackward) mountAnim = rendering::anim::WALK_BACKWARDS;
                                     else mountAnim = groundForwardGait ? groundForwardGait
                                                    : (isWalkingNow ? rendering::anim::WALK : rendering::anim::RUN);
-                                } else if (isFlyingNow) {
-                                    mountAnim = rendering::anim::FLY_IDLE;
                                 } else if (isSwimmingNow) {
                                     mountAnim = rendering::anim::SWIM_IDLE;
                                 }

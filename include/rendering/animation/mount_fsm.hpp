@@ -3,6 +3,7 @@
 #include "rendering/animation/anim_capability_set.hpp"
 #include "rendering/animation/anim_event.hpp"
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <random>
 #include <glm/glm.hpp>
@@ -91,6 +92,13 @@ public:
         bool playIdleSound = false;
         bool triggerMountJump = false;  // Tell camera controller to jump
     };
+
+    /// Populate flight animation slots from the mount model's available M2 sequence IDs.
+    static void populateFlightAnims(MountAnimSet& anims, const std::function<bool(uint32_t)>& hasAnim);
+
+    /// Convert (pitchRad, rollRad, yawRad) into CharacterRenderer instance Euler angles
+    /// matching getModelMatrix()'s Z (yaw) -> X (roll) -> Y (pitch) order on +X-forward M2s.
+    [[nodiscard]] static glm::vec3 flightInstanceRotation(float pitchRad, float rollRad, float yawRad);
 
     void configure(const MountAnimSet& anims, bool taxiFlight);
     void clear();

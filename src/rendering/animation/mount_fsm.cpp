@@ -7,6 +7,35 @@
 namespace wowee {
 namespace rendering {
 
+// -- Flight discovery & Euler orientation helpers -----------------------------
+
+void MountFSM::populateFlightAnims(MountAnimSet& anims, const std::function<bool(uint32_t)>& hasAnim) {
+    auto findFirst = [&](std::initializer_list<uint32_t> candidates) -> uint32_t {
+        for (uint32_t id : candidates) {
+            if (hasAnim(id)) return id;
+        }
+        return 0;
+    };
+    // TBC 2.4.3 flying mount M2s all author the SWIM family (41..45: SwimIdle,
+    // Swim, SwimLeft, SwimRight, SwimBackwards). Several families (RidingPhoenix,
+    // RidingWyvern, HippogryphMount, Gyrocopter) lack Fly (135) and/or Hover (193),
+    // and Native TBC 2.4.3 uses SwimLeft (43), SwimRight (44), and SwimBackwards (45)
+    // for airborne strafing and backpedaling across all flying mounts.
+    anims.flyForward   = findFirst({anim::FLY_FORWARD, anim::SWIM});
+    anims.flyIdle      = findFirst({anim::FLY_IDLE, anim::SWIM_IDLE, anim::FLY_FORWARD, anim::SWIM});
+    anims.flyLeft      = findFirst({anim::SWIM_LEFT, anim::RUN_LEFT});
+    anims.flyRight     = findFirst({anim::SWIM_RIGHT, anim::RUN_RIGHT});
+    anims.flyBackwards = findFirst({anim::SWIM_BACKWARDS});
+}
+
+glm::vec3 MountFSM::flightInstanceRotation(float pitchRad, float rollRad, float yawRad) {
+    // CharacterRenderer::getModelMatrix applies Z (yaw), then X (roll around +X forward),
+    // then Y (pitch around +Y left). Under right-handed +X-forward / +Y-left / +Z-up
+    // coordinates, positive pitch (nose UP) is -pitchRad around +Y and positive left-turn
+    // bank (left wing DOWN) is -rollRad around +X.
+    return glm::vec3(-rollRad, -pitchRad, yawRad);
+}
+
 // ── Configure / Clear ────────────────────────────────────────────────────────
 
 void MountFSM::configure(const MountAnimSet& anims, bool taxiFlight) {
@@ -82,13 +111,15 @@ uint32_t MountFSM::resolveGroundOrFlyAnim(const Input& in) const {
 
     if (in.moving) {
         if (in.flying) {
+            const bool flyStrafeLeft = in.strafeLeft && !in.strafeRight;
+            const bool flyStrafeRight = in.strafeRight && !in.strafeLeft;
             if (in.ascending) {
                 return anims_.flyUp ? anims_.flyUp : (anims_.flyForward ? anims_.flyForward : anim::RUN);
             } else if (in.descending) {
                 return anims_.flyDown ? anims_.flyDown : (anims_.flyForward ? anims_.flyForward : anim::RUN);
-            } else if (anyStrafeLeft) {
+            } else if (flyStrafeLeft) {
                 return anims_.flyLeft ? anims_.flyLeft : (anims_.flyForward ? anims_.flyForward : anim::RUN);
-            } else if (anyStrafeRight) {
+            } else if (flyStrafeRight) {
                 return anims_.flyRight ? anims_.flyRight : (anims_.flyForward ? anims_.flyForward : anim::RUN);
             } else if (in.movingBackward) {
                 return anims_.flyBackwards ? anims_.flyBackwards : (anims_.flyForward ? anims_.flyForward : anim::RUN);

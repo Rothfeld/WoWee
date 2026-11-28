@@ -6,6 +6,8 @@
 #include "rendering/animation/upper_body_split.hpp"
 #include "game/entity.hpp"
 #include "game/inventory.hpp"
+#include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
 
 using namespace wowee::rendering;
 
@@ -790,5 +792,116 @@ TEST_CASE("TBC 2.4.3 speed scaling & sequence parity across 0.5x..10x speeds, mo
         impaled.setFrameInput(fi);
         impaled.update(dt60);
         CHECK(impaled.getLastOutput().animId == anim::READY_1H);
+    }
+}
+
+TEST_CASE("MountFSM flying mount directional animations and pitch/roll axes", "[animation][mount]") {
+    using wowee::rendering::MountFSM;
+    namespace anim = wowee::rendering::anim;
+
+    auto makeSet = [](std::initializer_list<uint32_t> seqs) {
+        MountFSM::MountAnimSet set;
+        set.stand = anim::STAND;
+        set.run = anim::RUN;
+        MountFSM::populateFlightAnims(set, [&](uint32_t id) {
+            for (uint32_t s : seqs) {
+                if (s == id) return true;
+            }
+            return false;
+        });
+        return set;
+    };
+
+    // 1) RidingPhoenix.m2 (Ashes of Al'ar): has SWIM family (41..45) + RunLeft/RunRight (93/92),
+    //    no Fly (135) or Hover (193). Must resolve all directional flight states to 41..45.
+    {
+        auto phoenixSet = makeSet({0, 40, 41, 42, 43, 44, 45, 92, 93});
+        CHECK(phoenixSet.flyIdle == anim::SWIM_IDLE);
+        CHECK(phoenixSet.flyForward == anim::SWIM);
+        CHECK(phoenixSet.flyLeft == anim::SWIM_LEFT);
+        CHECK(phoenixSet.flyRight == anim::SWIM_RIGHT);
+        CHECK(phoenixSet.flyBackwards == anim::SWIM_BACKWARDS);
+
+        MountFSM fsm;
+        fsm.configure(phoenixSet, /*taxiFlight=*/false);
+        auto eval = [&](bool moving, bool back, bool sL, bool sR, bool asc = false, bool desc = false) {
+            MountFSM::Input in;
+            in.flying = true;
+            in.grounded = false;
+            in.moving = moving;
+            in.movingBackward = back;
+            in.strafeLeft = sL;
+            in.strafeRight = sR;
+            in.ascending = asc;
+            in.descending = desc;
+            in.deltaTime = 1.0f / 60.0f;
+            return fsm.evaluate(in).mountAnimId;
+        };
+
+        CHECK(eval(false, false, false, false) == anim::SWIM_IDLE);            // Hover idle
+        CHECK(eval(false, false, false, false, true, false) == anim::SWIM_IDLE); // Pure ascend
+        CHECK(eval(false, false, false, false, false, true) == anim::SWIM_IDLE); // Pure descend
+        CHECK(eval(true,  false, false, false) == anim::SWIM);                 // Forward (W)
+        CHECK(eval(true,  true,  false, false) == anim::SWIM_BACKWARDS);       // Backward (S)
+        CHECK(eval(true,  false, true,  false) == anim::SWIM_LEFT);            // Strafe L (Q / W+Q)
+        CHECK(eval(true,  false, false, true ) == anim::SWIM_RIGHT);           // Strafe R (E / W+E)
+        CHECK(eval(true,  true,  true,  false) == anim::SWIM_LEFT);            // Back-left (S+Q)
+        CHECK(eval(true,  true,  false, true ) == anim::SWIM_RIGHT);           // Back-right (S+E)
+    }
+
+    // 2) Gryphon_ArmoredMount.m2 / NetherDrake.m2: has both SWIM (41..45), RunLeft/Right (93/92),
+    //    and Fly/Hover (135/193). Must prefer SWIM_LEFT/RIGHT/BACKWARDS over frozen RunLeft/RunRight.
+    {
+        auto gryphonSet = makeSet({0, 4, 5, 41, 42, 43, 44, 45, 92, 93, 135, 193});
+        CHECK(gryphonSet.flyIdle == anim::FLY_IDLE);
+        CHECK(gryphonSet.flyForward == anim::FLY_FORWARD);
+        CHECK(gryphonSet.flyLeft == anim::SWIM_LEFT);
+        CHECK(gryphonSet.flyRight == anim::SWIM_RIGHT);
+        CHECK(gryphonSet.flyBackwards == anim::SWIM_BACKWARDS);
+
+        MountFSM fsm;
+        fsm.configure(gryphonSet, /*taxiFlight=*/false);
+        MountFSM::Input in;
+        in.flying = true;
+        in.grounded = false;
+        in.deltaTime = 1.0f / 60.0f;
+
+        in.moving = true; in.movingBackward = true; in.strafeLeft = true;
+        CHECK(fsm.evaluate(in).mountAnimId == anim::SWIM_LEFT);
+        in.strafeLeft = false; in.strafeRight = true;
+        CHECK(fsm.evaluate(in).mountAnimId == anim::SWIM_RIGHT);
+        in.strafeRight = false;
+        CHECK(fsm.evaluate(in).mountAnimId == anim::SWIM_BACKWARDS);
+    }
+
+    // 3) Pitch/roll Euler orientation matches CharacterRenderer::getModelMatrix (Z -> X -> Y)
+    //    on +X-forward, +Y-left, +Z-up M2 space.
+    {
+        auto applyModelMatrix = [](const glm::vec3& rot, const glm::vec3& v) {
+            glm::mat4 m(1.0f);
+            m = glm::rotate(m, rot.z, glm::vec3(0.0f, 0.0f, 1.0f));
+            m = glm::rotate(m, rot.x, glm::vec3(1.0f, 0.0f, 0.0f));
+            m = glm::rotate(m, rot.y, glm::vec3(0.0f, 1.0f, 0.0f));
+            return glm::vec3(m * glm::vec4(v, 0.0f));
+        };
+
+        // Positive pitchRad (+0.5 rad) pitches nose (+X) UP (+Z) with wings (+Y) level.
+        const glm::vec3 pitchUpRot = MountFSM::flightInstanceRotation(0.5f, 0.0f, 0.0f);
+        const glm::vec3 noseUp = applyModelMatrix(pitchUpRot, glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::vec3 wingUp = applyModelMatrix(pitchUpRot, glm::vec3(0.0f, 1.0f, 0.0f));
+        CHECK(noseUp.z > 0.45f);
+        CHECK(std::abs(wingUp.z) < 1e-5f);
+
+        // Negative pitchRad (-0.5 rad) pitches nose (+X) DOWN (-Z) with wings (+Y) level.
+        const glm::vec3 pitchDnRot = MountFSM::flightInstanceRotation(-0.5f, 0.0f, 0.0f);
+        const glm::vec3 noseDn = applyModelMatrix(pitchDnRot, glm::vec3(1.0f, 0.0f, 0.0f));
+        CHECK(noseDn.z < -0.45f);
+
+        // Positive left-turn bank (+0.25 rad) dips left wing (+Y) DOWN (-Z) with nose (+X) level.
+        const glm::vec3 bankLRot = MountFSM::flightInstanceRotation(0.0f, 0.25f, 0.0f);
+        const glm::vec3 noseBank = applyModelMatrix(bankLRot, glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::vec3 wingBank = applyModelMatrix(bankLRot, glm::vec3(0.0f, 1.0f, 0.0f));
+        CHECK(std::abs(noseBank.z) < 1e-5f);
+        CHECK(wingBank.z < -0.2f);
     }
 }
