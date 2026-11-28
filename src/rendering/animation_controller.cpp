@@ -400,57 +400,8 @@ void AnimationController::triggerMeleeSwing(bool offHand, float attackTimeMs, bo
     auto* characterRenderer = renderer_->getCharacterRenderer();
     uint32_t characterInstanceId = renderer_->getCharacterInstanceId();
     if (!characterRenderer || characterInstanceId == 0) return;
-    // If a melee swing is already in flight, queue the incoming swing in the
-    // 1-slot pending buffer rather than dropping it or cutting the active swing
-    // short mid-animation, and accelerate the remaining tail of the active swing
-    // so both swings complete inside one attack cycle.
-    if (meleeSwingTimer_ > 0.0f) {
-        const float pairMaxMs = dualWieldSwingMaxMs(attackTimeMs);
-        hasPendingMeleeSwing_ = true;
-        pendingMeleeSwingOffHand_ = offHand;
-        pendingMeleeSwingCrit_ = isCrit;
-        pendingMeleeSwingMaxDurationMs_ = pairMaxMs;
-        if (pairMaxMs > 0.0f) {
-            uint32_t curAnim = 0;
-            float curTimeMs = 0.0f;
-            float curDurMs = 0.0f;
-            if (characterRenderer->getAnimationState(characterInstanceId, curAnim, curTimeMs, curDurMs) &&
-                isMeleeSwingAnimation(curAnim) && curDurMs > 0.0f && curTimeMs < curDurMs) {
-                const float updatedMaxMs = activeSwingMaxMsOnQueue(
-                    curTimeMs, curDurMs, meleeSwingMaxDurationMs_, pairMaxMs);
-                meleeSwingMaxDurationMs_ = updatedMaxMs;
-                if (updatedMaxMs > 0.0f) {
-                    characterRenderer->fitOneShotDuration(characterInstanceId, updatedMaxMs);
-                    const float remainSec = (1.0f - curTimeMs / curDurMs) * (updatedMaxMs / 1000.0f);
-                    meleeSwingTimer_ = std::min(meleeSwingTimer_, std::max(0.08f, remainSec));
-                }
-            } else {
-                meleeSwingTimer_ = std::min(meleeSwingTimer_, pairMaxMs / 1000.0f);
-            }
-        }
-        const bool prevOffHand = meleeSwingOffHand_;
-        const uint32_t prevMeleeAnim = meleeAnimId_;
-        const float prevMeleeDur = meleeAnimDurationMs_;
-        meleeSwingOffHand_ = offHand;
-        uint32_t queuedAnim = 0;
-        if (isCrit && !(weaponLoadout_.hasOffHand && offHand)) {
-            const uint32_t critAnim = meleeCriticalAttackAnimation(weaponLoadout_);
-            if (characterRenderer->hasAnimation(characterInstanceId, critAnim)) {
-                queuedAnim = critAnim;
-            }
-        }
-        if (queuedAnim == 0) {
-            queuedAnim = resolveMeleeAnimId();
-        }
-        meleeSwingOffHand_ = prevOffHand;
-        meleeAnimId_ = prevMeleeAnim;
-        meleeAnimDurationMs_ = prevMeleeDur;
-        lastTriggeredSwingAnimId_ = queuedAnim;
-        lastTriggeredSwingMaxMs_ = pairMaxMs;
-        lastTriggeredSwingLeadSec_ = meleeSwingTimer_;
-        return;
-    }
-    if (meleeSwingCooldown_ > 0.0f) return;
+    if (meleeSwingCooldown_ > 0.0f && offHand == meleeSwingOffHand_) return;
+    hasPendingMeleeSwing_ = false;
     startLocalMeleeSwing(offHand, attackTimeMs, isCrit);
 }
 

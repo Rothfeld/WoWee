@@ -531,37 +531,24 @@ TEST_CASE("Melee swing queue: classifies melee swing animations and queues overl
     CHECK_FALSE(isMeleeSwingAnimation(anim::COMBAT_WOUND));
     CHECK_FALSE(isMeleeSwingAnimation(anim::DEATH));
 
-    // Mid-swing MH -> incoming OH queues instead of interrupting.
-    CHECK(shouldQueueIncomingMeleeSwing(true, anim::ATTACK_1H, 200.0f, 800.0f));
-    // Mid-swing OH -> incoming MH (or Thrash) queues instead of interrupting.
-    CHECK(shouldQueueIncomingMeleeSwing(true, anim::ATTACK_OFF, 185.0f, 750.0f));
-    // Completed swing starts immediately.
-    CHECK_FALSE(shouldQueueIncomingMeleeSwing(true, anim::ATTACK_OFF, 750.0f, 750.0f));
-    // Ready stance, looping locomotion, or hit reaction starts immediately.
+    // Overlapping melee swings start immediately (cross-fading over M2 blendTime
+    // at attackTimeMs) instead of queueing and hyper-accelerating into 0.38x cycles.
+    CHECK_FALSE(shouldQueueIncomingMeleeSwing(true, anim::ATTACK_1H, 200.0f, 800.0f));
+    CHECK_FALSE(shouldQueueIncomingMeleeSwing(true, anim::ATTACK_2H, 200.0f, 1500.0f));
+    CHECK_FALSE(shouldQueueIncomingMeleeSwing(true, anim::ATTACK_OFF, 185.0f, 750.0f));
+    CHECK_FALSE(shouldQueueIncomingMeleeSwing(true, anim::SPECIAL_2H, 300.0f, 1500.0f));
+    // Active spell-cast one-shots still queue incoming melee swings until the cast ends.
+    CHECK(shouldQueueIncomingMeleeSwing(true, anim::SPELL_CAST_DIRECTED, 250.0f, 1000.0f));
+    CHECK(shouldQueueIncomingMeleeSwing(true, anim::BATTLE_ROAR, 200.0f, 1000.0f));
+    // Completed cast, ready stance, locomotion, or hit reaction start immediately.
+    CHECK_FALSE(shouldQueueIncomingMeleeSwing(true, anim::SPELL_CAST_DIRECTED, 1000.0f, 1000.0f));
     CHECK_FALSE(shouldQueueIncomingMeleeSwing(false, anim::READY_1H, 100.0f, 1000.0f));
     CHECK_FALSE(shouldQueueIncomingMeleeSwing(true, anim::COMBAT_WOUND, 100.0f, 500.0f));
-
-    // Effective duration cap fits overlapping dual-wield MH+OH pairs + 150ms
-    // Ready blend inside one attack cycle without cumulative phase drift, while
-    // un-overlapped swings keep full authored / attackTimeMs speed.
-    CHECK(dualWieldSwingMaxMs(1500.0f) == Catch::Approx(570.0f));
-    CHECK(dualWieldSwingMaxMs(1000.0f) == Catch::Approx(380.0f));
-    CHECK(dualWieldSwingMaxMs(500.0f) == Catch::Approx(190.0f));
-    CHECK(dualWieldSwingMaxMs(300.0f) == Catch::Approx(135.0f));
-    CHECK(dualWieldSwingMaxMs(0.0f) == Catch::Approx(0.0f));
-
-    // Brutallus: OFF arriving 200ms into 1800ms AttackUnarmed (running at 1000ms cap,
-    // currentTimeMs = 360ms, p = 0.20) accelerates remaining 80% into 180ms wall time
-    // (225ms equivalent full cap) so MAIN finishes at 380ms total wall time.
-    CHECK(activeSwingMaxMsOnQueue(360.0f, 1800.0f, 1000.0f, 380.0f) == Catch::Approx(225.0f));
-    // VanCleef parry-hasted: OFF arriving 950ms into 1000ms Attack1H (50ms remaining)
-    // does not slow down the final 50ms tail.
-    CHECK(activeSwingMaxMsOnQueue(950.0f, 1000.0f, 1500.0f, 570.0f) == Catch::Approx(1500.0f));
 }
 
-TEST_CASE("Brutallus (24882) 1000ms and VanCleef (639) 1500ms dual-wield cadences complete every pair without drift",
-          "[combat][dualwield][brutallus]") {
-    constexpr float kDtMs = 1000.0f / 30.0f;
+TEST_CASE("Maulgar Flurry (766ms), Brutallus (1000ms), and VanCleef (1500ms) dual-wield swings run at attackTimeMs without drift",
+          "[combat][dualwield][brutallus][maulgar]") {
+    constexpr float kDtMs = 1000.0f / 60.0f;
 
     auto runSimulation = [&](float attackTimeMs, float mhAuthoredMs, float ohAuthoredMs, float ohOffsetMs) {
         bool playingOneShot = false;
@@ -573,9 +560,9 @@ TEST_CASE("Brutallus (24882) 1000ms and VanCleef (639) 1500ms dual-wield cadence
 
         int startedMain = 0;
         int startedOff = 0;
-        int readyTransitions = 0;
         uint32_t lastStartedSwing = 0;
         int consecutiveOffSwings = 0;
+        float maxRateSeen = 0.0f;
 
         auto startSwing = [&](uint32_t id, float maxMs) {
             if (id == anim::ATTACK_UNARMED) {
@@ -594,9 +581,7 @@ TEST_CASE("Brutallus (24882) 1000ms and VanCleef (639) 1500ms dual-wield cadence
 
         auto onPacket = [&](uint32_t id) {
             if (shouldQueueIncomingMeleeSwing(playingOneShot, currentAnim, currentTimeMs, currentDurationMs)) {
-                const float cap = dualWieldSwingMaxMs(attackTimeMs);
-                pending = {id, anim::READY_UNARMED, cap};
-                oneShotMaxMs = activeSwingMaxMsOnQueue(currentTimeMs, currentDurationMs, oneShotMaxMs, cap);
+                pending = {id, anim::READY_UNARMED, attackTimeMs};
                 return;
             }
             pending.clear();
@@ -620,6 +605,7 @@ TEST_CASE("Brutallus (24882) 1000ms and VanCleef (639) 1500ms dual-wield cadence
                 const float rate = (oneShotMaxMs > 0.0f && currentDurationMs > oneShotMaxMs)
                     ? (currentDurationMs / oneShotMaxMs)
                     : 1.0f;
+                maxRateSeen = std::max(maxRateSeen, rate);
                 currentTimeMs += kDtMs * rate;
                 if (currentTimeMs >= currentDurationMs) {
                     if (pending.valid()) {
@@ -632,24 +618,24 @@ TEST_CASE("Brutallus (24882) 1000ms and VanCleef (639) 1500ms dual-wield cadence
                         currentTimeMs = 0.0f;
                         currentDurationMs = 2000.0f;
                         oneShotMaxMs = 0.0f;
-                        ++readyTransitions;
                     }
                 }
             }
         }
 
+        const float expectedMaxRate = std::max(1.0f, std::max(mhAuthoredMs, ohAuthoredMs) / attackTimeMs);
         CHECK(startedMain == 25);
         CHECK(startedOff == 25);
         CHECK(consecutiveOffSwings == 0);
-        CHECK(readyTransitions == 25);
+        CHECK(maxRateSeen == Catch::Approx(expectedMaxRate).margin(1e-4f));
     };
 
-    // 1. Brutallus (1000ms MH/OH, 1800ms/1834ms authored, 200ms offset)
+    // 1. High King Maulgar Phase 2 Flurry (766ms MH/OH, 1500ms Attack2H / 1000ms AttackOff, 200ms offset)
+    runSimulation(766.0f, 1500.0f, 1000.0f, 200.0f);
+    // 2. Brutallus (1000ms MH/OH, 1800ms/1834ms authored, 200ms offset)
     runSimulation(1000.0f, 1800.0f, 1834.0f, 200.0f);
-    // 2. Edwin VanCleef normal dual-wield (1500ms MH/OH, 1000ms authored, 200ms offset)
-    runSimulation(1500.0f, 1000.0f, 1000.0f, 200.0f);
-    // 3. Edwin VanCleef parry-hasted alternating hands (1500ms MH/OH, 1000ms authored, 880ms offset)
-    runSimulation(1500.0f, 1000.0f, 1000.0f, 880.0f);
+    // 3. Edwin VanCleef dual-wield (1500ms MH/OH, 1000ms authored, 600ms offset)
+    runSimulation(1500.0f, 1000.0f, 1000.0f, 600.0f);
 }
 
 TEST_CASE("Hit-reaction flinch is suppressed during active melee swings while active defenses interrupt",

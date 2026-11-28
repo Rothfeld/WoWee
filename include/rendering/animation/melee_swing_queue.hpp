@@ -89,68 +89,22 @@ inline constexpr bool isSpellCastOneShotAnimation(uint32_t animId) {
     }
 }
 
-/// Queue an incoming melee swing rather than interrupting when the unit is
-/// already mid-swing on a melee one-shot or mid-cast on a spell-cast one-shot.
-/// Non-swing poses (Ready1H, Stand, Run, CombatWound, etc.) or an already-finished
-/// one-shot start immediately.
+/// Queue an incoming melee swing rather than interrupting only when the unit is
+/// mid-cast on a spell-cast one-shot (e.g. Gyth breath 53, Maulgar Fear 55).
+///
+/// Empirical Native TBC 2.4.3.8606 cadence (60 Hz paired captures on High King
+/// Maulgar Flurry 766 ms, Brutallus 1000 ms, Edwin VanCleef 1500 ms):
+///   - Overlapping melee swings (dual-wield MH+OH or extra-attack procs) do NOT
+///     queue behind an active melee swing or hyper-compress into 0.38x cycles.
+///   - Each incoming melee swing packet starts immediately, cross-fading over
+///     the incoming sequence's authored M2 blendTime, and fits solely to
+///     UNIT_FIELD_BASEATTACKTIME (off hand +1).
 inline constexpr bool shouldQueueIncomingMeleeSwing(bool playingOneShot, uint32_t currentAnimId,
                                                     float currentTimeMs, float currentDurationMs) {
     return playingOneShot &&
-           (isMeleeSwingAnimation(currentAnimId) || isSpellCastOneShotAnimation(currentAnimId)) &&
+           isSpellCastOneShotAnimation(currentAnimId) &&
            currentDurationMs > 0.0f &&
            currentTimeMs < currentDurationMs;
-}
-
-/// Per-swing duration cap (ms) when two melee swings overlap inside one
-/// `attackTimeMs` cycle (dual-wield MH+OH or extra-attack procs).
-///
-/// Empirical Native TBC 2.4.3.8606 cadence:
-///   - Brutallus (`24882`, `attackTimeMs = 1000`, authored `AttackUnarmed`
-///     1634/1800 ms, `AttackOff` 1834/1634 ms): overlapping MH+OH each run
-///     ~350-380 ms, leaving ~240 ms to blend (`150 ms`) back into `ReadyUnarmed`
-///     before the next 1000 ms MH packet — zero cumulative phase drift and
-///     zero clobbered swings across hundreds of cycles.
-///   - Edwin VanCleef (`639`, `attackTimeMs = 1500`, `HumanMale.m2` 1000 ms):
-///     un-overlapped swings (e.g. parry-hasted 750-880 ms apart) run at full
-///     authored 1000 ms speed; closely spaced MH+OH pairs (~200 ms apart) run
-///     ~570 ms each and settle into `Ready1H` before the next 1500 ms cycle.
-inline constexpr float kDualWieldSwingCycleFraction = 0.38f;
-inline constexpr float kMinDualWieldSwingMs = 180.0f;
-inline constexpr float kMinRemainingSwingWallMs = 80.0f;
-
-inline float dualWieldSwingMaxMs(float attackTimeMs) {
-    if (attackTimeMs <= 0.0f) return 0.0f;
-    return std::min(attackTimeMs * 0.45f,
-                    std::max(kMinDualWieldSwingMs, attackTimeMs * kDualWieldSwingCycleFraction));
-}
-
-/// Updated `oneShotMaxDurationMs` for an already-playing melee swing when a
-/// follow-up melee swing arrives mid-swing and queues behind it. Accelerates
-/// only the remaining `(1 - progress)` fraction so the active swing's total
-/// wall time lands on `pairSwingBudgetMs` (with an 80 ms floor on remaining
-/// wall time and never slowing the current playback rate).
-inline float activeSwingMaxMsOnQueue(float currentTimeMs,
-                                     float authoredDurationMs,
-                                     float currentMaxDurationMs,
-                                     float pairSwingBudgetMs) {
-    if (pairSwingBudgetMs <= 0.0f || authoredDurationMs <= 0.0f ||
-        currentTimeMs < 0.0f || currentTimeMs >= authoredDurationMs) {
-        return currentMaxDurationMs;
-    }
-    const float currentTotalWallMs =
-        (currentMaxDurationMs > 0.0f && currentMaxDurationMs < authoredDurationMs)
-            ? currentMaxDurationMs
-            : authoredDurationMs;
-    const float progress = currentTimeMs / authoredDurationMs;
-    const float remainFraction = 1.0f - progress;
-    const float elapsedWallMs = progress * currentTotalWallMs;
-    const float currentRemainWallMs = remainFraction * currentTotalWallMs;
-    const float targetRemainWallMs =
-        std::max(kMinRemainingSwingWallMs, pairSwingBudgetMs - elapsedWallMs);
-    if (targetRemainWallMs >= currentRemainWallMs || remainFraction <= 1e-4f) {
-        return currentMaxDurationMs;
-    }
-    return targetRemainWallMs / remainFraction;
 }
 
 /// True for active defensive combat reaction one-shots (`Dodge`, weapon-grip
