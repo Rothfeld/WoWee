@@ -73,9 +73,13 @@ void main() {
     NormalWeight = clamp(length(aNormal), 0.0, 1.0);
     TexCoord = aTexCoord;
     TexCoord2 = aTexCoord2;
-    // M2 environment mapping (texture coordinate -1), as m2.vert: the
-    // eye-space normal's xy mapped to 0..1.
-    EnvCoord = safeNormalize(mat3(view) * Normal, vec3(0.0, 0.0, 1.0)).xy * 0.5 + 0.5;
+    // M2 environment mapping (texture coordinate -1), as m2.vert: camera-space
+    // reflection vector mapped to [0, 1]^2 (matches D3D9 TCI_CAMERASPACEREFLECTIONVECTOR).
+    vec3 eyePos = (view * worldPos).xyz;
+    vec3 eyeDir = safeNormalize(eyePos, vec3(0.0, 0.0, -1.0));
+    vec3 eyeNormal = safeNormalize(mat3(view) * Normal, vec3(0.0, 0.0, 1.0));
+    vec3 envRefl = reflect(eyeDir, eyeNormal);
+    EnvCoord = envRefl.xy * 0.5 + 0.5;
 
     // Gram-Schmidt re-orthogonalize tangent w.r.t. normal
     vec3 N = safeNormalize(Normal, vec3(0.0, 0.0, 1.0));

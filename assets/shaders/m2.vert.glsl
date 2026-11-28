@@ -169,8 +169,13 @@ void main() {
     VertexLighting = clamp(effAmbient + diffuse * effDiffuse + m2Point, 0.0, 1.0);
 
     vec2 baseUV = push.texCoordSet == 1 ? aTexCoord2 : aTexCoord;
+    // M2 environment mapping (textureCoordLookup == -1): camera-space reflection
+    // vector mapped to [0, 1]^2 (matches D3D9 TCI_CAMERASPACEREFLECTIONVECTOR).
+    vec3 eyePos = (view * worldPos).xyz;
+    vec3 eyeDir = eyePos * inversesqrt(max(dot(eyePos, eyePos), 1e-20));
     vec3 eyeNormal = normalizedNormal(mat3(view) * Normal);
-    vec2 environmentUV = eyeNormal.xy * 0.5 + 0.5;
+    vec3 envRefl = reflect(eyeDir, eyeNormal);
+    vec2 environmentUV = envRefl.xy * 0.5 + 0.5;
     if (push.texCoordSet == -1) baseUV = environmentUV;
     vec4 uvSc = instanceData[instIdx].uvScale;
     TexCoord = (baseUV - vec2(0.5)) * uvSc.xy + vec2(0.5) + uvOff;

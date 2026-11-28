@@ -86,7 +86,11 @@ inline bool m2BlendIsAdditive(uint8_t blendMode) {
 /// when it is in punch-through mode and a texel actually selects index 3.
 inline bool m2BatchNeedsAlphaTest(uint8_t blendMode, bool hasAlpha) {
     if (blendMode == M2_BLEND_ALPHA_KEY) return hasAlpha;
-    if (m2BlendIsAdditive(blendMode)) return false;
+    if (m2BlendIsAdditive(blendMode) ||
+        blendMode == M2_BLEND_MODULATE ||
+        blendMode == M2_BLEND_MODULATE2X) {
+        return false;
+    }
     return blendMode >= M2_BLEND_ALPHA && !hasAlpha;
 }
 

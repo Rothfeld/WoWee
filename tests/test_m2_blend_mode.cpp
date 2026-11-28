@@ -101,11 +101,13 @@ TEST_CASE("opaque is never tested", "[m2]") {
     CHECK_FALSE(m2BlendIsAdditive(2));
 }
 
-TEST_CASE("the modulate modes keep the old fallback", "[m2]") {
-    // They cover what is behind rather than adding to it, so a missing alpha
-    // is the same problem it is for blending.
-    CHECK(m2BatchNeedsAlphaTest(5, false));
-    CHECK(m2BatchNeedsAlphaTest(6, false));
+TEST_CASE("modulate and modulate2x never need alpha-test fallback", "[m2]") {
+    // Mod (dst * src) and Mod2x (2 * dst * src) multiply by RGB and ignore
+    // source alpha (1.0 and 0.5 are their neutral colors). Opaque DXT1
+    // textures like SUNWELL_REPLICA_EFFECT.BLP (alphaDepth=0, blendMode=6)
+    // must stay on modPipeline_ / mod2xPipeline_, never forced to cutout.
+    CHECK_FALSE(m2BatchNeedsAlphaTest(5, false));
+    CHECK_FALSE(m2BatchNeedsAlphaTest(6, false));
     CHECK_FALSE(m2BatchNeedsAlphaTest(5, true));
     CHECK_FALSE(m2BatchNeedsAlphaTest(6, true));
 }

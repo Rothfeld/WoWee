@@ -4080,6 +4080,13 @@ wowee_add_test(test_perf84_gamehandler_spawn_queues
             ${CMAKE_SOURCE_DIR}/src/math/spline.cpp
             ${CMAKE_SOURCE_DIR}/src/pipeline/dbc_loader.cpp)
 
+# M2 camera-space reflection sphere environment map UV (textureCoordLookup == -1)
+# with top-down BLP V orientation, verified against Sunwell_Replica.m2 Submesh 3.
+wowee_add_test(test_m2_env_map
+    SOURCES test_m2_env_map.cpp
+            ${CMAKE_SOURCE_DIR}/src/pipeline/m2_loader.cpp
+            ${TEST_COMMON_SOURCES})
+
 get_property(ALL_TEST_TARGETS GLOBAL PROPERTY WOWEE_ALL_TEST_TARGETS)
 list(LENGTH ALL_TEST_TARGETS _wowee_test_target_count)
 message(STATUS "Test targets registered: ${_wowee_test_target_count}")
