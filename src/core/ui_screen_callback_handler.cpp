@@ -113,7 +113,9 @@ void UIScreenCallbackHandler::setupCallbacks() {
         {
             const auto* profile = expansionRegistry_ ? expansionRegistry_->getActive() : nullptr;
             SessionReplay::instance().beginRecording({.account = accountName, .expansion = profile ? profile->id : std::string(),
-                                                      .build = clientBuild, .realmId = realmId});
+                                                      .build = clientBuild, .realmId = realmId,
+                                                      .setup = SessionReplay::instance().recordingEnabled()
+                                                                   ? Application::getInstance().sessionSetup() : std::string()});
         }
         if (gameHandler_.connect(host, port, sessionKey, accountName, clientBuild, realmId)) {
             LOG_INFO("Connected to world server, transitioning to character selection");

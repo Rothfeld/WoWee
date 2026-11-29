@@ -322,7 +322,11 @@ void WorldSocket::dumpRecentPacketHistoryLocked(const char* reason, size_t buffe
 void WorldSocket::send(const Packet& packet) {
     static const bool kLogCharCreatePayload = core::envFlagEnabled("WOWEE_NET_LOG_CHAR_CREATE", false);
     static const bool kLogSwapItemPackets = core::envFlagEnabled("WOWEE_NET_LOG_SWAP_ITEM", false);
-    if (core::SessionReplay::instance().replaying()) return;  // nobody to send to
+    if (core::SessionReplay::instance().replaying()) {
+        // Nobody to send to. The recording knows what the session sent here.
+        core::SessionReplay::instance().checkClientPacket(packet.getOpcode(), packet.getData());
+        return;
+    }
     std::lock_guard<std::mutex> lock(ioMutex_);
     if (!connected || sockfd == INVALID_SOCK) return;
 

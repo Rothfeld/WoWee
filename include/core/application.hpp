@@ -117,6 +117,12 @@ public:
     /// The world map FrameXML's map API answers from; built on first use,
     /// once the DBC layout and assets are loaded. Null before that.
     rendering::world_map::MapNavigator* mapNavigator();
+    /// What a session's input means depends on besides the packets, as JSON: client version, window size, the
+    /// addons that load with the client (name, hash of their files) and the configuration files' contents. A
+    /// recording carries it in its header (core/session_replay.hpp).
+    [[nodiscard]] std::string sessionSetup() const;
+    /// Every way `own` differs from `recorded` (two sessionSetup texts), one line each.
+    [[nodiscard]] static std::vector<std::string> sessionSetupDifferences(const std::string& recorded, const std::string& own);
     addons::AddonManager* getAddonManager() { return addonManager_.get(); }
     game::ExpansionRegistry* getExpansionRegistry() { return expansionRegistry_.get(); }
 

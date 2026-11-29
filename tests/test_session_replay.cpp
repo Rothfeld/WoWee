@@ -388,3 +388,36 @@ TEST_CASE("a window replay starts from the last state keyframe before it", "[ses
     std::filesystem::remove(path);
     std::filesystem::remove(whole);
 }
+
+TEST_CASE("a replay counts what it would send against what the session sent", "[session_replay]") {
+    const std::string path = tempFile("wowee_test_session_sent_check.wsr");
+    SessionReplay session;
+    session.enableRecording();
+    session.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1, .setup = R"({"window":[1280,720]})"});
+    for (int i = 0; i < 200; ++i) {
+        session.beginFrame(kFrameNs);
+        const auto frame = session.frameIndex();
+        if (frame == 10) session.recordClientPacket(0x13D, {1, 2, 3});   // the replay sends the same, a frame later
+        if (frame == 20) session.recordClientPacket(0x0B5, {7, 7});      // the replay sends it with other bytes
+        if (frame == 30) session.recordClientPacket(0x12E, {4});         // the replay does not send it
+        session.recordPose({.mapId = 0});
+    }
+    session.saveWindow(path, 1e9);   // longer than the session: all of it
+    session.close();
+
+    SessionReplay replay;
+    replay.openReplay(path);
+    REQUIRE(replay.connectInfo().setup == R"({"window":[1280,720]})");
+    replay.beginReplay();
+    while (!replay.finished()) {
+        replay.beginFrame(kFrameNs);
+        const auto frame = replay.frameIndex();
+        if (frame == 11) replay.checkClientPacket(0x13D, {1, 2, 3});
+        if (frame == 20) replay.checkClientPacket(0x0B5, {7, 8});
+        if (frame == 50) replay.checkClientPacket(0x141, {});            // the session did not send it
+    }
+    REQUIRE(replay.clientPacketCheck() ==
+            R"({"0x12e":{"changed":0,"extra":0,"missing":1,"same":0},"0x13d":{"changed":0,"extra":0,"missing":0,"same":1},)"
+            R"("0x141":{"changed":0,"extra":1,"missing":0,"same":0},"0xb5":{"changed":1,"extra":0,"missing":0,"same":0}})");
+    std::filesystem::remove(path);
+}

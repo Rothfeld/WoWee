@@ -1668,6 +1668,15 @@ void Application::run() {
                 throw std::runtime_error("Session replay: the game handler refused the replayed world connect");
             }
             sessionReplay.beginReplay();
+            // Input means what it meant in the session only in the same setup.
+            if (info.setup.empty()) {
+                LOG_WARNING("Session replay: the recording carries no setup (made by a client before the header had it); whether "
+                            "this client's window, addons and configuration are the session's is unknown");
+            } else {
+                const auto differences = sessionSetupDifferences(info.setup, sessionSetup());
+                for (const std::string& difference : differences) LOG_WARNING("Session replay: setup differs: ", difference);
+                LOG_INFO("Session replay: setup compared with the recording's, ", differences.size(), " differences");
+            }
             setState(AppState::CHARACTER_SELECTION);
         }
         // The iteration cut into consecutive parts, each noted under
@@ -2484,6 +2493,7 @@ void Application::run() {
         // A replay ends the main loop with its recording; for a person watching, the client stays as the recording left it.
         if (sessionReplay.finished() && !replayViewer_) {
             LOG_INFO("Session replay: the recording has ended after ", sessionReplay.frameIndex(), " frames");
+            LOG_INFO("Session replay check, sent packets by opcode: ", sessionReplay.clientPacketCheck());
             break;
         }
         if (window->shouldClose()) {

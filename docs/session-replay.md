@@ -157,6 +157,47 @@ Not reproduced:
   `SDL_GetMouseFocus`, and `CameraController` asks SDL for the relative-mode
   state. Leave the pointer of the replaying desktop alone.
 
+## Does a replay follow the session?
+
+A replay feeds the recorded input to a client. What that input does depends on the client it is fed to: a click
+carries window pixels, lands on whatever window is under it, and Escape closes the topmost one. A replaying client
+with another window size, without an addon the session had, or with other bindings leaves the session's course
+without any error: a click that pressed an addon's button in the session deselects the target in the replay, the
+Escape that closed the addon's window opens the game menu, and a later click can land on Exit Game.
+
+Two things say whether that happened.
+
+**Setup.** At the world connect the recorder writes the client's setup into the header (`setup`,
+`Application::sessionSetup`, `src/core/session_setup.cpp`): client version, window size, the addons that load with
+the client (name, number of files, a hash over their names and contents) and the contents of the configuration
+files under the config root (bindings, cvars, interface state, settings, macros, saved variables; not `logs/`,
+`lua_errors.txt`, `login.cfg`). A replaying client compares it with its own at the replayed connect and logs
+
+    Session replay: setup differs: addon 'MangAdmin': the recording client had it, this client does not
+    Session replay: setup compared with the recording's, 1 differences
+
+A recording from a client before this has no setup; the replay logs that it cannot tell. Whoever starts a replay
+can read the header (first record: `H`, u32 length, JSON) and give the client that configuration and window;
+`gamewam-wow/src/replay_export.py` does.
+
+**Sent packets.** The recording holds every packet the session's client sent. A replaying client sends nothing,
+and compares what it would send with those (`SessionReplay::checkClientPacket`), from the window's first frame
+on, per wire opcode:
+
+    same     sent here and in the session within 2 s of recorded time, with the same bytes
+    changed  the same opcode on both sides, other bytes
+    missing  sent in the session, not here
+    extra    sent here, not in the session
+
+The first 40 packets without a partner are logged as they are found (`Session replay check: at 20.7 s this replay
+would send opcode 0x13d (8 bytes), the session did not`), and the counts at the replay's end:
+
+    Session replay check, sent packets by opcode: {"0x13d":{"changed":0,"extra":2,"missing":0,"same":48}, ...}
+
+This works for recordings without a setup too. Which opcodes count is for the reader to decide: a selection
+(`CMSG_SET_SELECTION`) or a cast that is missing or extra is a replay off course; packets that carry the client's
+clock differ in bytes in every replay.
+
 ## Cost while playing
 
 The records are appended to one byte vector on the main thread; there is no

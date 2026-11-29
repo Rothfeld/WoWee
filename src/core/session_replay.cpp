@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -153,6 +154,7 @@ void SessionReplay::openReplay(const std::string& path) {
                 connectInfo_.expansion = header.at("expansion").get<std::string>();
                 connectInfo_.build = header.at("build").get<uint32_t>();
                 connectInfo_.realmId = header.at("realm").get<uint32_t>();
+                if (header.contains("setup")) connectInfo_.setup = header.at("setup").dump();
                 haveHeader = true;
                 frames_.emplace_back();  // what happens between the connect and the next frame's top
                 break;
@@ -174,8 +176,13 @@ void SessionReplay::openReplay(const std::string& path) {
                 frames_.back().serverPackets.push_back(std::move(packet));
                 break;
             }
-            case kClientPacket:
+            case kClientPacket: {
+                PacketRecord packet;
+                packet.opcode = reader.get<uint16_t>();
+                packet.data.assign(reader.rest(), reader.rest() + reader.left());
+                frames_.back().clientPackets.push_back(std::move(packet));
                 break;
+            }
             case kWindow:
                 windowFirstFrame_ = reader.get<uint64_t>();
                 break;
@@ -240,8 +247,10 @@ void SessionReplay::beginRecording(const ConnectInfo& info) {
     elapsedNs_ = 0;
     lastPoseNs_ = 0;
     connectInfo_ = info;
-    const std::string header = nlohmann::json{{"version", kVersion}, {"account", info.account}, {"expansion", info.expansion},
-                                              {"build", info.build}, {"realm", info.realmId}}.dump();
+    nlohmann::json headerJson{{"version", kVersion}, {"account", info.account}, {"expansion", info.expansion},
+                              {"build", info.build}, {"realm", info.realmId}};
+    if (!info.setup.empty()) headerJson["setup"] = nlohmann::json::parse(info.setup);
+    const std::string header = headerJson.dump();
     write(kHeader, std::vector<uint8_t>(header.begin(), header.end()));
     headerBytes_ = log_.size();
     started_ = true;
@@ -360,6 +369,22 @@ int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
     // the world (the character screen acts on it in the frame it is in). In the window: one recorded frame.
     constexpr int64_t kMergedFrameNs = 200'000'000;
     do {
+        // From the window on, what the session sent in this frame waits for the replaying client to send it too.
+        if (frameIndex_ >= windowFirstFrame_) {
+            for (const PacketRecord& packet : frames_[frameIndex_].clientPackets) {
+                const int64_t atNs = frameStartNs_[frameIndex_];
+                auto partner = std::find_if(replayWaiting_.begin(), replayWaiting_.end(), [&](const WaitingPacket& waiting) {
+                    return waiting.packet.opcode == packet.opcode && waiting.packet.data == packet.data;
+                });
+                if (partner == replayWaiting_.end()) {
+                    sessionWaiting_.push_back({atNs, packet});
+                } else {
+                    ++checkCount(packet.opcode).same;
+                    replayWaiting_.erase(partner);
+                }
+            }
+            expireWaitingPackets(frameStartNs_[frameIndex_]);
+        }
         deltaNs += frames_[frameIndex_].deltaNs;
         ++frameIndex_;
     } while (mergingFrames_ && frameIndex_ < windowFirstFrame_ && deltaNs + frames_[frameIndex_].deltaNs <= kMergedFrameNs &&
@@ -573,6 +598,80 @@ void SessionReplay::recordClientPacket(uint16_t opcode, const std::vector<uint8_
     writer.put<uint16_t>(opcode);
     writer.putBytes(data.data(), data.size());
     write(kClientPacket, writer.bytes);
+}
+
+SessionReplay::ClientPacketCount& SessionReplay::checkCount(uint16_t opcode) {
+    for (auto& [counted, count] : checkCounts_) {
+        if (counted == opcode) return count;
+    }
+    checkCounts_.emplace_back(opcode, ClientPacketCount{});
+    return checkCounts_.back().second;
+}
+
+void SessionReplay::checkClientPacket(uint16_t opcode, const std::vector<uint8_t>& data) {
+    if (mode_ != Mode::Replay || !started_ || holding_ || frameIndex_ < windowFirstFrame_ || frameIndex_ > frames_.size()) return;
+    const int64_t nowNs = frameStartNs_[std::min<size_t>(frameIndex_, frames_.size())];
+    auto partner = std::find_if(sessionWaiting_.begin(), sessionWaiting_.end(), [&](const WaitingPacket& waiting) {
+        return waiting.packet.opcode == opcode && waiting.packet.data == data;
+    });
+    if (partner != sessionWaiting_.end()) {
+        ++checkCount(opcode).same;
+        sessionWaiting_.erase(partner);
+        return;
+    }
+    replayWaiting_.push_back({nowNs, PacketRecord{opcode, data}});
+}
+
+void SessionReplay::expireWaitingPackets(int64_t nowNs) {
+    // What has waited kCheckNs has no partner with the same bytes. One of the same opcode on the other side, waiting
+    // as long: the same packet with other bytes. None: sent on one side only.
+    const auto old = [&](const WaitingPacket& waiting) { return nowNs - waiting.atNs > kCheckNs; };
+    for (size_t i = 0; i < sessionWaiting_.size();) {
+        if (!old(sessionWaiting_[i])) {
+            ++i;
+            continue;
+        }
+        const uint16_t opcode = sessionWaiting_[i].packet.opcode;
+        auto partner = std::find_if(replayWaiting_.begin(), replayWaiting_.end(),
+                                    [&](const WaitingPacket& waiting) { return waiting.packet.opcode == opcode; });
+        if (partner != replayWaiting_.end()) {
+            ++checkCount(opcode).changed;
+            replayWaiting_.erase(partner);
+        } else {
+            ++checkCount(opcode).missing;
+            if (checkLinesLeft_ > 0) {
+                --checkLinesLeft_;
+                LOG_WARNING("Session replay check: at ", static_cast<double>(sessionWaiting_[i].atNs) * 1e-9, " s the session sent opcode 0x",
+                            std::hex, opcode, std::dec, " (", sessionWaiting_[i].packet.data.size(), " bytes), this replay did not");
+            }
+        }
+        sessionWaiting_.erase(sessionWaiting_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    for (size_t i = 0; i < replayWaiting_.size();) {
+        if (!old(replayWaiting_[i])) {
+            ++i;
+            continue;
+        }
+        const uint16_t opcode = replayWaiting_[i].packet.opcode;
+        ++checkCount(opcode).extra;
+        if (checkLinesLeft_ > 0) {
+            --checkLinesLeft_;
+            LOG_WARNING("Session replay check: at ", static_cast<double>(replayWaiting_[i].atNs) * 1e-9, " s this replay would send opcode 0x",
+                        std::hex, opcode, std::dec, " (", replayWaiting_[i].packet.data.size(), " bytes), the session did not");
+        }
+        replayWaiting_.erase(replayWaiting_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+std::string SessionReplay::clientPacketCheck() {
+    expireWaitingPackets(frameStartNs_.back() + 2 * kCheckNs);
+    nlohmann::json counts = nlohmann::json::object();
+    for (const auto& [opcode, count] : checkCounts_) {
+        char name[8];
+        std::snprintf(name, sizeof(name), "0x%x", static_cast<unsigned>(opcode));
+        counts[name] = {{"same", count.same}, {"changed", count.changed}, {"missing", count.missing}, {"extra", count.extra}};
+    }
+    return counts.dump();
 }
 
 std::vector<SessionReplay::PacketRecord> SessionReplay::takeServerPackets() {

@@ -12,7 +12,8 @@
 //     instead of following events sees the same),
 //   - every packet the world server sent, in the frame it was handed to the
 //     game handler,
-//   - every packet the client sent (kept for comparison; a replay sends nothing),
+//   - every packet the client sent (a replay sends nothing; it compares what it would send with these, see
+//     ClientPacketCheck),
 //   - the character chosen on the character screen,
 //   - four times a second where the player stands and looks and what is
 //     targeted (a "pose").
@@ -62,6 +63,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace wowee::core {
@@ -85,6 +87,9 @@ public:
         std::string expansion;
         uint32_t build = 0;
         uint32_t realmId = 0;
+        // Application::sessionSetup of the recording client at the connect: window size, addons, configuration.
+        // Empty in recordings made before the header carried it.
+        std::string setup;
     };
 
     struct PacketRecord {
@@ -210,6 +215,25 @@ public:
 
     void recordServerPacket(uint16_t opcode, const std::vector<uint8_t>& data);
     void recordClientPacket(uint16_t opcode, const std::vector<uint8_t>& data);
+
+    /// Does the replay follow the session? What the replaying client would send, against what the recording
+    /// client sent. A replay that leaves the session's course (another window under a click, a key that means
+    /// something else) sends other packets. Counted per wire opcode, from the window's first frame on:
+    ///   same     sent here and in the session within kCheckSeconds of recorded time, with the same bytes
+    ///   changed  the same opcode on both sides, other bytes (movement packets carry the client's clock)
+    ///   missing  sent in the session, not here
+    ///   extra    sent here, not in the session
+    struct ClientPacketCount {
+        uint64_t same = 0;
+        uint64_t changed = 0;
+        uint64_t missing = 0;
+        uint64_t extra = 0;
+    };
+    /// Replay: a packet the client would send now.
+    void checkClientPacket(uint16_t opcode, const std::vector<uint8_t>& data);
+    /// Replay, at its end: the counts as JSON, {"0x13d": {"same": 1, "changed": 0, "missing": 0, "extra": 0}, ...}.
+    /// What still waits for a partner is counted as without one.
+    [[nodiscard]] std::string clientPacketCheck();
     /// Replay: the server packets of the frame in progress, once.
     std::vector<PacketRecord> takeServerPackets();
 
@@ -237,7 +261,7 @@ public:
 
 private:
     enum Tag : uint8_t {
-        kHeader = 'H',       // JSON: version, account, expansion, build, realm
+        kHeader = 'H',       // JSON: version, account, expansion, build, realm, setup
         kWindow = 'M',       // u64 first frame of the window (directly after the header; absent: whole session)
         kFrame = 'F',        // i64 delta time in nanoseconds
         kEvent = 'E',        // u32 SDL event type, then fields by type (see .cpp)
@@ -253,6 +277,7 @@ private:
         std::vector<std::vector<uint8_t>> events;
         std::vector<uint8_t> inputState;
         std::vector<PacketRecord> serverPackets;
+        std::vector<PacketRecord> clientPackets;
         std::optional<uint64_t> enterWorld;
         std::optional<Pose> pose;
     };
@@ -316,6 +341,19 @@ private:
     size_t eventFrame_ = 0;
     size_t eventCursor_ = 0;
     std::string textStorage_;        // a replayed text event points into this
+
+    // The sent-packet check: packets of either side that wait for their partner on the other.
+    static constexpr int64_t kCheckNs = 2'000'000'000;
+    struct WaitingPacket {
+        int64_t atNs = 0;            // recorded time
+        PacketRecord packet;
+    };
+    void expireWaitingPackets(int64_t nowNs);
+    std::vector<WaitingPacket> sessionWaiting_;   // sent in the session, not yet here
+    std::vector<WaitingPacket> replayWaiting_;    // sent here, not yet in the session
+    std::vector<std::pair<uint16_t, ClientPacketCount>> checkCounts_;
+    ClientPacketCount& checkCount(uint16_t opcode);
+    int checkLinesLeft_ = 40;
 
     uint64_t frameIndex_ = 0;        // frames begun, the header's included
 
