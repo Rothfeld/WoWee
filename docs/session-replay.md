@@ -189,14 +189,23 @@ on, per wire opcode:
     missing  sent in the session, not here
     extra    sent here, not in the session
 
-The first 40 packets without a partner are logged as they are found (`Session replay check: at 20.7 s this replay
+Per opcode, the first 12 packets without a partner are logged as they are found (`Session replay check: at 20.7 s this replay
 would send opcode 0x13d (8 bytes), the session did not`), and the counts at the replay's end:
 
     Session replay check, sent packets by opcode: {"0x13d":{"changed":0,"extra":2,"missing":0,"same":48}, ...}
 
-This works for recordings without a setup too. Which opcodes count is for the reader to decide: a selection
-(`CMSG_SET_SELECTION`) or a cast that is missing or extra is a replay off course; packets that carry the client's
-clock differ in bytes in every replay.
+This works for recordings without a setup too. Which opcodes count is for the reader to decide. Seen on five
+sessions of a rogue killing and looting creatures (34 min, replayed with the session's addons):
+
+- `changed` in every replay: movement packets, speed change acks, `CMSG_TIME_SYNC_RESP`, `CMSG_CAST_SPELL` (they
+  carry the client's clock or a cast counter).
+- `extra` selections and casts: none. A replay without the session's addon had them (the click that fell
+  through to the world).
+- `missing` `CMSG_SET_SELECTION` / `CMSG_LOOT`: 0 of 6 loots in one session, 7 of 16 in another. A right click on
+  a creature that is still falling dead is tested against its drawn triangles, and the replay's pose of the
+  falling body is not the session's. The loot window opens all the same (the server's answer is in the
+  recording). Open: why the pose differs.
+- `missing` `CMSG_GET_CHANNEL_MEMBER_COUNT`, `extra` `CMSG_ITEM_QUERY_SINGLE`: interface timers and caches.
 
 ## Cost while playing
 

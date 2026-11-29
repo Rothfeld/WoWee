@@ -638,9 +638,8 @@ void SessionReplay::expireWaitingPackets(int64_t nowNs) {
             ++checkCount(opcode).changed;
             replayWaiting_.erase(partner);
         } else {
-            ++checkCount(opcode).missing;
-            if (checkLinesLeft_ > 0) {
-                --checkLinesLeft_;
+            ClientPacketCount& count = checkCount(opcode);
+            if (++count.missing + count.extra <= kCheckLinesPerOpcode) {
                 LOG_WARNING("Session replay check: at ", static_cast<double>(sessionWaiting_[i].atNs) * 1e-9, " s the session sent opcode 0x",
                             std::hex, opcode, std::dec, " (", sessionWaiting_[i].packet.data.size(), " bytes), this replay did not");
             }
@@ -653,9 +652,8 @@ void SessionReplay::expireWaitingPackets(int64_t nowNs) {
             continue;
         }
         const uint16_t opcode = replayWaiting_[i].packet.opcode;
-        ++checkCount(opcode).extra;
-        if (checkLinesLeft_ > 0) {
-            --checkLinesLeft_;
+        ClientPacketCount& count = checkCount(opcode);
+        if (count.missing + ++count.extra <= kCheckLinesPerOpcode) {
             LOG_WARNING("Session replay check: at ", static_cast<double>(replayWaiting_[i].atNs) * 1e-9, " s this replay would send opcode 0x",
                         std::hex, opcode, std::dec, " (", replayWaiting_[i].packet.data.size(), " bytes), the session did not");
         }

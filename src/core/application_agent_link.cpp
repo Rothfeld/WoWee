@@ -343,7 +343,12 @@ void Application::serviceAgentLink(float deltaTime) {
                              {"panel", shown("return GetUIPanel ~= nil and (GetUIPanel('left') ~= nil or GetUIPanel('center') ~= nil or "
                                              "GetUIPanel('doublewide') ~= nil or GetUIPanel('fullscreen') ~= nil)")},
                              {"loot", shown("return LootFrame ~= nil and LootFrame:IsVisible() ~= nil and LootFrame:IsVisible() ~= false")},
-                             {"map", shown("return WorldMapFrame ~= nil and WorldMapFrame:IsVisible() ~= nil and WorldMapFrame:IsVisible() ~= false")}};
+                             {"map", shown("return WorldMapFrame ~= nil and WorldMapFrame:IsVisible() ~= nil and WorldMapFrame:IsVisible() ~= false")},
+                             // A window Escape would close that is no panel: an addon's (they enter themselves in
+                             // UISpecialFrames for that), a pinned item tooltip.
+                             {"window", shown("if UISpecialFrames == nil then return false end "
+                                              "for _, name in ipairs(UISpecialFrames) do local frame = getglobal(name) "
+                                              "if frame ~= nil and frame:IsVisible() then return true end end return false")}};
             }
             if (cameraController) {
                 out["camera"] = {{"yaw", cameraController->getYaw()}, {"pitch", cameraController->getPitch()},

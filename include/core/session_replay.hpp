@@ -353,7 +353,7 @@ private:
     std::vector<WaitingPacket> replayWaiting_;    // sent here, not yet in the session
     std::vector<std::pair<uint16_t, ClientPacketCount>> checkCounts_;
     ClientPacketCount& checkCount(uint16_t opcode);
-    int checkLinesLeft_ = 40;
+    static constexpr uint64_t kCheckLinesPerOpcode = 12;   // packets without a partner that are logged, per opcode
 
     uint64_t frameIndex_ = 0;        // frames begun, the header's included
 
