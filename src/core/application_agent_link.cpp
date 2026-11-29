@@ -310,6 +310,17 @@ void Application::serviceAgentLink(float deltaTime) {
             const auto& movement = gameHandler->getMovementInfo();
             const glm::vec3 player = coords::canonicalToServer(glm::vec3(movement.x, movement.y, movement.z));
             out["player"] = {{"x", player.x}, {"y", player.y}, {"z", player.z}, {"orientation", coords::canonicalToServerYaw(movement.orientation)}};
+            // What the interface has open, as it says itself: a chat line being typed takes the keys, the game menu
+            // and panels cover the scene. Who reads pictures and input of a session (a person's, replayed) cannot
+            // tell these from play without it.
+            if (auto* engine = (addonManager_ && addonsLoaded_) ? addonManager_->getLuaEngine() : nullptr) {
+                out["ui"] = {{"typing", engine->editBoxHasFocus()},
+                             {"game_menu", engine->evaluateBoolean("GameMenuFrame ~= nil and GameMenuFrame:IsShown() == 1")},
+                             {"panel", engine->evaluateBoolean("GetUIPanel ~= nil and (GetUIPanel('left') ~= nil or GetUIPanel('center') ~= nil or "
+                                                               "GetUIPanel('doublewide') ~= nil or GetUIPanel('fullscreen') ~= nil)")},
+                             {"loot", engine->evaluateBoolean("LootFrame ~= nil and LootFrame:IsShown() == 1")},
+                             {"map", engine->evaluateBoolean("WorldMapFrame ~= nil and WorldMapFrame:IsShown() == 1")}};
+            }
             if (cameraController) {
                 out["camera"] = {{"yaw", cameraController->getYaw()}, {"pitch", cameraController->getPitch()},
                                  {"distance", cameraController->zoomDistance()}};
