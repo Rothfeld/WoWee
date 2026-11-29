@@ -22,6 +22,11 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+extern "C" {
+#include <lauxlib.h>
+#include <lua.h>
+}
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -319,12 +324,26 @@ void Application::serviceAgentLink(float deltaTime) {
             // and panels cover the scene. Who reads pictures and input of a session (a person's, replayed) cannot
             // tell these from play without it.
             if (auto* engine = (addonManager_ && addonsLoaded_) ? addonManager_->getLuaEngine() : nullptr) {
+                // Asked of the Lua state directly, with one result taken: LuaEngine::evaluateBoolean runs its chunk
+                // for no results and then reads whatever lies on the stack.
+                lua_State* L = engine->getState();
+                const auto shown = [L](const char* expression) {
+                    const int base = lua_gettop(L);
+                    bool truth = false;
+                    if (luaL_loadstring(L, expression) == 0 && lua_pcall(L, 0, 1, 0) == 0) {
+                        truth = lua_toboolean(L, -1) != 0;
+                    } else {
+                        LOG_ERROR("Agent link: interface question failed: ", expression, ": ", lua_tostring(L, -1) ? lua_tostring(L, -1) : "?");
+                    }
+                    lua_settop(L, base);
+                    return truth;
+                };
                 out["ui"] = {{"typing", engine->editBoxHasFocus()},
-                             {"game_menu", engine->evaluateBoolean("GameMenuFrame ~= nil and GameMenuFrame:IsShown() == 1")},
-                             {"panel", engine->evaluateBoolean("GetUIPanel ~= nil and (GetUIPanel('left') ~= nil or GetUIPanel('center') ~= nil or "
-                                                               "GetUIPanel('doublewide') ~= nil or GetUIPanel('fullscreen') ~= nil)")},
-                             {"loot", engine->evaluateBoolean("LootFrame ~= nil and LootFrame:IsShown() == 1")},
-                             {"map", engine->evaluateBoolean("WorldMapFrame ~= nil and WorldMapFrame:IsShown() == 1")}};
+                             {"game_menu", shown("return GameMenuFrame ~= nil and GameMenuFrame:IsVisible() ~= nil and GameMenuFrame:IsVisible() ~= false")},
+                             {"panel", shown("return GetUIPanel ~= nil and (GetUIPanel('left') ~= nil or GetUIPanel('center') ~= nil or "
+                                             "GetUIPanel('doublewide') ~= nil or GetUIPanel('fullscreen') ~= nil)")},
+                             {"loot", shown("return LootFrame ~= nil and LootFrame:IsVisible() ~= nil and LootFrame:IsVisible() ~= false")},
+                             {"map", shown("return WorldMapFrame ~= nil and WorldMapFrame:IsVisible() ~= nil and WorldMapFrame:IsVisible() ~= false")}};
             }
             if (cameraController) {
                 out["camera"] = {{"yaw", cameraController->getYaw()}, {"pitch", cameraController->getPitch()},
