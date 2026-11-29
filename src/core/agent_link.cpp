@@ -204,6 +204,9 @@ void AgentLink::readCommands() {
                 const auto view = command.at("view").get<int>();
                 if (view < 1 || view > 5) throw std::runtime_error("view outside 1..5");
                 viewReset_ = view;
+                // Optional: the camera's distance and pitch in place of the view's own (a person's camera is not at one preset).
+                viewDistance_ = command.contains("distance") ? command.at("distance").get<float>() : std::numeric_limits<float>::quiet_NaN();
+                viewPitch_ = command.contains("pitch") ? command.at("pitch").get<float>() : std::numeric_limits<float>::quiet_NaN();
             } else if (type == "save_replay") {
                 // Answered with replay_saved once the frame has made the file (Application::serviceAgentLink).
                 const auto seconds = command.at("seconds").get<double>();

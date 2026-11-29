@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <limits>
 #include <cstdlib>
 #include <deque>
 #include <memory>
@@ -111,6 +112,9 @@ public:
 
     /// The camera view a view_reset asked for since the last call; 0 for none.
     int takeViewReset() { const int view = viewReset_; viewReset_ = 0; return view; }
+    /// Camera distance (yards) and pitch (degrees, negative looks down) a view reset asked for beside its view; NaN: the view's own.
+    [[nodiscard]] float viewDistance() const { return viewDistance_; }
+    [[nodiscard]] float viewPitch() const { return viewPitch_; }
     /// A session replay asked for with `save_replay` (path, seconds back from now), once.
     struct SaveReplay {
         std::string path;
@@ -162,6 +166,8 @@ private:
     std::unordered_set<std::string> stepPicks_;
     uint32_t frameHeight_ = 0;
     int viewReset_ = 0;
+    float viewDistance_ = std::numeric_limits<float>::quiet_NaN();
+    float viewPitch_ = std::numeric_limits<float>::quiet_NaN();
     std::optional<SaveReplay> saveReplay_;
     float stateRadius_ = 0.0f;
     std::string events_;

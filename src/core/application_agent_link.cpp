@@ -290,6 +290,11 @@ void Application::serviceAgentLink(float deltaTime) {
     if (const int view = agentLink_->takeViewReset(); view != 0) {
         if (inWorld && cameraController) {
             cameraController->setView(view);
+            if (!std::isnan(agentLink_->viewDistance()) || !std::isnan(agentLink_->viewPitch())) {
+                cameraController->setOrbit(cameraController->getYaw(),
+                                           std::isnan(agentLink_->viewPitch()) ? cameraController->getPitch() : agentLink_->viewPitch(),
+                                           std::isnan(agentLink_->viewDistance()) ? cameraController->zoomDistance() : agentLink_->viewDistance());
+            }
             gameHandler->clearTarget();
             if (addonManager_ && addonsLoaded_) {
                 if (!addonManager_->runScript("CloseAllWindows() ClearCursor() if ChatFrameEditBox then ChatFrameEditBox:Hide() end for i = 1, NUM_CHAT_WINDOWS do local frame = getglobal(\"ChatFrame\" .. i) if frame then frame:Clear() end end")) {
