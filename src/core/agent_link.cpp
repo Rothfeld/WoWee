@@ -341,7 +341,7 @@ void AgentLink::noteEvent(const SDL_Event& event) {
     events_ += entry.dump();
 }
 
-void AgentLink::endFrame(float deltaSeconds, const std::string& state, const std::string& load) {
+void AgentLink::endFrame(float deltaSeconds, const std::string& state, const std::string& load, const std::string& replay) {
     if (connectionFd_.load() < 0) return;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -360,6 +360,7 @@ void AgentLink::endFrame(float deltaSeconds, const std::string& state, const std
     json += ",\"events\":[" + events_ + "]";
     if (!state.empty()) json += ",\"state\":" + state;
     if (!load.empty()) json += ",\"load\":" + load;
+    if (!replay.empty()) json += ",\"replay\":" + replay;
     json += "}";
     enqueue(json, nullptr, 0, false);
 }

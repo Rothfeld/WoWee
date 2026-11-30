@@ -44,6 +44,9 @@ namespace core {
  *       in, so a program can wait for a finished scene before it starts:
  *       {"world":false,"tiles":0,"spawns":0} - a world load in progress,
  *       terrain tiles not yet finalized, creatures not yet spawned.
+ *       During a session replay a tick also carries "replay": {"frame":812,"seconds":13.52} - the recorded
+ *       frames run so far and the recorded time at this tick's end. A program that connects after the replay
+ *       began, or steps it, has the recording's own clock from this and not from summing "dt".
  *   {"type":"frame","frame":812,"width":640,"height":360,"stride":2560,"bytes":921600}
  *       followed by BGRA rows: the finished picture of that frame, interface
  *       included. Arrives two frames after its tick, when the GPU has it.
@@ -108,7 +111,7 @@ public:
     void noteEvent(const SDL_Event& event);
     /// End of the frame's event pump: send its tick. state is a JSON object,
     /// or empty for none.
-    void endFrame(float deltaSeconds, const std::string& state, const std::string& load);
+    void endFrame(float deltaSeconds, const std::string& state, const std::string& load, const std::string& replay = {});
 
     /// The camera view a view_reset asked for since the last call; 0 for none.
     int takeViewReset() { const int view = viewReset_; viewReset_ = 0; return view; }

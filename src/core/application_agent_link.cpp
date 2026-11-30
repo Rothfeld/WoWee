@@ -415,7 +415,11 @@ void Application::serviceAgentLink(float deltaTime) {
         {"world", worldLoader_ && worldLoader_->isLoadingWorld()},
         {"tiles", terrain ? terrain->getRemainingTileCount() : 0},
         {"spawns", entitySpawner_ ? entitySpawner_->pendingCreatureSpawnCount() : 0}}.dump();
-    agentLink_->endFrame(deltaTime, stateJson, load);
+    const auto& sessionReplay = SessionReplay::instance();
+    const std::string replay = sessionReplay.replaying() && sessionReplay.started()
+        ? nlohmann::json{{"frame", sessionReplay.frameIndex()}, {"seconds", sessionReplay.positionSeconds()}}.dump()
+        : std::string();
+    agentLink_->endFrame(deltaTime, stateJson, load, replay);
 }
 
 void Application::replayViewerKey(SDL_Scancode key, bool shift) {

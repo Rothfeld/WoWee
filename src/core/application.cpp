@@ -2537,6 +2537,10 @@ void Application::run() {
         if (sessionReplay.fastForwarding() || sessionReplay.holding()) {
             // Before the window, and while the world loads at its start: as fast as the client runs.
             lap("loop/after render");
+        } else if (sessionReplay.replaying() && sessionReplay.started() && agentLink_ && agentLink_->stepMode()) {
+            // A stepped replay has the pace of whoever steps it: each step runs one recorded frame on its recorded
+            // length of game time, and the next begins when it is asked for.
+            lap("loop/after render");
         } else if (sessionReplay.replaying() && sessionReplay.started()) {
             // As long as the recorded frame took, so that what the client times by the wall clock runs as it did.
             lap("loop/after render");
