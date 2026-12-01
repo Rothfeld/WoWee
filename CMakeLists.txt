@@ -620,7 +620,10 @@ set(WOWEE_SOURCES
     # Core
     src/core/application.cpp
     src/core/screen_recorder.cpp
+    src/core/agent_link.cpp
     src/core/session_replay.cpp
+    src/core/session_setup.cpp
+    src/core/application_agent_link.cpp
     src/core/entity_spawner.cpp
     src/core/entity_spawner_player.cpp
     src/core/entity_spawner_processing.cpp

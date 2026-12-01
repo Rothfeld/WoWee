@@ -228,6 +228,8 @@ public:
     // Movement clock / fall state setters (formerly accessed via friend)
     void resetMovementClock() {
         movementClockStart_ = std::chrono::steady_clock::now();
+        stepClockMode_ = false;
+        stepClockMs_ = 0;
         lastMovementTimestampMs_ = 0;
         lastPacketTimeMs_ = 0;
         sample_.reset();
@@ -237,6 +239,8 @@ public:
         playerServerSplineFlags_ = 0;
         playerServerSplineFacingTarget_ = 0;
     }
+    void setStepClockMode(bool enabled);
+    void advanceStepClockMs(uint32_t dtMs);
 
     // --- Packet clock of the local physics ---
     //
@@ -373,6 +377,8 @@ private:
     // Reference to GameHandler's movementInfo to avoid desync
     MovementInfo& movementInfo;
     std::chrono::steady_clock::time_point movementClockStart_ = std::chrono::steady_clock::now();
+    bool stepClockMode_ = false;
+    uint32_t stepClockMs_ = 0;
     uint32_t lastMovementTimestampMs_ = 0;
     bool serverMovementAllowed_ = true;
     bool playerServerSplinePendingSettle_ = false;

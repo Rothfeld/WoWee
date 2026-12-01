@@ -4,6 +4,7 @@
 #include "core/frame_stage_times.hpp"
 #include "rendering/sun_direction.hpp"
 
+#include <stdexcept>
 #include <fstream>
 #ifdef __GLIBC__
 #include <malloc.h>
@@ -1123,6 +1124,11 @@ void Renderer::shutdown() {
     // A recording in progress is finished, not abandoned: the file is only
     // playable once its index is written.
     if (recorder_) stopRecording();
+    if (agentCapture_) {
+        if (vkCtx) vkDeviceWaitIdle(vkCtx->getDevice());
+        agentCapture_->shutdown();
+        agentCapture_.reset();
+    }
 
     destroySecondaryCommandResources();
 
@@ -1565,6 +1571,7 @@ void Renderer::beginFrame() {
     // This slot's fence has just been waited on, so a frame it copied for the
     // recording two frames ago is complete.
     collectRecordedFrame(vkCtx->getCurrentFrame());
+    collectAgentFrame(vkCtx->getCurrentFrame());
 
     // FSR2 jitter pattern (§4.3 - delegates to PostProcessPipeline)
     if (postProcessPipeline_ && camera) postProcessPipeline_->applyJitter(camera.get());
@@ -1674,6 +1681,7 @@ void Renderer::passFrameUndrawn() {
     for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
         // Oldest first: the slot the next drawn frame takes was used longest ago.
         collectRecordedFrame((vkCtx->getCurrentFrame() + i) % MAX_FRAMES_IN_FLIGHT);
+        collectAgentFrame((vkCtx->getCurrentFrame() + i) % MAX_FRAMES_IN_FLIGHT);
     }
 
     // The parts of updatePerFrameUBO and of the grass pass that carry state
@@ -1809,6 +1817,9 @@ void Renderer::endFrame() {
 
     if (afterInterface_) afterInterface_(currentCmd);
 
+    // Before the recording, whose dot belongs in neither.
+    recordAgentFrame();
+
     // Last, so the recording holds everything the player sees - and then the
     // recording dot, which it does not.
     recordScreenCapture();
@@ -1924,6 +1935,43 @@ void Renderer::collectRecordedFrame(uint32_t frameSlot) {
         recordingFailure_ = recorder_->failure();
         stopRecording();
     }
+}
+
+void Renderer::collectAgentFrame(uint32_t frameSlot) {
+    if (!agentCapture_ || !vkCtx) return;
+    const ScreenCapture::Ready ready = agentCapture_->collect(frameSlot);
+    if (!ready.valid) return;
+    if (agentLink_) agentLink_->submitFrame(ready.pts, ready.bgra, agentCaptureWidth_, agentCaptureHeight_, ready.stride);
+    agentCapture_->release(ready.buffer);
+}
+
+void Renderer::recordAgentFrame() {
+    if (!agentLink_ || !vkCtx || currentCmd == VK_NULL_HANDLE) return;
+    const VkExtent2D extent = vkCtx->getSwapchainExtent();
+    const uint32_t wanted = agentLink_->frameHeight();
+    const core::RecordingSize size = wanted ? core::recordingFrameSize(extent.width, extent.height, wanted) : core::RecordingSize{};
+    if (size.width != agentCaptureWidth_ || size.height != agentCaptureHeight_) {
+        // Asked for, stopped, or the window changed shape: a readback of the new size.
+        if (agentCapture_) {
+            vkDeviceWaitIdle(vkCtx->getDevice());
+            agentCapture_->shutdown();
+            agentCapture_.reset();
+        }
+        agentCaptureWidth_ = size.width;
+        agentCaptureHeight_ = size.height;
+        if (size.width) {
+            agentCapture_ = std::make_unique<ScreenCapture>();
+            if (!agentCapture_->initialize(vkCtx, size.width, size.height)) {
+                throw std::runtime_error("Agent link: could not set up reading frames back from the GPU");
+            }
+        }
+    }
+    if (!agentCapture_) return;
+    const auto& images = vkCtx->getSwapchainImages();
+    if (currentImageIndex >= images.size()) return;
+    // A false return means every buffer is still out; the link counts what it drops,
+    // and a picture missing here shows as a frame number without one.
+    (void)agentCapture_->record(currentCmd, vkCtx->getCurrentFrame(), images[currentImageIndex], extent, agentLink_->frame());
 }
 
 void Renderer::recordScreenCapture() {

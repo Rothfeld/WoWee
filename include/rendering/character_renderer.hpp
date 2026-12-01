@@ -412,6 +412,17 @@ public:
     /// build 8606 picks units (docs/unit-size-rules.md).
     bool intersectInstance(uint32_t instanceId, const glm::vec3& origin,
                            const glm::vec3& direction, float& distance) const;
+    /// The triangles intersectInstance tests, in world space, three points
+    /// each, appended to `out`: the drawn batches at the current pose and the
+    /// attached weapons. Without the bounds sphere test that precedes them
+    /// there. False when the instance is not known.
+    bool appendInstancePickTriangles(uint32_t instanceId, std::vector<glm::vec3>& out) const;
+    /// While on, intersectInstance keeps each instance's skinned vertex
+    /// positions after its first ray and reuses them for later rays. For a
+    /// caller that sends many rays at one pose (the agent link's pick points:
+    /// up to 16 scene picks per unit). Turn off before poses change; turning
+    /// on or off empties the store.
+    void setPickPoseCache(bool on) { pickPoseCacheOn_ = on; pickPoseCache_.clear(); }
 
     /// How tall this character stands, from its feet to the top of its head,
     /// with its scale applied. The model origin is at the feet.
@@ -1022,6 +1033,8 @@ private:
 public:
     void processPendingNormalMaps(int budget = 4);
 private:
+    mutable std::unordered_map<uint32_t, std::vector<glm::vec3>> pickPoseCache_;
+    bool pickPoseCacheOn_ = false;
     InteriorLightQuery interiorLightQuery_;
     UnitFloorLightQuery unitFloorLightQuery_;
     glm::vec3 outdoorUnitAmbient_{0.5f};

@@ -4,6 +4,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -152,6 +154,7 @@ void SessionReplay::openReplay(const std::string& path) {
                 connectInfo_.expansion = header.at("expansion").get<std::string>();
                 connectInfo_.build = header.at("build").get<uint32_t>();
                 connectInfo_.realmId = header.at("realm").get<uint32_t>();
+                if (header.contains("setup")) connectInfo_.setup = header.at("setup").dump();
                 haveHeader = true;
                 frames_.emplace_back();  // what happens between the connect and the next frame's top
                 break;
@@ -173,8 +176,13 @@ void SessionReplay::openReplay(const std::string& path) {
                 frames_.back().serverPackets.push_back(std::move(packet));
                 break;
             }
-            case kClientPacket:
+            case kClientPacket: {
+                PacketRecord packet;
+                packet.opcode = reader.get<uint16_t>();
+                packet.data.assign(reader.rest(), reader.rest() + reader.left());
+                frames_.back().clientPackets.push_back(std::move(packet));
                 break;
+            }
             case kWindow:
                 windowFirstFrame_ = reader.get<uint64_t>();
                 break;
@@ -189,6 +197,13 @@ void SessionReplay::openReplay(const std::string& path) {
                 pose.cameraPitch = reader.get<float>();
                 pose.cameraDistance = reader.get<float>();
                 pose.target = reader.get<uint64_t>();
+                if (reader.left() >= 4 * sizeof(float)) {
+                    pose.hasAhead = true;
+                    pose.aheadX = reader.get<float>();
+                    pose.aheadY = reader.get<float>();
+                    pose.aheadZ = reader.get<float>();
+                    pose.aheadYawDeg = reader.get<float>();
+                }
                 frames_.back().pose = pose;
                 break;
             }
@@ -206,6 +221,9 @@ void SessionReplay::openReplay(const std::string& path) {
         throw std::runtime_error("session replay: " + path + " marks frame " + std::to_string(windowFirstFrame_) +
                                  " as the window's first, and has no pose there");
     }
+    applyKeyframes();
+    frameStartNs_.assign(frames_.size() + 1, 0);
+    for (size_t frame = 0; frame < frames_.size(); ++frame) frameStartNs_[frame + 1] = frameStartNs_[frame] + frames_[frame].deltaNs;
     mode_ = Mode::Replay;
     LOG_INFO("Session replay of ", path, ": ", frames_.size(), " frames, window from frame ", windowFirstFrame_,
              ", account ", connectInfo_.account, ", expansion ", connectInfo_.expansion, ", build ", connectInfo_.build);
@@ -222,16 +240,97 @@ void SessionReplay::beginRecording(const ConnectInfo& info) {
     log_.clear();
     overflowed_ = false;
     poseMarks_.clear();
+    entryMarks_.clear();
+    keyframeMarks_.clear();
+    frameOffset_ = 0;
+    afterFirstEntryOffset_.reset();
     elapsedNs_ = 0;
     lastPoseNs_ = 0;
     connectInfo_ = info;
-    const std::string header = nlohmann::json{{"version", kVersion}, {"account", info.account}, {"expansion", info.expansion},
-                                              {"build", info.build}, {"realm", info.realmId}}.dump();
+    nlohmann::json headerJson{{"version", kVersion}, {"account", info.account}, {"expansion", info.expansion},
+                              {"build", info.build}, {"realm", info.realmId}};
+    if (!info.setup.empty()) headerJson["setup"] = nlohmann::json::parse(info.setup);
+    const std::string header = headerJson.dump();
     write(kHeader, std::vector<uint8_t>(header.begin(), header.end()));
     headerBytes_ = log_.size();
     started_ = true;
     frameIndex_ = 1;  // as in a replay: the header's frame is the first
     LOG_INFO("Session recording begins: account ", info.account, ", expansion ", info.expansion, ", build ", info.build);
+}
+
+void SessionReplay::applyKeyframes() {
+    // Where the state keyframes lie: (frame, packet) of each begin and end marker.
+    struct Mark {
+        size_t frame;
+        size_t packet;
+    };
+    std::vector<std::pair<Mark, Mark>> keyframes;
+    std::optional<Mark> open;
+    std::optional<size_t> entered;
+    for (size_t frame = 0; frame < frames_.size(); ++frame) {
+        if (frames_[frame].enterWorld && !entered) entered = frame;
+        const auto& packets = frames_[frame].serverPackets;
+        for (size_t packet = 0; packet < packets.size(); ++packet) {
+            if (packets[packet].opcode == kKeyframeBeginOpcode) {
+                // A begin inside a keyframe (a server fault) opens nothing new: the playing client left out
+                // everything from the first begin to the end marker, and so does the replay.
+                if (open) LOG_WARNING("Session replay: keyframe begin inside a keyframe, frame ", frame);
+                else open = Mark{frame, packet};
+            } else if (packets[packet].opcode == kKeyframeEndOpcode && open) {
+                keyframes.push_back({*open, Mark{frame, packet}});
+                open.reset();
+            }
+        }
+    }
+    // The last whole keyframe that ends before the window's first frame (frames_[windowFirstFrame_ - 1]) is where
+    // the replay starts; without a window, or without one before it, the replay starts at the connect.
+    std::optional<size_t> chosen;
+    if (windowFirstFrame_ > 0 && entered) {
+        for (size_t i = 0; i < keyframes.size(); ++i) {
+            if (keyframes[i].first.frame > *entered && keyframes[i].second.frame + 1 < windowFirstFrame_) chosen = i;
+        }
+    }
+    // Last to first, so that earlier packet positions stay valid while packets are taken out.
+    for (size_t i = keyframes.size(); i-- > 0;) {
+        const auto [begin, end] = keyframes[i];
+        if (chosen && i == *chosen) {
+            // Kept: what lies between the markers, and all that follows. Gone: the markers and what the keyframe's
+            // first frame brought before it, which belongs to the state the keyframe replaces.
+            auto& last = frames_[end.frame].serverPackets;
+            last.erase(last.begin() + static_cast<std::ptrdiff_t>(end.packet));
+            auto& first = frames_[begin.frame].serverPackets;
+            first.erase(first.begin(), first.begin() + static_cast<std::ptrdiff_t>(begin.packet) + 1);
+            // The replay enters the world once, as the character the keyframe describes: the last one chosen before
+            // it (a session may log out and enter with another character any number of times).
+            for (size_t frame = begin.frame + 1; frame-- > *entered;) {
+                if (frames_[frame].enterWorld) {
+                    frames_[*entered].enterWorld = frames_[frame].enterWorld;
+                    break;
+                }
+            }
+            skipFrom_ = *entered + 1;
+            skipTo_ = begin.frame;
+            continue;
+        }
+        // As the playing client did: the keyframe is left out, markers included.
+        for (size_t frame = end.frame + 1; frame-- > begin.frame;) {
+            auto& packets = frames_[frame].serverPackets;
+            const size_t from = frame == begin.frame ? begin.packet : 0;
+            const size_t to = frame == end.frame ? end.packet + 1 : packets.size();
+            packets.erase(packets.begin() + static_cast<std::ptrdiff_t>(from), packets.begin() + static_cast<std::ptrdiff_t>(to));
+        }
+    }
+    if (open) {
+        // A recording cut off inside a keyframe: its part is left out like a whole one.
+        for (size_t frame = frames_.size(); frame-- > open->frame;) {
+            auto& packets = frames_[frame].serverPackets;
+            packets.erase(packets.begin() + static_cast<std::ptrdiff_t>(frame == open->frame ? open->packet : 0), packets.end());
+        }
+    }
+    LOG_INFO("Session replay: ", keyframes.size(), " state keyframes in the recording",
+             chosen ? ", starting from the one at frame " + std::to_string(skipTo_ + 1) + " (frames " + std::to_string(skipFrom_ + 1) + ".." +
+                          std::to_string(skipTo_) + " left out)"
+                    : std::string(", starting from the connect"));
 }
 
 int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
@@ -242,6 +341,8 @@ int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
         if (trace_) std::fflush(trace_);
         Writer writer;
         writer.put<int64_t>(liveDeltaNs);
+        frameOffset_ = log_.size();
+        if (!entryMarks_.empty() && !afterFirstEntryOffset_) afterFirstEntryOffset_ = frameOffset_;
         write(kFrame, writer.bytes);
         ++frameIndex_;
         elapsedNs_ += liveDeltaNs;
@@ -249,11 +350,18 @@ int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
     }
     if (trace_) std::fflush(trace_);
     eventCursor_ = 0;
-    if (holding_ || frameIndex_ >= frames_.size()) {
+    if (holding_ || waitingForWorld_ || frameIndex_ >= frames_.size()) {
         groupFirst_ = frameIndex_;  // nothing recorded belongs to this frame
         eventFrame_ = frameIndex_;
         return liveDeltaNs;
     }
+    if (paused_) {
+        groupFirst_ = frameIndex_;
+        eventFrame_ = frameIndex_;
+        return 0;  // no time passes: what is held in the recording moves nothing
+    }
+    // From the character's entry into the world straight to the state keyframe the replay starts from.
+    if (skipTo_ > skipFrom_ && frameIndex_ == skipFrom_) frameIndex_ = skipTo_;
     groupFirst_ = frameIndex_;
     eventFrame_ = frameIndex_;
     int64_t deltaNs = 0;
@@ -261,9 +369,25 @@ int64_t SessionReplay::beginFrame(int64_t liveDeltaNs) {
     // the world (the character screen acts on it in the frame it is in). In the window: one recorded frame.
     constexpr int64_t kMergedFrameNs = 200'000'000;
     do {
+        // From the window on, what the session sent in this frame waits for the replaying client to send it too.
+        if (frameIndex_ >= windowFirstFrame_) {
+            for (const PacketRecord& packet : frames_[frameIndex_].clientPackets) {
+                const int64_t atNs = frameStartNs_[frameIndex_];
+                auto partner = std::find_if(replayWaiting_.begin(), replayWaiting_.end(), [&](const WaitingPacket& waiting) {
+                    return waiting.packet.opcode == packet.opcode && waiting.packet.data == packet.data;
+                });
+                if (partner == replayWaiting_.end()) {
+                    sessionWaiting_.push_back({atNs, packet});
+                } else {
+                    ++checkCount(packet.opcode).same;
+                    replayWaiting_.erase(partner);
+                }
+            }
+            expireWaitingPackets(frameStartNs_[frameIndex_]);
+        }
         deltaNs += frames_[frameIndex_].deltaNs;
         ++frameIndex_;
-    } while (frameIndex_ < windowFirstFrame_ && deltaNs + frames_[frameIndex_].deltaNs <= kMergedFrameNs &&
+    } while (mergingFrames_ && frameIndex_ < windowFirstFrame_ && deltaNs + frames_[frameIndex_].deltaNs <= kMergedFrameNs &&
              !frames_[frameIndex_].enterWorld && !frames_[frameIndex_ - 1].enterWorld);
     return deltaNs;
 }
@@ -459,6 +583,12 @@ void SessionReplay::recordServerPacket(uint16_t opcode, const std::vector<uint8_
     Writer writer;
     writer.put<uint16_t>(opcode);
     writer.putBytes(data.data(), data.size());
+    if (opcode == kKeyframeBeginOpcode && (keyframeMarks_.empty() || keyframeMarks_.back().whole)) {
+        keyframeMarks_.push_back({.frame = frameIndex_ - 1, .frameOffset = frameOffset_, .elapsedNs = elapsedNs_});
+    } else if (opcode == kKeyframeEndOpcode && !keyframeMarks_.empty() && !keyframeMarks_.back().whole) {
+        keyframeMarks_.back().endFrame = frameIndex_ - 1;
+        keyframeMarks_.back().whole = true;
+    }
     write(kServerPacket, writer.bytes);
 }
 
@@ -468,6 +598,78 @@ void SessionReplay::recordClientPacket(uint16_t opcode, const std::vector<uint8_
     writer.put<uint16_t>(opcode);
     writer.putBytes(data.data(), data.size());
     write(kClientPacket, writer.bytes);
+}
+
+SessionReplay::ClientPacketCount& SessionReplay::checkCount(uint16_t opcode) {
+    for (auto& [counted, count] : checkCounts_) {
+        if (counted == opcode) return count;
+    }
+    checkCounts_.emplace_back(opcode, ClientPacketCount{});
+    return checkCounts_.back().second;
+}
+
+void SessionReplay::checkClientPacket(uint16_t opcode, const std::vector<uint8_t>& data) {
+    if (mode_ != Mode::Replay || !started_ || holding_ || frameIndex_ < windowFirstFrame_ || frameIndex_ > frames_.size()) return;
+    const int64_t nowNs = frameStartNs_[std::min<size_t>(frameIndex_, frames_.size())];
+    auto partner = std::find_if(sessionWaiting_.begin(), sessionWaiting_.end(), [&](const WaitingPacket& waiting) {
+        return waiting.packet.opcode == opcode && waiting.packet.data == data;
+    });
+    if (partner != sessionWaiting_.end()) {
+        ++checkCount(opcode).same;
+        sessionWaiting_.erase(partner);
+        return;
+    }
+    replayWaiting_.push_back({nowNs, PacketRecord{opcode, data}});
+}
+
+void SessionReplay::expireWaitingPackets(int64_t nowNs) {
+    // What has waited kCheckNs has no partner with the same bytes. One of the same opcode on the other side, waiting
+    // as long: the same packet with other bytes. None: sent on one side only.
+    const auto old = [&](const WaitingPacket& waiting) { return nowNs - waiting.atNs > kCheckNs; };
+    for (size_t i = 0; i < sessionWaiting_.size();) {
+        if (!old(sessionWaiting_[i])) {
+            ++i;
+            continue;
+        }
+        const uint16_t opcode = sessionWaiting_[i].packet.opcode;
+        auto partner = std::find_if(replayWaiting_.begin(), replayWaiting_.end(),
+                                    [&](const WaitingPacket& waiting) { return waiting.packet.opcode == opcode; });
+        if (partner != replayWaiting_.end()) {
+            ++checkCount(opcode).changed;
+            replayWaiting_.erase(partner);
+        } else {
+            ClientPacketCount& count = checkCount(opcode);
+            if (++count.missing + count.extra <= kCheckLinesPerOpcode) {
+                LOG_WARNING("Session replay check: at ", static_cast<double>(sessionWaiting_[i].atNs) * 1e-9, " s the session sent opcode 0x",
+                            std::hex, opcode, std::dec, " (", sessionWaiting_[i].packet.data.size(), " bytes), this replay did not");
+            }
+        }
+        sessionWaiting_.erase(sessionWaiting_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    for (size_t i = 0; i < replayWaiting_.size();) {
+        if (!old(replayWaiting_[i])) {
+            ++i;
+            continue;
+        }
+        const uint16_t opcode = replayWaiting_[i].packet.opcode;
+        ClientPacketCount& count = checkCount(opcode);
+        if (count.missing + ++count.extra <= kCheckLinesPerOpcode) {
+            LOG_WARNING("Session replay check: at ", static_cast<double>(replayWaiting_[i].atNs) * 1e-9, " s this replay would send opcode 0x",
+                        std::hex, opcode, std::dec, " (", replayWaiting_[i].packet.data.size(), " bytes), the session did not");
+        }
+        replayWaiting_.erase(replayWaiting_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+std::string SessionReplay::clientPacketCheck() {
+    expireWaitingPackets(frameStartNs_.back() + 2 * kCheckNs);
+    nlohmann::json counts = nlohmann::json::object();
+    for (const auto& [opcode, count] : checkCounts_) {
+        char name[8];
+        std::snprintf(name, sizeof(name), "0x%x", static_cast<unsigned>(opcode));
+        counts[name] = {{"same", count.same}, {"changed", count.changed}, {"missing", count.missing}, {"extra", count.extra}};
+    }
+    return counts.dump();
 }
 
 std::vector<SessionReplay::PacketRecord> SessionReplay::takeServerPackets() {
@@ -484,6 +686,7 @@ void SessionReplay::recordEnterWorld(uint64_t characterGuid) {
     if (!recording()) return;
     Writer writer;
     writer.put<uint64_t>(characterGuid);
+    entryMarks_.push_back({.frame = frameIndex_ - 1, .guid = characterGuid, .guidOffset = log_.size() + 5});
     write(kEnterWorld, writer.bytes);
 }
 
@@ -511,9 +714,53 @@ void SessionReplay::recordPose(const Pose& pose) {
     writer.put<float>(pose.cameraPitch);
     writer.put<float>(pose.cameraDistance);
     writer.put<uint64_t>(pose.target);
+    if (pose.hasAhead) {
+        writer.put<float>(pose.aheadX);
+        writer.put<float>(pose.aheadY);
+        writer.put<float>(pose.aheadZ);
+        writer.put<float>(pose.aheadYawDeg);
+    }
     write(kPose, writer.bytes);
     poseMarks_.push_back({frameIndex_, elapsedNs_});
     lastPoseNs_ = elapsedNs_;
+}
+
+void SessionReplay::setSpeed(double speed) {
+    speed_ = std::clamp(speed, 0.25, 16.0);
+}
+
+double SessionReplay::positionSeconds() const {
+    if (frameStartNs_.empty()) return 0.0;
+    return static_cast<double>(frameStartNs_[std::min<size_t>(frameIndex_, frames_.size())]) * 1e-9;
+}
+
+double SessionReplay::lengthSeconds() const {
+    return frameStartNs_.empty() ? 0.0 : static_cast<double>(frameStartNs_.back()) * 1e-9;
+}
+
+bool SessionReplay::seekTo(double seconds) {
+    if (mode_ != Mode::Replay || !started_ || holding_ || fastForwarding() || frameIndex_ >= frames_.size()) return false;
+    const auto wantedNs = static_cast<int64_t>(seconds * 1e9);
+    for (size_t frame = frameIndex_ + 1; frame < frames_.size(); ++frame) {
+        if (frameStartNs_[frame] >= wantedNs && frames_[frame - 1].pose) {
+            windowFirstFrame_ = frame;
+            windowPoseTaken_ = false;
+            paused_ = false;
+            LOG_INFO("Session replay: running on from frame ", frameIndex_, " to frame ", frame, " (", seconds, " s)");
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<double> SessionReplay::serverPacketSeconds(uint16_t opcode) const {
+    std::vector<double> seconds;
+    for (size_t frame = 0; frame < frames_.size(); ++frame) {
+        for (const PacketRecord& packet : frames_[frame].serverPackets) {
+            if (packet.opcode == opcode) seconds.push_back(static_cast<double>(frameStartNs_[frame]) * 1e-9);
+        }
+    }
+    return seconds;
 }
 
 std::optional<SessionReplay::Pose> SessionReplay::takeWindowPose() {
@@ -522,10 +769,9 @@ std::optional<SessionReplay::Pose> SessionReplay::takeWindowPose() {
     }
     windowPoseTaken_ = true;
     holding_ = true;
-    // Nothing is held while the replay stands: the window's first frame brings its own state.
-    keys_.fill(false);
-    mouseButtons_ = 0;
-    mods_ = SDL_KMOD_NONE;
+    // What was held in the frame before the window stays held while the replay stands (the caller keeps the
+    // character from moving meanwhile): a key that is let go and found down again is taken up a frame late by
+    // code that follows key transitions, and the window would begin a frame behind the recording.
     return frames_[windowFirstFrame_ - 1].pose;
 }
 
@@ -544,20 +790,53 @@ SessionReplay::SavedWindow SessionReplay::saveWindow(const std::string& path, do
         firstNs = mark.elapsedNs;
     }
     saved.seconds = static_cast<double>(elapsedNs_ - firstNs) * 1e-9;
-    std::FILE* out = std::fopen(path.c_str(), "wb");
-    if (!out) throw std::runtime_error("cannot write " + path);
+    // The last whole keyframe that a replay of this window would start from (the rule of applyKeyframes): after
+    // the first entry into the world, ended before the window's first frame.
+    const KeyframeMark* keyframe = nullptr;
+    if (saved.firstFrame > 0 && afterFirstEntryOffset_) {
+        for (const KeyframeMark& mark : keyframeMarks_) {
+            if (mark.whole && mark.frame > entryMarks_.front().frame && mark.endFrame + 1 < saved.firstFrame) keyframe = &mark;
+        }
+    }
+    // Head: header, window mark, the frames up to the first entry into the world. Then, with a keyframe, the
+    // session from the keyframe's frame on; without, all of it.
+    std::vector<uint8_t> head(log_.begin(), log_.begin() + static_cast<std::ptrdiff_t>(headerBytes_));
+    size_t headEnd = headerBytes_;
+    size_t restBegin = headerBytes_;
+    if (keyframe) {
+        const uint64_t leftOut = keyframe->frame - entryMarks_.front().frame - 1;
+        saved.firstFrame -= leftOut;
+        saved.lastFrame -= leftOut;
+        saved.fromKeyframe = true;
+        saved.leadSeconds = static_cast<double>(firstNs - keyframe->elapsedNs) * 1e-9;
+        headEnd = *afterFirstEntryOffset_;
+        restBegin = keyframe->frameOffset;
+    }
     Writer window;
     window.put<uint8_t>(kWindow);
     window.put<uint32_t>(sizeof(uint64_t));
     window.put<uint64_t>(saved.firstFrame);
-    const bool written = std::fwrite(log_.data(), 1, headerBytes_, out) == headerBytes_ &&
-                         std::fwrite(window.bytes.data(), 1, window.bytes.size(), out) == window.bytes.size() &&
-                         std::fwrite(log_.data() + headerBytes_, 1, log_.size() - headerBytes_, out) == log_.size() - headerBytes_;
+    head.insert(head.end(), window.bytes.begin(), window.bytes.end());
+    const size_t entriesBegin = head.size();
+    head.insert(head.end(), log_.begin() + static_cast<std::ptrdiff_t>(headerBytes_), log_.begin() + static_cast<std::ptrdiff_t>(headEnd));
+    if (keyframe) {
+        // The one entry the file keeps is made as the character the keyframe describes: the last chosen before it.
+        uint64_t guid = entryMarks_.front().guid;
+        for (const EntryMark& entry : entryMarks_) {
+            if (entry.frame <= keyframe->frame) guid = entry.guid;
+        }
+        std::memcpy(head.data() + entriesBegin + (entryMarks_.front().guidOffset - headerBytes_), &guid, sizeof(guid));
+    }
+    std::FILE* out = std::fopen(path.c_str(), "wb");
+    if (!out) throw std::runtime_error("cannot write " + path);
+    const bool written = std::fwrite(head.data(), 1, head.size(), out) == head.size() &&
+                         std::fwrite(log_.data() + restBegin, 1, log_.size() - restBegin, out) == log_.size() - restBegin;
     const bool closed = std::fclose(out) == 0;
     if (!written || !closed) throw std::runtime_error("writing " + path + " failed");
-    saved.bytes = log_.size() + window.bytes.size();
+    saved.bytes = head.size() + log_.size() - restBegin;
     LOG_INFO("Session replay saved: ", path, ", ", saved.bytes, " bytes, frames ", saved.firstFrame, "..", saved.lastFrame,
-             " (", saved.seconds, " s)");
+             " (", saved.seconds, " s)", saved.fromKeyframe ? ", from the state keyframe " + std::to_string(saved.leadSeconds) + " s before the window"
+                                                              : std::string(", whole session (no state keyframe before the window)"));
     return saved;
 }
 

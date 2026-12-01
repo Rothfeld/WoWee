@@ -1583,6 +1583,8 @@ void Application::run() {
         LOG_WARNING("Draw schedule: one tick in ", drawSchedule_.every(),
                     " is drawn while in the world (WOWEE_DRAW_EVERY)");
     }
+    agentLink_ = AgentLink::fromEnvironment();
+    if (renderer) renderer->setAgentLink(agentLink_.get());
 
     frameProfileEnabled_ = core::envFlagEnabled("WOWEE_FRAME_PROFILE", false);
     core::frameStageNotes().detailEnabled = frameProfileEnabled_;
@@ -1649,7 +1651,9 @@ void Application::run() {
     std::array<int, 4> lastPacing{-1, -1, -1, -1};
     auto& sessionReplay = SessionReplay::instance();
     sessionReplay.configureFromEnv();
+    replayViewer_ = sessionReplay.replaying() && core::envFlagEnabled("WOWEE_REPLAY_VIEWER");
     int replaySettledFrames = 0;  // frames in a row with nothing loading, at the start of a replayed window
+    std::optional<SessionReplay::Pose> replayWindowPose;   // placed; the window's first frame is still to come
     while (running && !window->shouldClose()) {
         const auto frameStart = std::chrono::steady_clock::now();
         if (sessionReplay.replaying() && !sessionReplay.started() && state == AppState::AUTHENTICATION) {
@@ -1664,6 +1668,15 @@ void Application::run() {
                 throw std::runtime_error("Session replay: the game handler refused the replayed world connect");
             }
             sessionReplay.beginReplay();
+            // Input means what it meant in the session only in the same setup.
+            if (info.setup.empty()) {
+                LOG_WARNING("Session replay: the recording carries no setup (made by a client before the header had it); whether "
+                            "this client's window, addons and configuration are the session's is unknown");
+            } else {
+                const auto differences = sessionSetupDifferences(info.setup, sessionSetup());
+                for (const std::string& difference : differences) LOG_WARNING("Session replay: setup differs: ", difference);
+                LOG_INFO("Session replay: setup compared with the recording's, ", differences.size(), " differences");
+            }
             setState(AppState::CHARACTER_SELECTION);
         }
         // The iteration cut into consecutive parts, each noted under
@@ -1684,7 +1697,9 @@ void Application::run() {
 
         // Handle watchdog mouse-release request on the main thread where
         // SDL video calls are safe (required by SDL2 threading model).
-        if (watchdogRequestRelease.exchange(false, std::memory_order_acq_rel)) {
+        // A client stepped by a program stands between steps for as long as the program takes: that is no stall, and
+        // releasing the pointer capture would end a mouse-look drag the program holds.
+        if (watchdogRequestRelease.exchange(false, std::memory_order_acq_rel) && !(agentLink_ && agentLink_->stepMode())) {
             // SDL3 captures per window rather than globally. The focused window is the one the player is pointing at, and relative mode means nothing for any other - so that is the one to ask.
             SDL_SetWindowRelativeMouseMode(SDL_GetKeyboardFocus(), false);
             SDL_ShowCursor();
@@ -1710,8 +1725,13 @@ void Application::run() {
         //
         // A replay has its own pace: the recorded length of each tick in its
         // window, none before it (see the end of this loop). This client's
-        // caps would stretch both.
-        if (window && !(sessionReplay.replaying() && sessionReplay.started())) {
+        // caps would stretch both. A stepped tick has the pace of whoever steps it.
+        if (agentLink_) agentLink_->beginFrame();
+        const uint32_t agentStepMs = (agentLink_ && agentLink_->stepMode()) ? agentLink_->waitForStepMs() : 0U;
+        // A stepped tick draws its picture when the step command asks for one (core/draw_schedule.hpp).
+        if (agentStepMs > 0U) drawSchedule_.request(agentLink_->stepShouldRender());
+
+        if (window && agentStepMs == 0U && !(sessionReplay.replaying() && sessionReplay.started())) {
             SDL_Window* sdlWindow = window->getSDLWindow();
             const bool minimised =
                 sdlWindow && (SDL_GetWindowFlags(sdlWindow) & SDL_WINDOW_MINIMIZED) != 0;
@@ -1741,16 +1761,24 @@ void Application::run() {
         // together from one clock reading so the two cannot disagree about
         // where the frame began.
         // A replay runs on the recorded deltas; a recording keeps the one this frame runs on.
+        sessionReplay.setWaitingForWorld(sessionReplay.fastForwarding() && worldLoader_ && worldLoader_->isLoadingWorld());
+        sessionReplay.setMergingFrames(state == AppState::IN_GAME && gameHandler && gameHandler->isInWorld());
         const std::int64_t pacedNs = pacer.tickNs();
-        const std::int64_t deltaNs = sessionReplay.beginFrame(pacedNs);
+        const std::int64_t deltaNs = sessionReplay.beginFrame(
+            agentStepMs > 0U ? static_cast<std::int64_t>(agentStepMs) * 1'000'000LL : pacedNs);
         // Movement integrates in bounded collision substeps. Preserve elapsed
         // time here so low rendering rates do not slow movement relative to
         // the server clock.
-        const float deltaTime = FramePacer::toSeconds(deltaNs, std::numeric_limits<float>::max());
+        const float deltaTime = agentStepMs > 0U && !sessionReplay.replaying()
+            ? static_cast<float>(agentStepMs) * 0.001f
+            : FramePacer::toSeconds(deltaNs, std::numeric_limits<float>::max());
         // The instant this frame's physics integrates up to; movement packets
         // are stamped with it (MovementHandler::beginFrame).
         if (gameHandler && gameHandler->getMovementHandler()) {
-            gameHandler->getMovementHandler()->beginFrame();
+            auto* mh = gameHandler->getMovementHandler();
+            mh->setStepClockMode(agentStepMs > 0U);
+            if (agentStepMs > 0U) mh->advanceStepClockMs(agentStepMs);
+            mh->beginFrame();
         }
 
         if (renderer && renderer->getCameraController() && ImGui::GetIO().WantCaptureMouse) {
@@ -1798,6 +1826,10 @@ void Application::run() {
                         *out = live;
                         return true;
                     }
+                    // The person watching steers the replay with the live keyboard; nothing else live gets through.
+                    if (replayViewer_ && live.type == SDL_EVENT_KEY_DOWN && !live.key.repeat) {
+                        replayViewerKey(live.key.scancode, (live.key.mod & SDL_KMOD_SHIFT) != 0);
+                    }
                 }
                 return sessionReplay.nextEvent(out, mainWindowId);
             }
@@ -1806,6 +1838,7 @@ void Application::run() {
             return true;
         };
         while (pollEvent(&event)) {
+            if (agentLink_) agentLink_->noteEvent(event);
             if (core::envFlagEnabled("WOWEE_INPUT_TRACE") &&
                 (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_MOTION)) {
                 float mx = 0, my = 0;
@@ -2301,6 +2334,7 @@ void Application::run() {
             }
         }
         sessionReplay.syncInputState();
+        if (agentLink_) serviceAgentLink(deltaTime);
 
         if (window->shouldClose()) {
             break;
@@ -2382,10 +2416,12 @@ void Application::run() {
         auto* replayCamera = renderer ? renderer->getCameraController() : nullptr;
         if (sessionReplay.recording() && inWorldNow && replayCamera) {
             const auto& movement = gameHandler->getMovementInfo();
+            const glm::vec3 ahead = coords::renderToCanonical(renderer->getCharacterPosition());
             sessionReplay.recordPose({.mapId = gameHandler->getCurrentMapId(), .x = movement.x, .y = movement.y, .z = movement.z,
                                       .orientation = movement.orientation, .cameraYaw = replayCamera->getYaw(),
                                       .cameraPitch = replayCamera->getPitch(), .cameraDistance = replayCamera->zoomDistance(),
-                                      .target = gameHandler->getTargetGuid()});
+                                      .target = gameHandler->getTargetGuid(), .hasAhead = true, .aheadX = ahead.x, .aheadY = ahead.y,
+                                      .aheadZ = ahead.z, .aheadYawDeg = renderer->getCharacterYaw()});
         }
         if (const auto pose = sessionReplay.takeWindowPose()) {
             // The part before the window ran on merged frames; the player is put where the recording had them.
@@ -2403,8 +2439,19 @@ void Application::run() {
                 gameHandler->worldEntryCallbackRef()(pose->mapId, server.x, server.y, server.z, false);
             }
             replayCamera->setOrbit(pose->cameraYaw, pose->cameraPitch, pose->cameraDistance);
-            // A teleport keeps the character from moving for a moment; the recording walks on in its next frame.
-            replayCamera->suppressMovementFor(0.0f);
+            // The keys of the recording stay held while the replay stands for the world to load; the character
+            // does not act on them until the window plays (see the release below).
+            replayCamera->suppressMovementFor(3600.0f);
+            if (pose->hasAhead) {
+                // The character itself stands where the last recorded physics step left it, one step on from
+                // MovementInfo (which the next update fills from the character).
+                const glm::vec3 renderPos = coords::canonicalToRender(glm::vec3(pose->aheadX, pose->aheadY, pose->aheadZ));
+                renderer->getCharacterPosition() = renderPos;
+                if (auto* follow = replayCamera->getFollowTargetMutable()) *follow = renderPos;
+                replayCamera->setFacingYaw(pose->aheadYawDeg);
+                renderer->setCharacterYaw(pose->aheadYawDeg);
+            }
+            replayWindowPose = pose;
             if (pose->target != gameHandler->getTargetGuid()) {
                 if (pose->target) gameHandler->setTarget(pose->target); else gameHandler->clearTarget();
             }
@@ -2416,11 +2463,21 @@ void Application::run() {
                                  (entitySpawner_ && entitySpawner_->pendingCreatureSpawnCount() > 0);
             replaySettledFrames = loading ? 0 : replaySettledFrames + 1;
             if (replaySettledFrames >= 30) {
+                // Played from the next frame on: the character acts on the recorded input again, and MovementInfo
+                // is what the recording had at this point (the updates while the replay stood filled it from the
+                // character, which is one physics step on).
                 sessionReplay.release();
+                replayCamera->suppressMovementFor(0.0f);
+                if (replayWindowPose) {
+                    gameHandler->setPosition(replayWindowPose->x, replayWindowPose->y, replayWindowPose->z);
+                    gameHandler->setOrientation(replayWindowPose->orientation);
+                }
+                replayWindowPose.reset();
                 LOG_INFO("Session replay: world loaded, playing the window");
             }
         }
-        if (sessionReplay.tracing() && sessionReplay.started() && inWorldNow && !sessionReplay.fastForwarding() && !sessionReplay.holding()) {
+        if (sessionReplay.tracing() && sessionReplay.started() && inWorldNow && !sessionReplay.fastForwarding() && !sessionReplay.holding() &&
+            !sessionReplay.paused()) {
             const auto& movement = gameHandler->getMovementInfo();
             uint32_t health = 0;
             if (const auto own = gameHandler->getEntityManager().getEntity(gameHandler->getPlayerGuid())) {
@@ -2433,8 +2490,10 @@ void Application::run() {
                           gameHandler->getEntityManager().getEntities().size());
             sessionReplay.trace(line);
         }
-        if (sessionReplay.finished()) {
+        // A replay ends the main loop with its recording; for a person watching, the client stays as the recording left it.
+        if (sessionReplay.finished() && !replayViewer_) {
             LOG_INFO("Session replay: the recording has ended after ", sessionReplay.frameIndex(), " frames");
+            LOG_INFO("Session replay check, sent packets by opcode: ", sessionReplay.clientPacketCheck());
             break;
         }
         if (window->shouldClose()) {
@@ -2478,11 +2537,18 @@ void Application::run() {
         if (sessionReplay.fastForwarding() || sessionReplay.holding()) {
             // Before the window, and while the world loads at its start: as fast as the client runs.
             lap("loop/after render");
+        } else if (sessionReplay.replaying() && sessionReplay.started() && agentLink_ && agentLink_->stepMode()) {
+            // A stepped replay has the pace of whoever steps it: each step runs one recorded frame on its recorded
+            // length of game time, and the next begins when it is asked for.
+            lap("loop/after render");
         } else if (sessionReplay.replaying() && sessionReplay.started()) {
             // As long as the recorded frame took, so that what the client times by the wall clock runs as it did.
             lap("loop/after render");
-            std::this_thread::sleep_until(frameStart + std::chrono::nanoseconds(deltaNs));
-        } else {
+            // A viewer's speed divides the wait; a paused replay (no recorded time in the frame) idles at 60 Hz.
+            const auto waitNs = sessionReplay.paused() ? std::int64_t{16'666'667}
+                                                       : static_cast<std::int64_t>(static_cast<double>(deltaNs) / sessionReplay.speed());
+            std::this_thread::sleep_until(frameStart + std::chrono::nanoseconds(waitNs));
+        } else if (!(agentLink_ && agentLink_->stepMode())) {
             const auto targetFrame = window->isVsyncEnabled()
                 ? std::chrono::microseconds(16667)
                 : std::chrono::microseconds(4167);
@@ -2686,6 +2752,7 @@ void Application::shutdown() {
     // before VkContext::shutdown() calls vmaDestroyAllocator().
     LOG_DEBUG("Shutting down renderer...");
     if (renderer) {
+        renderer->setAgentLink(nullptr);
         renderer->shutdown();
     }
     LOG_DEBUG("Renderer shutdown complete, resetting...");
@@ -3773,9 +3840,14 @@ void Application::applyServerMovementState(float deltaTime) {
         auto* movement = gameHandler->getMovementHandler();
         const bool splineJustLanded =
             movement && movement->consumePlayerServerSplineLanding(landedSplineFlags);
+        // An unreleased corpse is server controlled only to lock its input and facing: the
+        // server moves it by teleport (a summon, a GM, the agent episode reset), which sets
+        // the movement position and not the entity's. Taking the entity's position here put
+        // the character back on the spot it died on after such a teleport.
+        const bool deadCorpse = gameHandler->isPlayerDead() && !gameHandler->isPlayerGhost();
         const bool serverDrivenNow =
             (renderer->getCameraController() &&
-             renderer->getCameraController()->isServerControlled()) ||
+             renderer->getCameraController()->isServerControlled() && !deadCorpse) ||
             splineJustLanded;
         if (serverDrivenNow) {
             if (auto self = gameHandler->getEntityManager().getEntity(gameHandler->getPlayerGuid())) {
@@ -6870,6 +6942,8 @@ void Application::render() {
             }
         });
     }
+
+    if (replayViewer_) drawReplayViewer();
 
     // Render UI on top (ends ImGui frame with ImGui::Render())
     if (uiManager) {

@@ -123,13 +123,67 @@ inline void refileBounds(SpatialGrid& grid,
     insertBounds(grid, newMin, newMax, id);
 }
 
+/// A set of ids for one query at a time, emptied in constant time and reused:
+/// a table probed in place, each slot stamped with the query it was written
+/// in. A node-based set allocates per id and frees per id at clear(), which
+/// for floor and ray queries (several per moving unit per frame) was a fifth
+/// of the main thread.
+class IdScratchSet {
+public:
+    void clear() {
+        if (++generation_ == 0) {  // wrapped: stale stamps could match again
+            std::fill(slots_.begin(), slots_.end(), Slot{});
+            generation_ = 1;
+        }
+        size_ = 0;
+    }
+
+    /// True when the id was not in the set yet.
+    bool insert(uint32_t id) {
+        if ((size_ + 1) * 2 > slots_.size()) grow();
+        return place(id);
+    }
+
+private:
+    struct Slot {
+        uint32_t id = 0;
+        uint32_t generation = 0;  // 0 is never a live generation
+    };
+
+    bool place(uint32_t id) {
+        const size_t mask = slots_.size() - 1;
+        for (size_t at = (id * 2654435761u) & mask;; at = (at + 1) & mask) {
+            Slot& slot = slots_[at];
+            if (slot.generation != generation_) {
+                slot = Slot{.id = id, .generation = generation_};
+                ++size_;
+                return true;
+            }
+            if (slot.id == id) return false;
+        }
+    }
+
+    void grow() {
+        std::vector<Slot> old = std::move(slots_);
+        slots_.assign(std::max<size_t>(64, old.size() * 2), Slot{});
+        size_ = 0;
+        for (const Slot& slot : old) {
+            if (slot.generation == generation_) place(slot.id);
+        }
+    }
+
+    std::vector<Slot> slots_;
+    size_t size_ = 0;
+    uint32_t generation_ = 1;
+};
+
 /// The distinct ids filed in any cell the query box reaches, in the order the
 /// grid walks them. An instance spanning several cells is offered once.
 ///
 /// `seen` is the caller's scratch set, passed in because both callers hold a
 /// thread_local one: these queries run on the camera's async threads.
 inline void gatherIds(const SpatialGrid& grid, const glm::vec3& queryMin,
-                      const glm::vec3& queryMax, std::unordered_set<uint32_t>& seen,
+                      const glm::vec3& queryMax, IdScratchSet& seen,
                       const std::function<void(uint32_t)>& onId) {
     seen.clear();
     const GridCell minCell = toSpatialCell(queryMin);
@@ -140,7 +194,7 @@ inline void gatherIds(const SpatialGrid& grid, const glm::vec3& queryMin,
                 auto it = grid.find(GridCell{.x = x, .y = y, .z = z});
                 if (it == grid.end()) continue;
                 for (uint32_t id : it->second) {
-                    if (!seen.insert(id).second) continue;
+                    if (!seen.insert(id)) continue;
                     onId(id);
                 }
             }

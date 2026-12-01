@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/agent_link.hpp"
 #include "core/window.hpp"
 #include "core/draw_schedule.hpp"
 #include "core/npc_interaction_facing.hpp"
@@ -116,6 +117,12 @@ public:
     /// The world map FrameXML's map API answers from; built on first use,
     /// once the DBC layout and assets are loaded. Null before that.
     rendering::world_map::MapNavigator* mapNavigator();
+    /// What a session's input means depends on besides the packets, as JSON: client version, window size, the
+    /// addons that load with the client (name, hash of their files) and the configuration files' contents. A
+    /// recording carries it in its header (core/session_replay.hpp).
+    [[nodiscard]] std::string sessionSetup() const;
+    /// Every way `own` differs from `recorded` (two sessionSetup texts), one line each.
+    [[nodiscard]] static std::vector<std::string> sessionSetupDifferences(const std::string& recorded, const std::string& own);
     addons::AddonManager* getAddonManager() { return addonManager_.get(); }
     game::ExpansionRegistry* getExpansionRegistry() { return expansionRegistry_.get(); }
 
@@ -266,6 +273,16 @@ private:
     int screenshotFrames_ = 0;
     /// WOWEE_RECORD: a recording from start-up, then quit. See runFrame.
     int envRecordFrames_ = 0;
+    /// WOWEE_AGENT_SOCKET: frames and consumed input for tools/agent.
+    std::unique_ptr<AgentLink> agentLink_;
+    /// Apply what the link asked for and send this frame's tick (application_agent_link.cpp).
+    void serviceAgentLink(float deltaTime);
+    /// Replay viewer (WOWEE_REPLAY_VIEWER=1 with WOWEE_SESSION_REPLAY): a key the person watching pressed, and the
+    /// bar drawn over the replayed picture. docs/session-replay.md lists the keys.
+    void replayViewerKey(SDL_Scancode key, bool shift);
+    void drawReplayViewer();
+    bool replayViewer_ = false;
+    std::optional<std::vector<double>> replayKillSeconds_;  // when the recording's SMSG_PARTYKILLLOG packets came
     std::chrono::steady_clock::time_point envRecordStart_{};
 
     void setupUICallbacks();

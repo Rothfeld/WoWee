@@ -282,3 +282,142 @@ TEST_CASE("a session is kept only when recording was turned on", "[session_repla
     on.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1});
     REQUIRE(on.recording());
 }
+
+TEST_CASE("a window replay from a keyframe enters as the character chosen last before it", "[session_replay]") {
+    const std::string path = tempFile("wowee_test_session_keyframe_characters.wsr");
+    SessionReplay session;
+    session.enableRecording();
+    session.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1});
+    for (int i = 0; i < 200; ++i) {
+        session.beginFrame(kFrameNs);
+        const auto frame = static_cast<uint16_t>(session.frameIndex());
+        if (frame == 5) session.recordEnterWorld(0x1);
+        if (frame == 40) session.recordEnterWorld(0x6);   // logged out, back as another character
+        if (frame == 100) {
+            session.recordServerPacket(wowee::core::kKeyframeBeginOpcode, {});
+            session.recordServerPacket(9100, {1});
+            session.recordServerPacket(wowee::core::kKeyframeEndOpcode, {});
+        }
+        session.recordServerPacket(frame, {});
+        session.recordPose({.mapId = 0, .x = static_cast<float>(frame)});
+    }
+    session.saveWindow(path, 50.0 * static_cast<double>(kFrameNs) * 1e-9);
+    session.close();
+
+    SessionReplay replay;
+    replay.openReplay(path);
+    replay.beginReplay();
+    std::vector<uint64_t> entered;
+    while (!replay.finished()) {
+        replay.beginFrame(kFrameNs);
+        if (const auto guid = replay.takeEnterWorld()) entered.push_back(*guid);
+        replay.takeServerPackets();
+        if (replay.takeWindowPose()) replay.release();
+    }
+    REQUIRE(entered == std::vector<uint64_t>{0x6});
+    std::filesystem::remove(path);
+}
+
+TEST_CASE("a window replay starts from the last state keyframe before it", "[session_replay]") {
+    const std::string path = tempFile("wowee_test_session_keyframe.wsr");
+    const std::string whole = tempFile("wowee_test_session_keyframe_whole.wsr");
+    SessionReplay session;
+    session.enableRecording();
+    session.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1});
+    for (int i = 0; i < 200; ++i) {
+        session.beginFrame(kFrameNs);
+        const auto frame = static_cast<uint16_t>(session.frameIndex());
+        if (frame == 5) session.recordEnterWorld(0x1234);
+        if (frame == 60 || frame == 100) {
+            // The server's keyframe: markers around what a login at this moment would be sent.
+            session.recordServerPacket(wowee::core::kKeyframeBeginOpcode, {});
+            session.recordServerPacket(static_cast<uint16_t>(9000 + frame), {1});
+            session.recordServerPacket(static_cast<uint16_t>(9500 + frame), {2});
+            session.recordServerPacket(wowee::core::kKeyframeEndOpcode, {});
+        }
+        session.recordServerPacket(frame, {});
+        session.recordPose({.mapId = 1, .x = static_cast<float>(frame), .y = 0.0f, .z = 0.0f, .orientation = 0.0f,
+                            .cameraYaw = 0.0f, .cameraPitch = 0.0f, .cameraDistance = 10.0f, .target = 0});
+    }
+    // The window begins near the session's frame 141. The file holds frames up to the entry (5) and from the
+    // keyframe's (100) on: 94 frames fewer, and the window's first frame is numbered accordingly.
+    const auto saved = session.saveWindow(path, 3.0);
+    REQUIRE(saved.fromKeyframe);
+    REQUIRE(saved.firstFrame > 40);
+    REQUIRE(saved.firstFrame < 50);
+    REQUIRE(saved.lastFrame == 201 - 94);
+    REQUIRE(saved.leadSeconds > 0.0);
+    const auto all = session.saveWindow(whole, 3600.0);
+    REQUIRE_FALSE(all.fromKeyframe);
+    REQUIRE(all.lastFrame == 201);
+    REQUIRE(std::filesystem::file_size(path) < std::filesystem::file_size(whole) * 6 / 10);
+
+    SECTION("with a window: connect and character choice, then the keyframe, then the stream after it") {
+        SessionReplay replay = load(path);
+        replay.beginReplay();
+        std::vector<uint16_t> opcodes;
+        std::vector<uint64_t> frames;
+        while (replay.fastForwarding()) {
+            replay.beginFrame(1);
+            frames.push_back(replay.frameIndex());
+            for (const auto& packet : replay.takeServerPackets()) opcodes.push_back(packet.opcode);
+        }
+        // Frames 2..5 (up to the character's entry), then straight to frame 100.
+        REQUIRE(opcodes.size() > 6);
+        REQUIRE(std::vector<uint16_t>(opcodes.begin(), opcodes.begin() + 7) == std::vector<uint16_t>{2, 3, 4, 5, 9100, 9600, 100});
+        for (const uint16_t opcode : opcodes) {
+            REQUIRE(opcode != wowee::core::kKeyframeBeginOpcode);
+            REQUIRE(opcode != wowee::core::kKeyframeEndOpcode);
+            REQUIRE(opcode != 9060);  // the earlier keyframe is left out like everything before the chosen one
+            REQUIRE((opcode <= 5 || opcode >= 100));
+        }
+        REQUIRE(replay.frameIndex() == saved.firstFrame);
+        REQUIRE(replay.takeWindowPose().has_value());
+    }
+
+    SECTION("without a window: every keyframe is left out, as the playing client left it out") {
+        SessionReplay replay = load(whole);
+        replay.beginReplay();
+        for (uint64_t frame = 2; frame <= 201; ++frame) {
+            replay.beginFrame(1);
+            const auto packets = replay.takeServerPackets();
+            REQUIRE(packets.size() == 1);
+            REQUIRE(packets[0].opcode == frame);
+        }
+    }
+    std::filesystem::remove(path);
+    std::filesystem::remove(whole);
+}
+
+TEST_CASE("a replay counts what it would send against what the session sent", "[session_replay]") {
+    const std::string path = tempFile("wowee_test_session_sent_check.wsr");
+    SessionReplay session;
+    session.enableRecording();
+    session.beginRecording({.account = "TESTER", .expansion = "tbc", .build = 8606, .realmId = 1, .setup = R"({"window":[1280,720]})"});
+    for (int i = 0; i < 200; ++i) {
+        session.beginFrame(kFrameNs);
+        const auto frame = session.frameIndex();
+        if (frame == 10) session.recordClientPacket(0x13D, {1, 2, 3});   // the replay sends the same, a frame later
+        if (frame == 20) session.recordClientPacket(0x0B5, {7, 7});      // the replay sends it with other bytes
+        if (frame == 30) session.recordClientPacket(0x12E, {4});         // the replay does not send it
+        session.recordPose({.mapId = 0});
+    }
+    session.saveWindow(path, 1e9);   // longer than the session: all of it
+    session.close();
+
+    SessionReplay replay;
+    replay.openReplay(path);
+    REQUIRE(replay.connectInfo().setup == R"({"window":[1280,720]})");
+    replay.beginReplay();
+    while (!replay.finished()) {
+        replay.beginFrame(kFrameNs);
+        const auto frame = replay.frameIndex();
+        if (frame == 11) replay.checkClientPacket(0x13D, {1, 2, 3});
+        if (frame == 20) replay.checkClientPacket(0x0B5, {7, 8});
+        if (frame == 50) replay.checkClientPacket(0x141, {});            // the session did not send it
+    }
+    REQUIRE(replay.clientPacketCheck() ==
+            R"({"0x12e":{"changed":0,"extra":0,"missing":1,"same":0},"0x13d":{"changed":0,"extra":0,"missing":0,"same":1},)"
+            R"("0x141":{"changed":0,"extra":1,"missing":0,"same":0},"0xb5":{"changed":1,"extra":0,"missing":0,"same":0}})");
+    std::filesystem::remove(path);
+}

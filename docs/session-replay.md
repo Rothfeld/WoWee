@@ -46,6 +46,11 @@ saving is refused until the next connect (a warning says so once).
   300 seconds;
 - `/replay [seconds]`: that many seconds back from now, 300 without a number.
 
+What a saved file holds: the connect and character choice, then the session from the last state keyframe before the
+window on (a server that sends keyframes: CMaNGOS agent realm with `MANGOS_KEYFRAME_SECONDS`). The chat line names how
+far before the window the file begins. With no keyframe before the window (a server that sends none) the whole
+session is written, the window marked in it, and the chat line says "Whole session saved".
+
 Both need recording on (`WOWEE_SESSION_KEEP=1` or `WOWEE_SESSION_RECORD`). Both write `~/.wowee/replays/WoWee_YYYYMMDD_HHMMSS.wsr` and say so in the
 chat frame. The client plays on.
 
@@ -66,6 +71,28 @@ Setting both `WOWEE_SESSION_RECORD` and `WOWEE_SESSION_REPLAY` ends the
 client with a message. A file that cannot be read, has another version, or
 does not begin with a header does the same. A recording cut off inside a
 record (the client was killed) replays up to the last whole record.
+
+## Watching a replay
+
+    python tools/client-loop/replay_view.py ~/.wowee/replays/WoWee_20261128_162130.wsr
+
+starts a replaying client on its own desktop (`:331`) with `WOWEE_REPLAY_VIEWER=1` and a viewer window for it on the
+host display. With `WOWEE_REPLAY_VIEWER=1` the replaying client draws a bar at the top (position and length, speed,
+a red mark at every kill, the keys and buttons the recorded player holds), takes these keys from the live keyboard,
+and stays open when the recording has ended:
+
+| key | does |
+|---|---|
+| Space | pause, play on |
+| Up / Down | twice / half the speed (0.25 to 16) |
+| Right | run on by 30 s (with Shift: 5 min) |
+| PageDown | run on to ten seconds before the next kill (`SMSG_PARTYKILLLOG`) |
+
+Running on works as the part before a saved window does: merged, unpaced, undrawn frames, then the recorded pose,
+then a wait for the world to load. On the character screen (a recording with a logout and a second character) the
+frames are run one by one, and the replay stands while a world loads. There is no way back in a replay: start it
+again. Checked with `_experiments/20261128T180000Z.replay_viewer/viewer_test.py` (workspace): pause passes no
+recorded frame, speed 4 passes about four times the frames, PageDown across a character change reaches the kill.
 
 ## How a replay runs
 
@@ -129,6 +156,56 @@ Not reproduced:
   pointer is outside the window, `GameScreen`'s cursor code asks
   `SDL_GetMouseFocus`, and `CameraController` asks SDL for the relative-mode
   state. Leave the pointer of the replaying desktop alone.
+
+## Does a replay follow the session?
+
+A replay feeds the recorded input to a client. What that input does depends on the client it is fed to: a click
+carries window pixels, lands on whatever window is under it, and Escape closes the topmost one. A replaying client
+with another window size, without an addon the session had, or with other bindings leaves the session's course
+without any error: a click that pressed an addon's button in the session deselects the target in the replay, the
+Escape that closed the addon's window opens the game menu, and a later click can land on Exit Game.
+
+Two things say whether that happened.
+
+**Setup.** At the world connect the recorder writes the client's setup into the header (`setup`,
+`Application::sessionSetup`, `src/core/session_setup.cpp`): client version, window size, the addons that load with
+the client (name, number of files, a hash over their names and contents) and the contents of the configuration
+files under the config root (bindings, cvars, interface state, settings, macros, saved variables; not `logs/`,
+`lua_errors.txt`, `login.cfg`). A replaying client compares it with its own at the replayed connect and logs
+
+    Session replay: setup differs: addon 'MangAdmin': the recording client had it, this client does not
+    Session replay: setup compared with the recording's, 1 differences
+
+A recording from a client before this has no setup; the replay logs that it cannot tell. Whoever starts a replay
+can read the header (first record: `H`, u32 length, JSON) and give the client that configuration and window;
+`gamewam-wow/src/replay_export.py` does.
+
+**Sent packets.** The recording holds every packet the session's client sent. A replaying client sends nothing,
+and compares what it would send with those (`SessionReplay::checkClientPacket`), from the window's first frame
+on, per wire opcode:
+
+    same     sent here and in the session within 2 s of recorded time, with the same bytes
+    changed  the same opcode on both sides, other bytes
+    missing  sent in the session, not here
+    extra    sent here, not in the session
+
+Per opcode, the first 12 packets without a partner are logged as they are found (`Session replay check: at 20.7 s this replay
+would send opcode 0x13d (8 bytes), the session did not`), and the counts at the replay's end:
+
+    Session replay check, sent packets by opcode: {"0x13d":{"changed":0,"extra":2,"missing":0,"same":48}, ...}
+
+This works for recordings without a setup too. Which opcodes count is for the reader to decide. Seen on five
+sessions of a rogue killing and looting creatures (34 min, replayed with the session's addons):
+
+- `changed` in every replay: movement packets, speed change acks, `CMSG_TIME_SYNC_RESP`, `CMSG_CAST_SPELL` (they
+  carry the client's clock or a cast counter).
+- `extra` selections and casts: none. A replay without the session's addon had them (the click that fell
+  through to the world).
+- `missing` `CMSG_SET_SELECTION` / `CMSG_LOOT`: 0 of 6 loots in one session, 7 of 16 in another. A right click on
+  a creature that is still falling dead is tested against its drawn triangles, and the replay's pose of the
+  falling body is not the session's. The loot window opens all the same (the server's answer is in the
+  recording). Open: why the pose differs.
+- `missing` `CMSG_GET_CHANNEL_MEMBER_COUNT`, `extra` `CMSG_ITEM_QUERY_SINGLE`: interface timers and caches.
 
 ## Cost while playing
 
