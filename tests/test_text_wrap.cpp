@@ -471,3 +471,97 @@ TEST_CASE("a final break opens no line of its own", "[text-wrap]") {
     CHECK(textLineCount(wrapText(plain("a\nb"), 0.0f, false, charWidth)) == 2);
     CHECK(textLineCount(wrapText(plain("a\n\n"), 0.0f, false, charWidth)) == 2);
 }
+
+namespace {
+
+struct FixedMeasure {
+    int advance = 6;
+    int pen(uint32_t, uint32_t) const { return advance; }
+    int extent(uint32_t) const { return advance; }
+};
+
+std::string joinLineRuns(const wowee::ui::NativeWrappedLine& line) {
+    std::string out;
+    for (const auto& r : line.runs) out += r.text;
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("maxLinesForHeight matches TBC 2.4.3 fixed box capacities", "[text-wrap][max-lines]") {
+    using wowee::ui::maxLinesForHeight;
+    // LootButtonTemplate: 93x38 with 12px GameFontNormal -> 3 lines.
+    CHECK(maxLinesForHeight(38.0f, 12.0f, 12.0f) == 3);
+    // MerchantItemTemplate: 100x30 with 12px GameFontNormal -> 2 lines.
+    CHECK(maxLinesForHeight(30.0f, 12.0f, 12.0f) == 2);
+    // Single-line box shorter than one line -> 1 line.
+    CHECK(maxLinesForHeight(10.0f, 12.0f, 12.0f) == 1);
+    // Unbounded (wrapsToWidth / zero height) -> 0 (unlimited).
+    CHECK(maxLinesForHeight(0.0f, 12.0f, 12.0f) == 0);
+}
+
+TEST_CASE("bounded multi-line wrap clamps to maxLines and packs remainder with ellipsis", "[text-wrap][max-lines]") {
+    using wowee::ui::wrapTextNative;
+    const FixedMeasure m{6};  // 6 px per glyph; 84 px fits 14 chars
+    const auto noTex = [](const wowee::ui::WrapRun&) { return 0.0f; };
+
+    // "Formula: Enchant 2H Weapon - Major Intellect" in a 14-char (84 px), 3-line box:
+    // line 0: "Formula: "
+    // line 1: "Enchant 2H "
+    // line 2 (last): "Weapon - Major Intellect" packed + ellipsized -> "Weapon - Ma..."
+    const auto lines = wrapTextNative(
+        plain("Formula: Enchant 2H Weapon - Major Intellect"),
+        84.0f, false, m, noTex, 0.0f, 3, true);
+    REQUIRE(lines.size() == 3);
+    CHECK(joinLineRuns(lines[0]) == "Formula: ");
+    CHECK(joinLineRuns(lines[1]) == "Enchant 2H ");
+    CHECK(joinLineRuns(lines[2]) == "Weapon - Ma...");
+    CHECK(lines[2].width <= 84.0f);
+}
+
+TEST_CASE("unbroken word wider than bounded box ellipsizes when nonSpaceWrap is false", "[text-wrap][max-lines]") {
+    using wowee::ui::wrapTextNative;
+    const FixedMeasure m{6};  // 96 px fits 16 chars
+    const auto noTex = [](const wowee::ui::WrapRun&) { return 0.0f; };
+
+    const auto lines = wrapTextNative(
+        plain("Supercalifragilisticexpialidocious"),
+        96.0f, false, m, noTex, 0.0f, 3, true);
+    REQUIRE(lines.size() == 1);
+    CHECK(joinLineRuns(lines[0]) == "Supercalifrag...");
+    CHECK(lines[0].width <= 96.0f);
+}
+
+TEST_CASE("bounded wrap preserves color markup on ellipsized final line", "[text-wrap][max-lines]") {
+    using wowee::ui::wrapTextNative;
+    const FixedMeasure m{6};  // 84 px fits 14 chars
+    const auto noTex = [](const wowee::ui::WrapRun&) { return 0.0f; };
+
+    WrapRun colored;
+    colored.text = "Formula: Enchant Cloak - Greater Shadow Resistance";
+    colored.hasColor = true;
+    colored.rgba[0] = 0.12f;
+    colored.rgba[1] = 1.0f;
+    colored.rgba[2] = 0.0f;
+    colored.rgba[3] = 1.0f;
+    const auto lines = wrapTextNative(
+        std::vector<WrapRun>{colored},
+        84.0f, false, m, noTex, 0.0f, 3, true);
+    REQUIRE(lines.size() == 3);
+    REQUIRE(!lines[2].runs.empty());
+    CHECK(lines[2].runs[0].hasColor);
+    CHECK(joinLineRuns(lines[2]).size() <= 14);
+    CHECK(joinLineRuns(lines[2]).ends_with("..."));
+}
+
+TEST_CASE("unbounded wrap (maxLines = 0) never drops lines", "[text-wrap][max-lines]") {
+    using wowee::ui::wrapTextNative;
+    const FixedMeasure m{6};
+    const auto noTex = [](const wowee::ui::WrapRun&) { return 0.0f; };
+
+    const auto lines = wrapTextNative(
+        plain("Formula: Enchant Cloak - Greater Shadow Resistance"),
+        84.0f, false, m, noTex, 0.0f, 0, false);
+    CHECK(lines.size() >= 4);
+    CHECK(!joinLineRuns(lines.back()).ends_with("..."));
+}

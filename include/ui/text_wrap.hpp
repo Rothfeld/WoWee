@@ -205,6 +205,15 @@ struct NativeWrappedLine {
 /// of any other non-space characters is one unbreakable word.
 inline bool breaksAfter(uint32_t cp) { return cp == '-' || cp == '/' || cp == ':'; }
 
+/// Maximum number of lines that fit inside an explicit pixel height.
+/// First line occupies `pixelHeight`; each additional line adds `linePx`.
+/// Zero means unbounded (no explicit height).
+inline size_t maxLinesForHeight(float boxHeightPx, float pixelHeight, float linePx) {
+    if (boxHeightPx <= 0.0f || pixelHeight <= 0.0f || linePx <= 0.0f) return 0;
+    if (boxHeightPx + 0.5f <= pixelHeight) return 1;
+    return 1u + static_cast<size_t>(std::floor((boxHeightPx + 0.5f - pixelHeight) / linePx));
+}
+
 /// Break runs into lines the way the original 2.4.3 client does, in pixels.
 ///
 /// `m` answers `int pen(cp, next)` (advance to the next glyph, kerning
@@ -218,11 +227,19 @@ inline bool breaksAfter(uint32_t cp) { return cp == '-' || cp == '/' || cp == ':
 /// wrapping. A single word wider than the line takes a line of its own, broken
 /// by character only when `nonSpaceWrap` asks for it. Lines after the first
 /// have `continuationIndent` pixels less room (a chat frame's indented wrap).
+/// When `maxLines > 0`, at most `maxLines` lines are emitted; if remaining text
+/// overflows the final line (or another paragraph follows) and `ellipsizeOverflow`
+/// is true, the remaining text is packed onto the final line and truncated with
+/// "..." to fit within the available width. When `ellipsizeOverflow` is true and
+/// `!nonSpaceWrap`, an unbroken single word wider than the line is likewise
+/// truncated with "...".
 template <typename Measure, typename TextureWidth>
 std::vector<NativeWrappedLine> wrapTextNative(const std::vector<WrapRun>& runs, float wrapPx,
                                               bool nonSpaceWrap, const Measure& m,
                                               TextureWidth textureWidth,
-                                              float continuationIndent = 0.0f) {
+                                              float continuationIndent = 0.0f,
+                                              size_t maxLines = 0,
+                                              bool ellipsizeOverflow = false) {
     struct Cell {
         uint32_t cp = 0;     // 0 for a picture
         size_t run = 0;
@@ -292,9 +309,58 @@ std::vector<NativeWrappedLine> wrapTextNative(const std::vector<WrapRun>& runs, 
         const auto finalWidth = [&](size_t a, size_t b) {
             return b > a ? pos(b - 1) - pos(a) + extentOf(b - 1) : 0.0f;
         };
+        const float dotsAdvance = static_cast<float>(m.pen('.', '.') + m.pen('.', '.'));
+        const float dotsWidth = dotsAdvance + static_cast<float>(m.extent('.'));
+        const auto emitEllipsized = [&](size_t a, size_t b, float room) {
+            size_t k = b;
+            float fittedW = dotsWidth;
+            while (k > a) {
+                size_t trim = k;
+                while (trim > a && cells[trim - 1].cp == ' ') --trim;
+                if (trim == a) {
+                    k = a;
+                    fittedW = dotsWidth;
+                    break;
+                }
+                const float w = (cells[trim - 1].cp == 0)
+                    ? (pos(trim) - pos(a) + dotsWidth)
+                    : (pos(trim - 1) - pos(a) + static_cast<float>(m.pen(cells[trim - 1].cp, '.')) + dotsWidth);
+                if (w <= room) {
+                    k = trim;
+                    fittedW = w;
+                    break;
+                }
+                k = trim - 1;
+            }
+            emit(a, k, fittedW);
+            auto& line = lines.back();
+            if (!line.runs.empty() && line.runs.back().texture.empty()) {
+                line.runs.back().text += "...";
+            } else {
+                WrapRun dotsRun = (a < cells.size()) ? runs[cells[a].run] : WrapRun{};
+                dotsRun.texture.clear();
+                dotsRun.text = "...";
+                line.runs.push_back(std::move(dotsRun));
+            }
+        };
 
         size_t ls = p0;
         size_t s = p0;
+        const auto finishLastLineIfNeeded = [&]() -> bool {
+            if (maxLines == 0 || lines.size() + 1 < maxLines) return false;
+            const float room = wrapPx - (lines.empty() ? 0.0f : continuationIndent);
+            const bool hasMoreParagraphs = (p1 + 1 < cells.size());
+            const bool fitsAll = (wrapPx <= 0.0f || finalWidth(ls, p1) <= room);
+            if (!hasMoreParagraphs && fitsAll) {
+                emit(ls, p1, finalWidth(ls, p1));
+            } else if (ellipsizeOverflow && wrapPx > 0.0f) {
+                emitEllipsized(ls, p1, room);
+            } else {
+                emit(ls, p1, finalWidth(ls, p1));
+            }
+            return true;
+        };
+        if (finishLastLineIfNeeded()) return lines;
         while (s < p1) {
             // A word: up to a space or just past a break character, then the
             // spaces that follow it.
@@ -315,19 +381,32 @@ std::vector<NativeWrappedLine> wrapTextNative(const std::vector<WrapRun>& runs, 
             if (s > ls && !fits(ls)) {
                 emit(ls, s, pos(s) - pos(ls));
                 ls = s;
+                if (finishLastLineIfNeeded()) return lines;
             }
-            if (s == ls && !fits(ls) && nonSpaceWrap) {
-                // One word wider than the line: by character, as asked.
-                for (size_t k = ls + 1; k < ce; ++k) {
-                    if (pos(k + 1) - pos(ls) > wrapPx - (lines.empty() ? 0.0f : continuationIndent)) {
-                        emit(ls, k, pos(k) - pos(ls));
-                        ls = k;
+            if (s == ls && !fits(ls)) {
+                if (nonSpaceWrap) {
+                    // One word wider than the line: by character, as asked.
+                    for (size_t k = ls + 1; k < ce; ++k) {
+                        if (pos(k + 1) - pos(ls) > wrapPx - (lines.empty() ? 0.0f : continuationIndent)) {
+                            emit(ls, k, pos(k) - pos(ls));
+                            ls = k;
+                            if (finishLastLineIfNeeded()) return lines;
+                        }
                     }
+                } else if (ellipsizeOverflow && wrapPx > 0.0f) {
+                    emitEllipsized(ls, ce, room);
+                    ls = e;
+                    s = e;
+                    if (ls < p1 && finishLastLineIfNeeded()) return lines;
+                    continue;
                 }
             }
             s = e;
         }
-        emit(ls, p1, finalWidth(ls, p1));
+        if (ls < p1 || ls == p0) {
+            emit(ls, p1, finalWidth(ls, p1));
+        }
+        if (maxLines > 0 && lines.size() >= maxLines) break;
         if (p1 >= cells.size()) break;
         p0 = p1 + 1;
     }

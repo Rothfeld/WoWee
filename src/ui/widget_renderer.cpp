@@ -641,7 +641,8 @@ float WidgetRenderer::drawMarkupText(ImDrawList* dl, ImFont* font, float size, f
                                      bool forceColor, WidgetTree* linkSink,
                                      uint32_t linkOwner, float gradientStart, float gradientLength,
                                      float continuationIndent, float lineHeightPx, float shadowPx,
-                                     float boxWidth, int outlinePixels, bool allowPipeNewline) {
+                                     float boxWidth, int outlinePixels, bool allowPipeNewline,
+                                     size_t maxLines, bool ellipsizeOverflow) {
     // Laid out by the original's rules (ui/native_text_metrics.hpp): the face
     // rasterized at a whole pixel height, glyphs on whole-pixel pens, lines
     // broken where 2.4.3 breaks them and one pixel height apart. ImGui's own
@@ -655,7 +656,8 @@ float WidgetRenderer::drawMarkupText(ImDrawList* dl, ImFont* font, float size, f
         return nativeTextureWidth(run, pixelHeight, pixelScale);
     };
     const auto lines = wrapTextNative(parseMarkup(text, allowPipeNewline), wrapWidth > 0.0f ? wrapWidth - shadowPx : 0.0f,
-                                      nonSpaceWrap, m, textureWidth, continuationIndent);
+                                      nonSpaceWrap, m, textureWidth, continuationIndent,
+                                      maxLines, ellipsizeOverflow);
     const float lineH = lineHeightPx > 0.0f ? lineHeightPx : px;
     // Glyphs are drawn from the row's top; the face's loader puts the
     // baseline where 2.4.3 does (ui/native_glyph_loader.hpp).
@@ -3361,9 +3363,18 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
             // A shadow to the right widens the string and narrows its wrap
             // (shadowPixels).
             const float shadowPx = static_cast<float>(shadowPixels(w->hasShadow ? w->shadowX : 0.0f, ws));
+            // A FontString with an explicit height (not autoSized and not a
+            // wrapsToWidth unbounded paragraph) clamps to the lines that fit
+            // in its box and ellipsizes overflow on the final line, matching
+            // native 2.4.3 (e.g. LootButtonTemplate 93x38, MerchantItemName 100x30).
+            const bool boundedHeight = !w->autoSized && !w->wrapsToWidth && boxHeightPx > 0.0f;
+            const size_t maxLines = (boundedHeight && wrapW > 0.0f)
+                ? maxLinesForHeight(boxHeightPx, static_cast<float>(pixelHeight), linePx)
+                : 0u;
+            const bool ellipsizeOverflow = clipToBox && wrapW > 0.0f;
             const auto rows = wrapTextNative(parseMarkup(w->text), wrapW > 0.0f ? wrapW - shadowPx : 0.0f,
                                              w->nonSpaceWrap, measure,
-                                             textureWidth);
+                                             textureWidth, 0.0f, maxLines, ellipsizeOverflow);
             w->wrappedLines = static_cast<int>(rows.size());
             ImVec2 extent(0.0f, rows.empty() ? 0.0f
                                              : static_cast<float>(rows.size()) * linePx -
@@ -3438,7 +3449,7 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
                                        shadow, w->effAlpha, shown, wrapW,
                                        w->nonSpaceWrap, justify, true, nullptr, 0,
                                        w->alphaGradientStart, w->alphaGradientLength, 0.0f, linePx,
-                                       shadowPx, boxW, outlinePx);
+                                       shadowPx, boxW, outlinePx, true, maxLines, ellipsizeOverflow);
                     }
                 }
             }
@@ -3455,7 +3466,7 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
                                w->effAlpha, shown, wrapW, w->nonSpaceWrap,
                                justify, true, nullptr, 0,
                                w->alphaGradientStart, w->alphaGradientLength, 0.0f, linePx,
-                               shadowPx, boxW, outlinePx);
+                               shadowPx, boxW, outlinePx, true, maxLines, ellipsizeOverflow);
             }
             // A button's label takes its colour from the button's state. The
             // colour lives on the parent because that is where the template
@@ -3477,7 +3488,7 @@ void WidgetRenderer::draw(WidgetTree& tree, float screenW, float screenH) {
                            packColor(textColor, w->effAlpha), w->effAlpha, shown,
                            wrapW, w->nonSpaceWrap, justify, false,
                            &tree, w->id, w->alphaGradientStart, w->alphaGradientLength, 0.0f, linePx,
-                           shadowPx, boxW, outlinePx);
+                           shadowPx, boxW, outlinePx, true, maxLines, ellipsizeOverflow);
         }
     }
 }
