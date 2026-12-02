@@ -7283,11 +7283,26 @@ void registerSystemLuaAPI(lua_State* L) {
                 // SetText of whatever string this hands back. Framerate is the
                 // part of it this client actually knows.
                 {"GetDebugStats", [](lua_State* L) -> int {
-            const double fps = static_cast<double>(ImGui::GetIO().Framerate);
+            const double fps = ImGui::GetCurrentContext()
+                ? static_cast<double>(ImGui::GetIO().Framerate) : 60.0;
             char line[64];
             std::snprintf(line, sizeof(line), "%.1f fps", fps);
             lua_pushstring(L, line);
             return 1;
+        }},
+                {"AcceptLevelGrant", [](lua_State* L) -> int {
+            (void)L;
+            return 0;
+        }},
+                {"DeclineLevelGrant", [](lua_State* L) -> int {
+            (void)L;
+            return 0;
+        }},
+                {"GetMinigameType", [](lua_State* L) -> int {
+            return luaReturnNil(L);
+        }},
+                {"GetMinigameState", [](lua_State* L) -> int {
+            return luaReturnNil(L);
         }},
                 // GMSurveyQuestion(i) - question i (1-10) of the current
                 // survey, whether or not one is pending: 2.4.3 answers

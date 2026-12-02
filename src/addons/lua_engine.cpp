@@ -888,6 +888,29 @@ int lua_Model_SetModelFile(lua_State* L) {
     }
     return 0;
 }
+int lua_Model_SetSequence(lua_State* L) {
+    if (lua_istable(L, 1)) {
+        lua_pushnumber(L, luaL_optnumber(L, 2, 0));
+        privSetField(L, 1, "__modelSequence");
+    }
+    return 0;
+}
+int lua_Model_SetSequenceTime(lua_State* L) {
+    if (lua_istable(L, 1)) {
+        lua_pushnumber(L, luaL_optnumber(L, 2, 0));
+        privSetField(L, 1, "__modelSequence");
+        lua_pushnumber(L, luaL_optnumber(L, 3, 0));
+        privSetField(L, 1, "__modelSequenceTime");
+    }
+    return 0;
+}
+int lua_Model_ReplaceIconTexture(lua_State* L) {
+    if (lua_istable(L, 1)) {
+        lua_pushstring(L, luaL_optstring(L, 2, ""));
+        privSetField(L, 1, "__modelIconTexture");
+    }
+    return 0;
+}
 
 // --- TabardModel methods (TabardFrame.lua / TabardFrame.xml) ---
 
@@ -2277,10 +2300,14 @@ int lua_Tooltip_SetFrameStack(lua_State* L) {
 
     // The same conversion the input path makes: pixels to interface units,
     // and y flipped, because the widget tree grows upward and ImGui does not.
-    const auto& io = ImGui::GetIO();
     const float s = tree->uiScale();
-    const float px = io.MousePos.x;
-    const float py = io.DisplaySize.y - io.MousePos.y;
+    float px = 0.0f;
+    float py = 0.0f;
+    if (ImGui::GetCurrentContext()) {
+        const auto& io = ImGui::GetIO();
+        px = io.MousePos.x;
+        py = io.DisplaySize.y - io.MousePos.y;
+    }
     const float x = (s > 0.0f) ? px / s : px;
     const float y = (s > 0.0f) ? py / s : py;
 
@@ -2367,69 +2394,20 @@ int lua_Tooltip_AddDoubleLine(lua_State* L) {
 /// pair of points that produces is the whole of the mapping.
 static void fireOnHideNow(lua_State* L, int frameIndex, wowee::ui::Widget* w);
 
-int lua_Tooltip_SetOwner(lua_State* L) {
-    auto* tree = wowee::addons::getWidgetTree(L);
-    const uint32_t id = widgetIdOf(L, 1);
-    if (!tree || id == 0) return 0;
-    auto* w = tree->get(id);
-    if (!w) return 0;
-    w->isTooltip = true;
-    tree->cancelTooltipFadeOut(id);
-    // Native 2.4.3 hides an already-shown tooltip synchronously inside
-    // SetOwner so GameTooltip_OnHide -> GameTooltip_ClearMoney() runs before
-    // the new caller adds lines or calls SetTooltipMoney().
-    if (w->shown) {
-        w->shown = false;
-        w->reportedVisible = false;
-        w->shownToggles = 0;
-        w->onShowFired = false;
-        lua_pushboolean(L, 0);
-        lua_setfield(L, 1, "__visible");
-        fireOnHideNow(L, 1, w);
-    }
-    // Cleared here, because SetOwner is what precedes a fresh set of lines.
-    // Keep w->width / w->height intact so OnUpdate refreshes (which run after
-    // sizeTooltipWidget and before collectDrawOrder) do not collapse rectW/rectH
-    // to 0 and drop the tooltip from drawOrder; empty tooltips are already
-    // suppressed by lua_Region_Show and collectDrawOrder.
-    clearTooltipUnit(L, *w);
-    w->tooltipLines.clear();
-    w->tooltipMinWidth = 0.0f;
-    if (lua_istable(L, 1)) {
-        lua_pushnil(L);
-        lua_setfield(L, 1, "__itemId");
-    }
-    callScriptOnTable(L, 1, "OnTooltipCleared", 0);
-
-    // Remembered, because IsOwned reads it and nothing wrote it - so every
-    // check answered false and a tooltip outlived the frame it belonged to.
-    // FrameXML hides a tooltip on OnLeave only when it owns it, which is what
-    // stops one panel's tooltip being cleared by another's cursor.
-    lua_pushvalue(L, 2);
-    privSetField(L, 1, "__owner");
-
-    const uint32_t owner = lua_istable(L, 2) ? widgetIdOf(L, 2) : 0;
-    // So the tooltip can be taken away with the frame it describes, whether or
-    // not that frame ever gets the OnLeave that would have done it.
-    tree->setTooltipOwner(id, owner);
-    const std::string anchor = luaL_optstring(L, 3, "ANCHOR_RIGHT");
+static void applyTooltipAnchor(wowee::ui::WidgetTree* tree, uint32_t id,
+                               wowee::ui::Widget* w, uint32_t owner,
+                               const std::string& anchor, float xOff, float yOff) {
+    w->tooltipAnchorType = anchor;
     // ANCHOR_PRESERVE is the one that means what it says: keep the anchors.
-    if (anchor == "ANCHOR_PRESERVE") return 0;
+    if (anchor == "ANCHOR_PRESERVE") return;
     w->tooltipAnchorCursor = anchor == "ANCHOR_CURSOR";
     if (w->tooltipAnchorCursor) {
         tree->clearPoints(id);
-        return 0;
+        return;
     }
     if (owner == 0 || anchor == "ANCHOR_NONE") {
-        // ANCHOR_NONE means the caller places the tooltip itself, and the call
-        // that follows is a SetPoint - which is how GameTooltip_SetDefaultAnchor
-        // pins an action button's tooltip to the bottom-right of the screen.
-        // Returning without clearing left the anchor from the previous owner in
-        // place, and SetPoint only replaces an anchor on the same point: a LEFT
-        // anchor to the last button and a BOTTOMRIGHT anchor to UIParent both
-        // applied, pulling the tooltip down onto the action bar it came from.
         tree->clearPoints(id);
-        return 0;
+        return;
     }
 
     struct Pair { const char* name; const char* point; const char* rel; };
@@ -2453,14 +2431,73 @@ int lua_Tooltip_SetOwner(lua_State* L) {
     a.point = point;
     a.relativeTo = owner;
     a.relativePoint = rel;
-    // SetOwner(owner, anchor, x, y): the offsets go on that anchor. The target
-    // frame's aura buttons ask for ANCHOR_BOTTOMRIGHT 15, -25 (targetframe.xml);
-    // dropping them put the tooltip under the cursor, 25 units higher and 15
-    // further left than native draws it.
-    a.x = static_cast<float>(luaL_optnumber(L, 4, 0));
-    a.y = static_cast<float>(luaL_optnumber(L, 5, 0));
+    a.x = xOff;
+    a.y = yOff;
     tree->clearPoints(id);
     tree->addPoint(id, a);
+}
+
+int lua_Tooltip_GetAnchorType(lua_State* L) {
+    const auto* w = widgetOf(L, 1);
+    if (!w || w->tooltipAnchorType.empty()) {
+        lua_pushstring(L, "ANCHOR_NONE");
+    } else {
+        lua_pushstring(L, w->tooltipAnchorType.c_str());
+    }
+    return 1;
+}
+
+int lua_Tooltip_SetAnchorType(lua_State* L) {
+    auto* tree = wowee::addons::getWidgetTree(L);
+    const uint32_t id = widgetIdOf(L, 1);
+    if (!tree || id == 0) return 0;
+    auto* w = tree->get(id);
+    if (!w) return 0;
+    const std::string anchor = luaL_optstring(L, 2, "ANCHOR_NONE");
+    const float xOff = static_cast<float>(luaL_optnumber(L, 3, 0));
+    const float yOff = static_cast<float>(luaL_optnumber(L, 4, 0));
+    applyTooltipAnchor(tree, id, w, w->tooltipOwnerId, anchor, xOff, yOff);
+    return 0;
+}
+
+int lua_Tooltip_SetOwner(lua_State* L) {
+    auto* tree = wowee::addons::getWidgetTree(L);
+    const uint32_t id = widgetIdOf(L, 1);
+    if (!tree || id == 0) return 0;
+    auto* w = tree->get(id);
+    if (!w) return 0;
+    w->isTooltip = true;
+    tree->cancelTooltipFadeOut(id);
+    // Native 2.4.3 hides an already-shown tooltip synchronously inside
+    // SetOwner so GameTooltip_OnHide -> GameTooltip_ClearMoney() runs before
+    // the new caller adds lines or calls SetTooltipMoney().
+    if (w->shown) {
+        w->shown = false;
+        w->reportedVisible = false;
+        w->shownToggles = 0;
+        w->onShowFired = false;
+        lua_pushboolean(L, 0);
+        lua_setfield(L, 1, "__visible");
+        fireOnHideNow(L, 1, w);
+    }
+    clearTooltipUnit(L, *w);
+    w->tooltipLines.clear();
+    w->tooltipMinWidth = 0.0f;
+    if (lua_istable(L, 1)) {
+        lua_pushnil(L);
+        lua_setfield(L, 1, "__itemId");
+    }
+    callScriptOnTable(L, 1, "OnTooltipCleared", 0);
+
+    lua_pushvalue(L, 2);
+    privSetField(L, 1, "__owner");
+
+    const uint32_t owner = lua_istable(L, 2) ? widgetIdOf(L, 2) : 0;
+    tree->setTooltipOwner(id, owner);
+    const std::string anchor = luaL_optstring(L, 3, "ANCHOR_RIGHT");
+    const float xOff = static_cast<float>(luaL_optnumber(L, 4, 0));
+    const float yOff = static_cast<float>(luaL_optnumber(L, 5, 0));
+    applyTooltipAnchor(tree, id, w, owner, anchor, xOff, yOff);
     return 0;
 }
 
@@ -4961,6 +4998,43 @@ int lua_MessageFrame_ScrollDown(lua_State* L) {
     if (auto* w = widgetOf(L, 1)) {
         if (w->messageScroll > 0) --w->messageScroll;
         onMessageFrameScrolled(*w);
+    }
+    return 0;
+}
+int lua_MessageFrame_PageUp(lua_State* L) {
+    if (auto* w = widgetOf(L, 1)) {
+        const float lineH = (w->fontHeight > 0.0f ? w->fontHeight : 14.0f) + 2.0f;
+        const int page = std::max(1, (w->rectH > 0.0f ? static_cast<int>(w->rectH / lineH) - 1 : 8));
+        const int maxOff = w->messages.empty() ? 0 : static_cast<int>(w->messages.size()) - 1;
+        w->messageScroll = std::clamp(w->messageScroll + page, 0, maxOff);
+        onMessageFrameScrolled(*w);
+    }
+    return 0;
+}
+int lua_MessageFrame_PageDown(lua_State* L) {
+    if (auto* w = widgetOf(L, 1)) {
+        const float lineH = (w->fontHeight > 0.0f ? w->fontHeight : 14.0f) + 2.0f;
+        const int page = std::max(1, (w->rectH > 0.0f ? static_cast<int>(w->rectH / lineH) - 1 : 8));
+        w->messageScroll = std::max(0, w->messageScroll - page);
+        onMessageFrameScrolled(*w);
+    }
+    return 0;
+}
+int lua_MessageFrame_UpdateColorByID(lua_State* L) {
+    if (auto* w = widgetOf(L, 1)) {
+        if (lua_isnumber(L, 2)) {
+            const double targetId = lua_tonumber(L, 2);
+            const float r = static_cast<float>(luaL_optnumber(L, 3, 1.0));
+            const float g = static_cast<float>(luaL_optnumber(L, 4, 1.0));
+            const float b = static_cast<float>(luaL_optnumber(L, 5, 1.0));
+            for (auto& m : w->messages) {
+                if (m.lineId == targetId) {
+                    m.color[0] = r;
+                    m.color[1] = g;
+                    m.color[2] = b;
+                }
+            }
+        }
     }
     return 0;
 }
@@ -7732,7 +7806,9 @@ static int lua_Frame_CreateFontString(lua_State* L) {
 }
 
 static int lua_GetFramerate(lua_State* L) {
-    lua_pushnumber(L, static_cast<double>(ImGui::GetIO().Framerate));
+    const double fps = ImGui::GetCurrentContext()
+        ? static_cast<double>(ImGui::GetIO().Framerate) : 60.0;
+    lua_pushnumber(L, fps);
     return 1;
 }
 
@@ -7757,23 +7833,21 @@ static int lua_GetCursorPosition(lua_State* L) {
     // was a third hand-written copy - the flip in application.cpp, the scale
     // in dispatchMouse, and both again here - and the copies are how the
     // hyperlink hit test came to be filed in one space and tested in another.
-    const auto& io = ImGui::GetIO();
     auto* tree = wowee::addons::getWidgetTree(L);
-    // Somewhere on the screen, always. ImGui reports -FLT_MAX for both axes
-    // when it has no cursor to report - the window unfocused, or nothing moved
-    // yet - and that went out as an answer. Callers do arithmetic on this and
-    // hand the result to SetPoint: lootframe.lua subtracts 175 from it and
-    // anchors the loot window there, so a loot opened at that moment was
-    // positioned at infinity and simply not on screen. The middle is the
-    // honest answer to "where is the cursor" when there is no cursor, and it
-    // is the one place anything positioned from it stays visible.
-    float px = io.MousePos.x;
-    float py = io.MousePos.y;
-    if (!ImGui::IsMousePosValid(&io.MousePos)) {
-        px = io.DisplaySize.x * 0.5f;
-        py = io.DisplaySize.y * 0.5f;
+    float px = 640.0f;
+    float py = 360.0f;
+    float displayH = 720.0f;
+    if (ImGui::GetCurrentContext()) {
+        const auto& io = ImGui::GetIO();
+        displayH = io.DisplaySize.y;
+        px = io.MousePos.x;
+        py = io.MousePos.y;
+        if (!ImGui::IsMousePosValid(&io.MousePos)) {
+            px = io.DisplaySize.x * 0.5f;
+            py = io.DisplaySize.y * 0.5f;
+        }
     }
-    ui::mouseToTreeSpace(px, py, io.DisplaySize.y, tree ? tree->uiScale() : 1.0f);
+    ui::mouseToTreeSpace(px, py, displayH, tree ? tree->uiScale() : 1.0f);
     lua_pushnumber(L, px);
     lua_pushnumber(L, py);
     return 2;
@@ -8617,6 +8691,9 @@ void LuaEngine::registerCoreAPI() {
         {"SetModelScale",   lua_Model_SetModelScale},
         {"GetModelScale",   lua_Model_GetModelScale},
         {"__WoweeSetModelFile", lua_Model_SetModelFile},
+        {"SetSequence",     lua_Model_SetSequence},
+        {"SetSequenceTime", lua_Model_SetSequenceTime},
+        {"ReplaceIconTexture", lua_Model_ReplaceIconTexture},
         {"InitializeTabardColors", lua_TabardModel_InitializeTabardColors},
         {"CycleVariation",         lua_TabardModel_CycleVariation},
         {"GetUpperEmblemTexture",  lua_TabardModel_GetUpperEmblemTexture},
@@ -8664,6 +8741,8 @@ void LuaEngine::registerCoreAPI() {
         {"AddLine",         lua_Tooltip_AddLine},
         {"AddTexture",      lua_Tooltip_AddTexture},
         {"SetOwner",        lua_Tooltip_SetOwner},
+        {"GetAnchorType",   lua_Tooltip_GetAnchorType},
+        {"SetAnchorType",   lua_Tooltip_SetAnchorType},
         {"SetAction",       lua_Tooltip_SetAction},
         {"SetInventoryItem", lua_Tooltip_SetInventoryItem},
         {"SetBagItem",      lua_Tooltip_SetBagItem},
@@ -8743,6 +8822,9 @@ void LuaEngine::registerCoreAPI() {
         {"GetInsertMode",   lua_MessageFrame_GetInsertMode},
         {"ScrollUp",        lua_MessageFrame_ScrollUp},
         {"ScrollDown",      lua_MessageFrame_ScrollDown},
+        {"PageUp",          lua_MessageFrame_PageUp},
+        {"PageDown",        lua_MessageFrame_PageDown},
+        {"UpdateColorByID", lua_MessageFrame_UpdateColorByID},
         {"ScrollToBottom",  lua_MessageFrame_ScrollToBottom},
         {"ScrollToTop",     lua_MessageFrame_ScrollToTop},
         {"SetScrollOffset", lua_MessageFrame_SetScrollOffset},
@@ -13039,7 +13121,7 @@ bool LuaEngine::dispatchBindingInput(const std::string& key, bool shift, bool ct
         return true;
     }
     if (heldBindings_.count(key)) return true;
-    if (editBoxHasFocus() || ImGui::GetIO().WantTextInput) return false;
+    if (editBoxHasFocus() || (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput)) return false;
     const std::string command = bindingCommandForKey(ui::KeybindingManager::modifiedKey(key, shift, ctrl, alt));
     const bool isChatOpenBinding = (command == "OPENCHAT" || command == "OPENCHATSLASH");
     if (command.empty() || (!isChatOpenBinding && clientActsOnBinding(command))) return false;
@@ -13142,7 +13224,7 @@ LuaEngine::PadKeyOutcome LuaEngine::dispatchPadKey(const char* padKey, bool down
         return outcome;
     }
     if (heldPadFrameKeys_.count(padKey)) { outcome.taken = true; return outcome; }
-    if (editBoxHasFocus() || ImGui::GetIO().WantTextInput) { outcome.taken = true; return outcome; }
+    if (editBoxHasFocus() || (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput)) { outcome.taken = true; return outcome; }
 
     // The key binding panel, while one of its rows is waiting for a key - and
     // only then. Every other frame that listens for keys is a dialog reading

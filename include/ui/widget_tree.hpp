@@ -604,6 +604,7 @@ struct Widget {
     /// The frame this tooltip was last given by SetOwner. A tooltip is hidden
     /// when its owner stops being visible - see hideOrphanedTooltips.
     uint32_t tooltipOwnerId = 0;
+    std::string tooltipAnchorType = "ANCHOR_NONE";
     /// Whose tooltip this is, as the unit token SetUnit was given.
     ///
     /// GameTooltip:IsUnit(token) is the one question asked of it, and

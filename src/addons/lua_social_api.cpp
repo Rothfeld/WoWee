@@ -1728,6 +1728,13 @@ void registerSocialLuaAPI(lua_State* L) {
             if (gh && text) gh->setGuildInfoText(text);
             return 0;
         }},
+                {"SaveGuildRoster", [](lua_State* L) -> int {
+            (void)L;
+            return 0;
+        }},
+                {"GetVoiceSessionMemberInfoBySessionID", [](lua_State* L) -> int {
+            return luaReturnNil(L);
+        }},
                 // Whether the roster lists members who are offline. A display
                 // choice the client does not keep, and the roster it is given
                 // holds everyone either way - so the list shows them, which is

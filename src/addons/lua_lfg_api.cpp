@@ -284,6 +284,14 @@ void registerLfgLuaAPI(lua_State* L) {
             lua_getglobal(L, name);
         return 6;
     }},
+    // GetLFGStatusText() -> isLFM, numCriteria, criteria1, ...
+    // TBC 2.4.3 MiniMapMeetingStoneFrame_FormatTooltip reads select(1, ...) as
+    // isLFM and select(2, ...) + 2 as the loop upper bound when looking for group.
+    {"GetLFGStatusText", [](lua_State* L) -> int {
+        lua_pushnil(L);
+        lua_pushnumber(L, 0);
+        return 2;
+    }},
     {"GetLFGTypeEntries", [](lua_State* L) -> int {
         if (!lua_isnumber(L, 1)) return luaL_error(L, "Usage: GetLFGTypeEntries(type)");
         auto* gh = getGameHandler(L);

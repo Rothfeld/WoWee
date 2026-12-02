@@ -4480,6 +4480,10 @@ void registerInventoryLuaAPI(lua_State* L) {
             if (auto* gh = getGameHandler(L)) gh->replaceEnchant();
             return 0;
         }},
+                {"ReplaceTradeEnchant", [](lua_State* L) -> int {
+            if (auto* gh = getGameHandler(L)) gh->replaceEnchant();
+            return 0;
+        }},
                 // The Okay on "Disenchanting X will destroy it", which is this
                 // client's own dialog - the real client asks nothing there, and
                 // the question it was asking instead was about binding an item

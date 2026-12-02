@@ -10098,3 +10098,432 @@ TEST_CASE("Dragging bag item onto 3D world keeps cursor without world-click dest
 
     lua.setGameHandler(nullptr);
 }
+
+
+TEST_CASE("Sweep 3: TBC 2.4.3 FrameXML and all 16 Blizzard_* AddOns load, event, and layout sweep",
+          "[sweep3][framexml][addons][tbc]") {
+    namespace fs = std::filesystem;
+    const std::string tbcInterface = "/workspace/azerothcore/client/wowee-data/expansions/tbc/interface";
+    const std::string frameXmlDir = tbcInterface + "/framexml";
+    const std::string addonsDir = tbcInterface + "/addons";
+    if (!fs::is_directory(frameXmlDir) || !fs::is_directory(addonsDir)) {
+        SKIP("Shipped TBC 2.4.3 FrameXML/AddOns data not present at " + tbcInterface);
+    }
+
+    using namespace wowee::game;
+    replay::Session session("tbc");
+    auto& gh = session.handler();
+    session.spawnPlayer({
+        {UF::UNIT_FIELD_BYTES_0, 1u | (8u << 8)}, // Human Mage
+        {UF::UNIT_FIELD_HEALTH, 8500},
+        {UF::UNIT_FIELD_MAXHEALTH, 9000},
+        {UF::UNIT_FIELD_POWER1, 6000},
+        {UF::UNIT_FIELD_MAXPOWER1, 7000},
+        {UF::UNIT_FIELD_LEVEL, 70},
+        {UF::PLAYER_FIELD_COINAGE, 1234567},
+    });
+
+    // Seed inventory item, spell, auction entries, and guild bank tab so panels exercise populated paths.
+    ItemDef stone{};
+    stone.itemId = 6948;
+    stone.name = "Hearthstone";
+    stone.quality = ItemQuality::COMMON;
+    stone.maxStack = 1;
+    gh.getInventory().setBackpackSlot(0, stone);
+    gh.setActionBarSlot(0, ActionBarSlot::SPELL, 133);
+
+    AuctionEntry sampleAuction{};
+    sampleAuction.auctionId = 1001;
+    sampleAuction.itemEntry = 6948;
+    sampleAuction.stackCount = 1;
+    sampleAuction.startBid = 1000;
+    sampleAuction.minBidIncrement = 100;
+    sampleAuction.buyoutPrice = 5000;
+    sampleAuction.timeLeftMs = 3600000;
+    gh.auctionBrowseResultsRef().auctions = {sampleAuction};
+    gh.auctionBrowseResultsRef().totalCount = 1;
+    gh.auctionOwnerResultsRef().auctions = {sampleAuction};
+    gh.auctionOwnerResultsRef().totalCount = 1;
+    gh.auctionBidderResultsRef().auctions = {sampleAuction};
+    gh.auctionBidderResultsRef().totalCount = 1;
+
+    gh.setGuildBankTabInfo(0, "Supplies", "Interface\\Icons\\INV_Misc_Bag_08");
+    gh.setGuildBankMoney(500000);
+    gh.setGuildBankActiveTab(0);
+
+    wowee::addons::AddonManager mgr;
+    REQUIRE(mgr.initialize(&gh));
+    auto* le = mgr.getLuaEngine();
+    REQUIRE(le != nullptr);
+
+    struct RecordedError {
+        std::string phase;
+        std::string message;
+    };
+    std::vector<RecordedError> errors;
+    std::string currentPhase = "init";
+    le->setLuaErrorCallback([&](const std::string& msg) {
+        errors.push_back({currentPhase, msg});
+    });
+
+    gh.setAddonEventCallback([&](const std::string& ev, const std::vector<std::string>& args) {
+        mgr.fireEvent(ev, args);
+    });
+
+    mgr.setFrameXmlDir(frameXmlDir);
+    mgr.scanAddons(addonsDir);
+
+    auto layoutAndTick = [&](const std::string& tag) {
+        currentPhase = tag + ":tick";
+        le->updateVisibility();
+        le->widgets().layout(1280.0f, 720.0f);
+        le->updateSizeChanges();
+        le->updateScrollRanges();
+        mgr.update(0.05f);
+    };
+
+    auto execPhase = [&](const std::string& phase, const std::string& luaCode) {
+        currentPhase = phase;
+        le->executeString(luaCode, phase);
+    };
+
+    auto firePhase = [&](const std::string& phase, const std::string& ev,
+                         const std::vector<std::string>& args = {}) {
+        currentPhase = phase + ":" + ev;
+        mgr.fireEvent(ev, args);
+    };
+
+    // Phase A: Load core FrameXML and fire startup + core UI events.
+    currentPhase = "FrameXML:load";
+    REQUIRE(mgr.loadFrameXml(frameXmlDir));
+    layoutAndTick("FrameXML:post_load");
+
+    const std::vector<std::pair<std::string, std::vector<std::string>>> startupEvents = {
+        {"VARIABLES_LOADED", {}},
+        {"PLAYER_LOGIN", {}},
+        {"PLAYER_ENTERING_WORLD", {}},
+        {"UPDATE_BINDINGS", {}},
+        {"UPDATE_MACROS", {}},
+        {"BAG_UPDATE", {"0"}},
+        {"UNIT_INVENTORY_CHANGED", {"player"}},
+        {"CHARACTER_POINTS_CHANGED", {"0"}},
+        {"SPELLS_CHANGED", {}},
+        {"QUEST_LOG_UPDATE", {}},
+        {"FRIENDLIST_UPDATE", {}},
+        {"GUILD_ROSTER_UPDATE", {}},
+        {"PARTY_MEMBERS_CHANGED", {}},
+        {"RAID_ROSTER_UPDATE", {}},
+        {"PLAYER_TARGET_CHANGED", {}},
+        {"ACTIONBAR_UPDATE_STATE", {}},
+        {"ACTIONBAR_SLOT_CHANGED", {"1"}},
+        {"UNIT_AURA", {"player"}},
+        {"UNIT_HEALTH", {"player"}},
+        {"UNIT_MANA", {"player"}},
+        {"PLAYER_MONEY", {}},
+        {"MINIMAP_UPDATE_TRACKING", {}},
+        {"WORLD_MAP_UPDATE", {}},
+        {"MERCHANT_SHOW", {}},
+        {"MERCHANT_CLOSED", {}},
+        {"BANKFRAME_OPENED", {}},
+        {"BANKFRAME_CLOSED", {}},
+        {"MAIL_SHOW", {}},
+        {"MAIL_INBOX_UPDATE", {}},
+        {"MAIL_CLOSED", {}},
+        {"GOSSIP_SHOW", {}},
+        {"GOSSIP_CLOSED", {}},
+        {"QUEST_DETAIL", {}},
+        {"QUEST_PROGRESS", {}},
+        {"QUEST_COMPLETE", {}},
+        {"QUEST_FINISHED", {}},
+        {"LOOT_OPENED", {}},
+        {"LOOT_CLOSED", {}},
+        {"TRADE_SHOW", {}},
+        {"TRADE_CLOSED", {}},
+        {"TAXIMAP_OPENED", {}},
+        {"TAXIMAP_CLOSED", {}},
+        {"PET_STABLE_SHOW", {}},
+        {"PET_STABLE_CLOSED", {}},
+        {"BATTLEFIELDS_SHOW", {}},
+        {"BATTLEFIELDS_CLOSED", {}},
+        {"ITEM_TEXT_BEGIN", {}},
+        {"ITEM_TEXT_READY", {}},
+        {"ITEM_TEXT_CLOSED", {}},
+        {"OPEN_TABARD_FRAME", {}},
+        {"CLOSE_TABARD_FRAME", {}},
+    };
+    for (const auto& [ev, args] : startupEvents) {
+        firePhase("FrameXML", ev, args);
+    }
+    // Exercise Sweep 3 newly implemented widget methods and C-APIs through real TBC FrameXML handlers.
+    firePhase("FrameXML", "ITEM_PUSH", {"0", "Interface\\\\Icons\\\\INV_Misc_Rune_01"});
+    firePhase("FrameXML", "UPDATE_CHAT_COLOR", {"SAY", "0.2", "0.8", "0.4"});
+    execPhase("FrameXML:sweep3_apis",
+        "assert(GameTooltip:GetAnchorType() == 'ANCHOR_NONE')\n"
+        "GameTooltip:SetOwner(UIParent, 'ANCHOR_TOPLEFT', 5, -3)\n"
+        "assert(GameTooltip:GetAnchorType() == 'ANCHOR_TOPLEFT')\n"
+        "GameTooltip:SetAnchorType('ANCHOR_RIGHT', 12, 0)\n"
+        "assert(GameTooltip:GetAnchorType() == 'ANCHOR_RIGHT')\n"
+        "GameTooltip:Hide()\n"
+        "for i = 1, 20 do ChatFrame1:AddMessage('Sweep line ' .. i, 1, 1, 1, 7) end\n"
+        "ChatFrame1:UpdateColorByID(7, 0.25, 0.75, 0.5)\n"
+        "ChatFrame1:ScrollToBottom()\n"
+        "assert(ChatFrame1:GetCurrentScroll() == 0)\n"
+        "ChatFrame1:PageUp()\n"
+        "assert(ChatFrame1:GetCurrentScroll() > 0)\n"
+        "ChatFrame1:PageDown()\n"
+        "assert(ChatFrame1:GetCurrentScroll() == 0)\n"
+        "if MiniMapMeetingStoneFrame_OnEnter then\n"
+        "  local prev = this; this = MiniMapMeetingStoneFrame or UIParent\n"
+        "  MiniMapMeetingStoneFrame_OnEnter(); this = prev\n"
+        "end\n"
+        "local isLfm, numCrit = GetLFGStatusText()\n"
+        "assert(isLfm == nil and numCrit == 0)\n"
+        "ReplaceTradeEnchant(); SaveGuildRoster(); AcceptLevelGrant(); DeclineLevelGrant()\n"
+        "assert(GetVoiceSessionMemberInfoBySessionID(1, 1) == nil)\n"
+        "assert(GetMinigameType() == nil and GetMinigameState() == nil)\n"
+        "assert(type(GetFramerate()) == 'number')\n"
+        "local cx, cy = GetCursorPosition(); assert(type(cx) == 'number' and type(cy) == 'number')\n");
+    layoutAndTick("FrameXML:post_events");
+
+    // Exercise core FrameXML panels (open, switch tabs, layout, close).
+    execPhase("FrameXML:panels",
+        "if ToggleCharacter then\n"
+        "  ToggleCharacter('PaperDollFrame')\n"
+        "  ToggleCharacter('ReputationFrame')\n"
+        "  ToggleCharacter('SkillFrame')\n"
+        "  ToggleCharacter('PVPFrame')\n"
+        "  ToggleCharacter('PaperDollFrame')\n"
+        "end\n"
+        "if ToggleSpellBook then ToggleSpellBook(BOOKTYPE_SPELL); ToggleSpellBook(BOOKTYPE_SPELL) end\n"
+        "if ToggleQuestLog then ToggleQuestLog(); ToggleQuestLog() end\n"
+        "if ToggleFriendsFrame then\n"
+        "  for i = 1, 5 do ToggleFriendsFrame(i) end\n"
+        "  if FriendsFrame and FriendsFrame:IsShown() then HideUIPanel(FriendsFrame) end\n"
+        "end\n"
+        "if ToggleBackpack then ToggleBackpack(); ToggleBackpack() end\n"
+        "if ToggleWorldMap then ToggleWorldMap(); ToggleWorldMap() end\n"
+        "if ShowUIPanel and GameMenuFrame then ShowUIPanel(GameMenuFrame); HideUIPanel(GameMenuFrame) end\n"
+        "if ShowUIPanel and OptionsFrame then ShowUIPanel(OptionsFrame); HideUIPanel(OptionsFrame) end\n"
+        "if ShowUIPanel and InterfaceOptionsFrame then ShowUIPanel(InterfaceOptionsFrame); HideUIPanel(InterfaceOptionsFrame) end\n"
+        "if ShowUIPanel and SoundOptionsFrame then ShowUIPanel(SoundOptionsFrame); HideUIPanel(SoundOptionsFrame) end\n"
+        "if ShowUIPanel and HelpFrame then ShowUIPanel(HelpFrame); HideUIPanel(HelpFrame) end\n");
+    layoutAndTick("FrameXML:post_panels");
+
+    // Phase B: All 16 shipped Blizzard_* load-on-demand addons.
+    struct AddonProbe {
+        const char* name;
+        std::vector<std::pair<std::string, std::vector<std::string>>> events;
+        const char* exerciseLua;
+    };
+    const std::vector<AddonProbe> probes = {
+        {"Blizzard_AuctionUI",
+         {{"AUCTION_HOUSE_SHOW", {}}, {"AUCTION_ITEM_LIST_UPDATE", {}},
+          {"AUCTION_OWNED_LIST_UPDATE", {}}, {"AUCTION_BIDDER_LIST_UPDATE", {}}},
+         "if AuctionFrame then ShowUIPanel(AuctionFrame) end\n"
+         "for i = 1, 3 do local t = getglobal('AuctionFrameTab'..i); if t then t:Click() end end\n"
+         "if AuctionFrameBrowse_Update then AuctionFrameBrowse_Update() end\n"
+         "if AuctionFrameBid_Update then AuctionFrameBid_Update() end\n"
+         "if AuctionFrameAuctions_Update then AuctionFrameAuctions_Update() end\n"
+         "if BrowseButton1 then BrowseButton1:Click() end\n"
+         "if AuctionFrame then HideUIPanel(AuctionFrame) end\n"},
+        {"Blizzard_BattlefieldMinimap",
+         {{"WORLD_MAP_UPDATE", {}}, {"ZONE_CHANGED_NEW_AREA", {}}, {"RAID_ROSTER_UPDATE", {}}},
+         "if BattlefieldMinimap then BattlefieldMinimap:Show() end\n"
+         "if BattlefieldMinimap_Update then BattlefieldMinimap_Update() end\n"
+         "if BattlefieldMinimap then BattlefieldMinimap:Hide() end\n"},
+        {"Blizzard_BindingUI",
+         {{"UPDATE_BINDINGS", {}}},
+         "if KeyBindingFrame then ShowUIPanel(KeyBindingFrame) end\n"
+         "if KeyBindingFrame_Update then KeyBindingFrame_Update() end\n"
+         "if KeyBindingFrame then HideUIPanel(KeyBindingFrame) end\n"},
+        {"Blizzard_CombatLog",
+         {{"COMBAT_LOG_EVENT_UNFILTERED", {"1", "SWING_DAMAGE", "0x0", "Player", "0x511", "0x1", "Target", "0x10a48", "50", "1", "0", "0", "0"}}},
+         "if Blizzard_CombatLog_Update_QuickButtons then Blizzard_CombatLog_Update_QuickButtons() end\n"
+         "if CombatLogUpdateFilterString then CombatLogUpdateFilterString() end\n"},
+        {"Blizzard_CombatText",
+         {{"COMBAT_TEXT_UPDATE", {"DAMAGE", "123"}},
+          {"UNIT_HEALTH", {"player"}}, {"UNIT_MANA", {"player"}},
+          {"PLAYER_REGEN_DISABLED", {}}, {"PLAYER_REGEN_ENABLED", {}}},
+         "if CombatText_UpdateDisplayedMessages then CombatText_UpdateDisplayedMessages() end\n"},
+        {"Blizzard_CraftUI",
+         {{"CRAFT_SHOW", {}}, {"CRAFT_UPDATE", {}}},
+         "if CraftFrame then ShowUIPanel(CraftFrame) end\n"
+         "if CraftFrame_Update then CraftFrame_Update() end\n"
+         "if CraftFrame then HideUIPanel(CraftFrame) end\n"},
+        {"Blizzard_GMSurveyUI",
+         {},
+         "if GMSurveyFrame then ShowUIPanel(GMSurveyFrame) end\n"
+         "if GMSurveyFrame_Update then GMSurveyFrame_Update() end\n"
+         "if GMSurveyFrame then HideUIPanel(GMSurveyFrame) end\n"},
+        {"Blizzard_GuildBankUI",
+         {{"GUILDBANKFRAME_OPENED", {}}, {"GUILDBANK_UPDATE_TABS", {}},
+          {"GUILDBANKBAGSLOTS_CHANGED", {}}, {"GUILDBANK_UPDATE_MONEY", {}},
+          {"GUILDBANK_UPDATE_TEXT", {"1"}}},
+         "if GuildBankFrame then ShowUIPanel(GuildBankFrame) end\n"
+         "for i = 1, 4 do local t = getglobal('GuildBankFrameTab'..i); if t then t:Click() end end\n"
+         "if GuildBankFrameTab3 then GuildBankFrameTab3:Click() end\n"
+         "if GuildBankLogScroll then GuildBankLogScroll() end\n"
+         "if GuildBankFrame_Update then GuildBankFrame_Update() end\n"
+         "if GuildBankFrame then HideUIPanel(GuildBankFrame) end\n"},
+        {"Blizzard_InspectUI",
+         {{"INSPECT_TALENT_READY", {}}, {"INSPECT_HONOR_UPDATE", {}}},
+         "if InspectFrame then InspectFrame.unit = 'player'; ShowUIPanel(InspectFrame) end\n"
+         "for i = 1, 3 do local t = getglobal('InspectFrameTab'..i); if t then t:Click() end end\n"
+         "if InspectFrame then HideUIPanel(InspectFrame) end\n"},
+        {"Blizzard_ItemSocketingUI",
+         {{"SOCKET_INFO_UPDATE", {}}},
+         "if ItemSocketingFrame then ShowUIPanel(ItemSocketingFrame) end\n"
+         "if ItemSocketingFrame_Update then ItemSocketingFrame_Update() end\n"
+         "if ItemSocketingFrame then HideUIPanel(ItemSocketingFrame) end\n"},
+        {"Blizzard_MacroUI",
+         {{"UPDATE_MACROS", {}}},
+         "if MacroFrame then ShowUIPanel(MacroFrame) end\n"
+         "if MacroFrame_Update then MacroFrame_Update() end\n"
+         "if MacroFrameTab1 and MacroFrameTab1:GetScript('OnClick') then MacroFrameTab1:Click() end\n"
+         "if MacroFrameTab2 and MacroFrameTab2:GetScript('OnClick') then MacroFrameTab2:Click() end\n"
+         "if MacroFrame then HideUIPanel(MacroFrame) end\n"},
+        {"Blizzard_RaidUI",
+         {{"RAID_ROSTER_UPDATE", {}}},
+         "if RaidFrame then ShowUIPanel(RaidFrame) end\n"
+         "if RaidGroupFrame_Update then RaidGroupFrame_Update() end\n"
+         "if RaidFrame then HideUIPanel(RaidFrame) end\n"},
+        {"Blizzard_TalentUI",
+         {{"CHARACTER_POINTS_CHANGED", {"0"}}, {"PLAYER_TALENT_UPDATE", {}}},
+         "if PlayerTalentFrame then ShowUIPanel(PlayerTalentFrame) end\n"
+         "if PlayerTalentFrame_Update then PlayerTalentFrame_Update() end\n"
+         "if PanelTemplates_SetTab and PlayerTalentFrame then\n"
+         "  PanelTemplates_SetTab(PlayerTalentFrame, 1); PlayerTalentFrame_Update()\n"
+         "  PanelTemplates_SetTab(PlayerTalentFrame, 2); PlayerTalentFrame_Update()\n"
+         "  PanelTemplates_SetTab(PlayerTalentFrame, 3); PlayerTalentFrame_Update()\n"
+         "end\n"
+         "if PlayerTalentFrame then HideUIPanel(PlayerTalentFrame) end\n"},
+        {"Blizzard_TimeManager",
+         {},
+         "if TimeManagerFrame then TimeManagerFrame:Show() end\n"
+         "if TimeManager_Update then TimeManager_Update() end\n"
+         "if TimeManagerClockButton_Update then TimeManagerClockButton_Update() end\n"
+         "if TimeManagerFrame then TimeManagerFrame:Hide() end\n"},
+        {"Blizzard_TradeSkillUI",
+         {{"TRADE_SKILL_SHOW", {}}, {"TRADE_SKILL_UPDATE", {}}},
+         "if TradeSkillFrame then ShowUIPanel(TradeSkillFrame) end\n"
+         "if TradeSkillFrame_Update then TradeSkillFrame_Update() end\n"
+         "if TradeSkillFrame then HideUIPanel(TradeSkillFrame) end\n"},
+        {"Blizzard_TrainerUI",
+         {{"TRAINER_SHOW", {}}, {"TRAINER_UPDATE", {}}},
+         "if ClassTrainerFrame then ShowUIPanel(ClassTrainerFrame) end\n"
+         "if ClassTrainerFrame_Update then ClassTrainerFrame_Update() end\n"
+         "if ClassTrainerFrame then HideUIPanel(ClassTrainerFrame) end\n"},
+    };
+
+    std::vector<std::string> failedLoads;
+    for (const auto& probe : probes) {
+        currentPhase = std::string(probe.name) + ":load";
+        std::string reason;
+        const bool loaded = mgr.loadAddOnByName(probe.name, reason);
+        if (!loaded) {
+            failedLoads.push_back(std::string(probe.name) + " (" + reason + ")");
+            continue;
+        }
+        layoutAndTick(std::string(probe.name) + ":post_load");
+        for (const auto& [ev, args] : probe.events) {
+            firePhase(probe.name, ev, args);
+        }
+        execPhase(std::string(probe.name) + ":exercise", probe.exerciseLua);
+        layoutAndTick(std::string(probe.name) + ":post_exercise");
+    }
+
+    // Dump all defined Lua globals and widget methods for static completeness audit.
+    execPhase("Sweep3:dump_api",
+        "__sweep3_globals = {}\n"
+        "for k, v in pairs(_G) do\n"
+        "  if type(k) == 'string' then table.insert(__sweep3_globals, k) end\n"
+        "end\n"
+        "__sweep3_methods = {}\n"
+        "local seenM = {}\n"
+        "local types = {'Frame','Button','CheckButton','StatusBar','Slider','EditBox','ScrollFrame',\n"
+        "               'ScrollingMessageFrame','SimpleHTML','MessageFrame','Minimap','Cooldown',\n"
+        "               'Model','PlayerModel','DressUpModel','TabardModel','GameTooltip','ColorSelect'}\n"
+        "for _, t in ipairs(types) do\n"
+        "  local f = CreateFrame(t)\n"
+        "  local mt = getmetatable(f)\n"
+        "  local idx = mt and mt.__index\n"
+        "  if type(idx) == 'table' then\n"
+        "    for k in pairs(idx) do if type(k) == 'string' and not seenM[k] then seenM[k]=true; table.insert(__sweep3_methods, k) end end\n"
+        "  end\n"
+        "end\n"
+        "local f0 = CreateFrame('Frame')\n"
+        "for _, reg in ipairs({f0:CreateTexture(), f0:CreateFontString()}) do\n"
+        "  local mt = getmetatable(reg)\n"
+        "  local idx = mt and mt.__index\n"
+        "  if type(idx) == 'table' then\n"
+        "    for k in pairs(idx) do if type(k) == 'string' and not seenM[k] then seenM[k]=true; table.insert(__sweep3_methods, k) end end\n"
+        "  end\n"
+        "end\n"
+        "__sweep3_globals_str = table.concat(__sweep3_globals, '\\n')\n"
+        "__sweep3_methods_str = table.concat(__sweep3_methods, '\\n')\n");
+    {
+        auto* L = le->getState();
+        lua_getglobal(L, "__sweep3_globals_str");
+        if (const char* s = lua_tostring(L, -1)) {
+            std::ofstream gout("/workspace/azerothcore/_experiments/20261202T081747Z.sweep3_framexml_blizzard_addons/defined_globals.txt");
+            gout << s << "\n";
+        }
+        lua_pop(L, 1);
+        lua_getglobal(L, "__sweep3_methods_str");
+        if (const char* s = lua_tostring(L, -1)) {
+            std::ofstream mout("/workspace/azerothcore/_experiments/20261202T081747Z.sweep3_framexml_blizzard_addons/defined_methods.txt");
+            mout << s << "\n";
+        }
+        lua_pop(L, 1);
+    }
+
+    // Audit WidgetTree bounds for NaN/inf/negative/absurd dimensions.
+    std::vector<std::string> layoutAnomalies;
+    const auto& tree = le->widgets();
+    for (uint32_t id = 1; id < tree.size(); ++id) {
+        const auto* w = tree.get(id);
+        if (!w || !w->visible) continue;
+        const bool badNum = !std::isfinite(w->left) || !std::isfinite(w->bottom) ||
+                            !std::isfinite(w->rectW) || !std::isfinite(w->rectH);
+        const bool badDim = w->rectW < -0.5f || w->rectH < -0.5f ||
+                            w->rectW > 10000.0f || w->rectH > 10000.0f;
+        if (badNum || badDim) {
+            std::ostringstream os;
+            os << (w->name.empty() ? "(unnamed)" : w->name) << " [" << w->objectType
+               << "] left=" << w->left << " bottom=" << w->bottom
+               << " w=" << w->rectW << " h=" << w->rectH;
+            layoutAnomalies.push_back(os.str());
+        }
+    }
+
+    // Write full report to experiment folder for triage & manifest.
+    const std::string reportPath =
+        "/workspace/azerothcore/_experiments/20261202T081747Z.sweep3_framexml_blizzard_addons/sweep3_report.txt";
+    std::ofstream out(reportPath);
+    out << "SWEEP 3 REPORT\n";
+    out << "Total widgets: " << (tree.size() > 0 ? tree.size() - 1 : 0) << "\n";
+    out << "Failed addon loads: " << failedLoads.size() << "\n";
+    for (const auto& f : failedLoads) out << "  LOAD_FAIL: " << f << "\n";
+    out << "Total Lua errors: " << errors.size() << "\n";
+    std::map<std::string, int> byMsg;
+    for (const auto& e : errors) {
+        out << "  [" << e.phase << "] " << e.message << "\n";
+        byMsg[e.message]++;
+    }
+    out << "Unique Lua error messages: " << byMsg.size() << "\n";
+    for (const auto& [msg, cnt] : byMsg) {
+        out << "  (" << cnt << "x) " << msg << "\n";
+    }
+    out << "Layout anomalies: " << layoutAnomalies.size() << "\n";
+    for (const auto& a : layoutAnomalies) out << "  LAYOUT: " << a << "\n";
+    out.close();
+
+    INFO("Sweep 3 report written to " << reportPath
+         << " | failedLoads=" << failedLoads.size()
+         << " | errors=" << errors.size()
+         << " | uniqueErrors=" << byMsg.size()
+         << " | layoutAnomalies=" << layoutAnomalies.size());
+    CHECK(failedLoads.empty());
+    CHECK(errors.empty());
+    CHECK(layoutAnomalies.empty());
+}
