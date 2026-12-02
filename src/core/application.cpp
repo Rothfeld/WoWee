@@ -162,10 +162,11 @@ std::optional<float> movingEntityFloor(rendering::Renderer* renderer,
     if (auto* terrain = renderer->getTerrainManager()) {
         terrainFloor = terrain->getHeightAt(renderPos.x, renderPos.y);
     }
-    // Raw terrain fast-path only when server Z already matches bare terrain within
-    // CMaNGOS's +0.05 yd spawn clearance. Anything higher (such as +0.3..+0.8 yd
-    // authored M2 mounds, steps, curbs, or bridges) must still consult WMO and M2.
-    if (terrainFloor && *terrainFloor <= probeZ && *terrainFloor >= minZ &&
+    // Raw terrain fast-path only for stationary units whose server Z already matches
+    // bare terrain within CMaNGOS's +0.05 yd spawn clearance. Moving/fleeing splines
+    // must still consult WMO/M2 so a spline running at terrain Z into a stepped
+    // building doorway lifts onto the raised WMO floor above terrain.
+    if (!isSplineOrMoving && terrainFloor && *terrainFloor <= probeZ && *terrainFloor >= minZ &&
         std::abs(*terrainFloor - renderPos.z) <= rendering::kEntityFloorTerrainExactTolerance) {
         return terrainFloor;
     }

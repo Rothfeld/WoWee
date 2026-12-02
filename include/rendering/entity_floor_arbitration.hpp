@@ -24,6 +24,10 @@ inline constexpr float kEntityFloorMaxActiveDrop = 3.0f;
 // higher and must still consult WMO and M2 floor geometry.
 inline constexpr float kEntityFloorTerrainExactTolerance = 0.08f;
 inline constexpr float kEntityFloorStructureSnapTolerance = 0.35f;
+// Maximum height of a raised WMO building floor above buried ADT terrain that
+// is still a non-walkable crawlspace (stepped doorways sit +0.15..+1.1 yd above
+// terrain, whereas walkable-under bridges/overhangs provide >= 2.0 yd clearance).
+inline constexpr float kEntityFloorWmoLiftOverTerrain = 1.25f;
 
 // TBC 2.4.3 MovementFlags bits that keep a unit at its authoritative server/spline Z
 // instead of snapping it down to ground (verified via static_assert in application.cpp).
@@ -107,6 +111,17 @@ inline std::optional<float> arbitrateEntityFloor(
     if (inWindow(m2Height)) m2Floor = m2Height;
     consider(wmoHeight, false);
     consider(m2Height, false);
+
+    // A grounded moving unit cannot walk through a sub-headroom crawlspace
+    // (<= kEntityFloorWmoLiftOverTerrain) beneath a WMO building floor covering
+    // ADT terrain (e.g. a raised house doorstep). Lift onto the WMO floor
+    // immediately rather than clinging to buried terrain or rejecting the
+    // doorway step-up via maxContinuousStep.
+    if (isSplineOrMoving && wmoFloor && terrainFloor &&
+        *wmoFloor > *terrainFloor &&
+        (*wmoFloor - *terrainFloor) <= kEntityFloorWmoLiftOverTerrain) {
+        return wmoFloor;
+    }
 
     if (best && !bestIsTerrain) {
         const float serverDelta = std::abs(*best - renderPos.z);

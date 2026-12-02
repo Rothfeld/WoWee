@@ -256,3 +256,37 @@ TEST_CASE("grounded creature spawned above WMO dungeon floor drops onto floor wi
         /*terrainHeight=*/std::nullopt, /*wmoHeight=*/27.8f, /*m2Height=*/std::nullopt);
     CHECK_FALSE(ceilingRejected.has_value());
 }
+
+TEST_CASE("moving or fleeing creature crossing stepped WMO house doorway lifts onto WMO floor",
+          "[collision][floor][tbc]") {
+    // Kurzen's Compound duskwood_humantwostory.wmo: outside grass / buried ADT terrain at 28.16,
+    // raised doorway stone step + interior floor at 28.92 (+0.76..+0.84 yd step up).
+    const glm::vec3 prevOutside(-11572.5f, -591.0f, 28.16f);
+
+    // Frame crossing doorway while spline Z is still closer to buried terrain (28.20 vs 28.16)
+    // than to the raised WMO floor (28.92): must lift onto 28.92 immediately.
+    const glm::vec3 doorwayEntry(-11572.7f, -590.8f, 28.20f);
+    const auto entryChosen = arbitrateEntityFloor(
+        doorwayEntry, prevOutside, /*isSplineOrMoving=*/true,
+        /*terrainHeight=*/28.16f, /*wmoHeight=*/28.92f, /*m2Height=*/std::nullopt);
+    REQUIRE(entryChosen.has_value());
+    CHECK(*entryChosen == Catch::Approx(28.92f));
+
+    // Mid-run frame where spline Z (28.60) is closer to WMO floor (28.92) than terrain (28.16)
+    // but step delta from previousRenderPos (0.76 yd) exceeds maxContinuousStep (0.45 + 0.2*1.5 = 0.75):
+    // must still lift onto the WMO floor instead of falling back to buried terrain.
+    const glm::vec3 midRun(-11573.5f, -589.8f, 28.60f);
+    const auto midChosen = arbitrateEntityFloor(
+        midRun, prevOutside, /*isSplineOrMoving=*/true,
+        /*terrainHeight=*/28.16f, /*wmoHeight=*/28.92f, /*m2Height=*/std::nullopt);
+    REQUIRE(midChosen.has_value());
+    CHECK(*midChosen == Catch::Approx(28.92f));
+
+    // Walkable-under bridge/overhang (>= 2.0 yd above terrain) must NOT pull a ground mover up.
+    const glm::vec3 underBridge(-11572.7f, -590.8f, 28.25f);
+    const auto bridgeChosen = arbitrateEntityFloor(
+        underBridge, prevOutside, /*isSplineOrMoving=*/true,
+        /*terrainHeight=*/28.16f, /*wmoHeight=*/30.50f, /*m2Height=*/std::nullopt);
+    REQUIRE(bridgeChosen.has_value());
+    CHECK(*bridgeChosen == Catch::Approx(28.16f));
+}
