@@ -526,6 +526,17 @@ struct M2ParamsUBO {
  *
  * Handles rendering of M2 models (doodads like trees, rocks, bushes)
  */
+/// M2 material render flag 0x08 (NoDepthTest): disables depth testing on
+/// non-skybox M2 batches (e.g. creature/gryphon/gryphon_ghost.m2 flags 0x18,
+/// spells/curseoftongues_state_chest.m2 flags 0x1f, spells/taunt_head.m2 0x1b).
+/// Skybox M2s (skyMode == true) draw after terrain at the far plane in WoWee
+/// and keep depth testing enabled so terrain and WMOs occlude the skybox.
+inline constexpr uint16_t kM2MaterialFlagNoDepthTest = 0x08;
+
+inline constexpr bool m2BatchDisablesDepthTest(bool skyMode, uint16_t materialFlags) {
+    return !skyMode && (materialFlags & kM2MaterialFlagNoDepthTest) != 0;
+}
+
 class M2Renderer {
 public:
     M2Renderer();
@@ -1218,6 +1229,12 @@ private:
         if (p == fadeDepthPipeline_ && cullFadeDepthPipeline_) return cullFadeDepthPipeline_;
         if (p == fadeAlphaPipeline_ && cullFadeAlphaPipeline_) return cullFadeAlphaPipeline_;
         return p;
+    }
+    /// Depth-test-disabled (renderFlags & 0x08) twin of each non-sky main-pass pipeline.
+    std::unordered_map<VkPipeline, VkPipeline> noDepthTestPipelines_;
+    [[nodiscard]] VkPipeline noDepthTestPipeline(VkPipeline p) const {
+        auto it = noDepthTestPipelines_.find(p);
+        return it != noDepthTestPipelines_.end() ? it->second : p;
     }
     /// The ablation's clutter phase; see setSkipGroundDetail.
     bool skipGroundDetail_ = false;

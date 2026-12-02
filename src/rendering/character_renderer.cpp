@@ -338,14 +338,15 @@ void CharacterRenderer::buildMainPassPipelines(VkDevice device, VkRenderPass mai
     auto buildCharPipeline = [&](VkPipelineColorBlendAttachmentState blendState,
                                   bool depthWrite, bool alphaToCoverage = false,
                                   VkCompareOp depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL,
-                                  VkCullModeFlags cullMode = VK_CULL_MODE_NONE) -> VkPipeline {
+                                  VkCullModeFlags cullMode = VK_CULL_MODE_NONE,
+                                  bool depthTest = true) -> VkPipeline {
         auto builder = PipelineBuilder()
             .setShaders(charVert.stageInfo(VK_SHADER_STAGE_VERTEX_BIT),
                         charFrag.stageInfo(VK_SHADER_STAGE_FRAGMENT_BIT))
             .setVertexInput({charBinding}, charAttrs)
             .setTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
             .setRasterization(VK_POLYGON_MODE_FILL, cullMode, kM2FoliageFrontFace)
-            .setDepthTest(true, depthWrite, depthCompare)
+            .setDepthTest(depthTest, depthTest && depthWrite, depthCompare)
             .setDepthBias(0.0f, 0.0f)
             .setColorBlendAttachment(blendState)
             .setMultisample(samples);
@@ -411,6 +412,33 @@ void CharacterRenderer::buildMainPassPipelines(VkDevice device, VkRenderPass mai
     culled(fadeAdditivePipeline_, PipelineBuilder::blendAdditive(), false, false, VK_COMPARE_OP_LESS_OR_EQUAL);
     culled(fadeModPipeline_, mod, false, false, VK_COMPARE_OP_LESS_OR_EQUAL);
     culled(fadeMod2xPipeline_, mod2x, false, false, VK_COMPARE_OP_LESS_OR_EQUAL);
+
+    // M2 renderFlags & 0x08 (NoDepthTest): creature/gryphon/gryphon_ghost.m2 (0x18),
+    // spells/curseoftongues_state_chest.m2 (0x1f), spells/bloodlust_player_state_head.m2 (0x1b).
+    noDepthTestPipelines_.clear();
+    auto noDepth = [&](VkPipeline twoSided, VkPipelineColorBlendAttachmentState blendState,
+                       bool alphaToCoverage = false) {
+        noDepthTestPipelines_[twoSided] = buildCharPipeline(
+            blendState, false, alphaToCoverage, VK_COMPARE_OP_LESS_OR_EQUAL,
+            VK_CULL_MODE_NONE, /*depthTest=*/false);
+        auto it = culledPipelines_.find(twoSided);
+        if (it != culledPipelines_.end()) {
+            noDepthTestPipelines_[it->second] = buildCharPipeline(
+                blendState, false, alphaToCoverage, VK_COMPARE_OP_LESS_OR_EQUAL,
+                VK_CULL_MODE_BACK_BIT, /*depthTest=*/false);
+        }
+    };
+    noDepth(opaquePipeline_, PipelineBuilder::blendDisabled());
+    noDepth(alphaTestPipeline_, PipelineBuilder::blendDisabled(), true);
+    noDepth(alphaPipeline_, PipelineBuilder::blendAlpha());
+    noDepth(additivePipeline_, PipelineBuilder::blendAdditive());
+    noDepth(modPipeline_, mod);
+    noDepth(mod2xPipeline_, mod2x);
+    noDepth(translucentPipeline_, PipelineBuilder::blendAlpha());
+    noDepth(fadeAlphaPipeline_, PipelineBuilder::blendAlpha());
+    noDepth(fadeAdditivePipeline_, PipelineBuilder::blendAdditive());
+    noDepth(fadeModPipeline_, mod);
+    noDepth(fadeMod2xPipeline_, mod2x);
 
 }
 
@@ -655,6 +683,8 @@ void CharacterRenderer::shutdown() {
     destroyPipeline(fadeMod2xPipeline_);
     for (auto& [twoSided, culledPipeline] : culledPipelines_) destroyPipeline(culledPipeline);
     culledPipelines_.clear();
+    for (auto& [base, p] : noDepthTestPipelines_) destroyPipeline(p);
+    noDepthTestPipelines_.clear();
 
     destroy(device, pipelineLayout_);
 
@@ -4752,7 +4782,7 @@ void CharacterRenderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet,
                     materialFlags = gpuModel.data.materials[batch.materialIndex].flags;
                 }
 
-                const bool fadingSolid = surfaceFade && blendMode <= 1 && !(materialFlags & 0x10);
+                const bool fadingSolid = surfaceFade && blendMode <= 1 && !(materialFlags & (0x08 | 0x10));
                 if (pass == -1 && !fadingSolid) continue;
                 const bool blended = fadingSolid || blendMode >= 2 ||
                     (materialFlags & 0x10) || renderOpacity * batchColorAlpha < 0.999f;
@@ -4886,6 +4916,11 @@ void CharacterRenderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet,
                 }
                 if (!(materialFlags & 0x04) && windingPreserved)
                     desiredPipeline = culledPipelines_.at(desiredPipeline);
+                if (m2BatchDisablesDepthTest(/*skyMode=*/false, materialFlags)) {
+                    auto it = noDepthTestPipelines_.find(desiredPipeline);
+                    if (it != noDepthTestPipelines_.end())
+                        desiredPipeline = it->second;
+                }
                 if (desiredPipeline != currentPipeline) {
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, desiredPipeline);
                     currentPipeline = desiredPipeline;
@@ -7377,6 +7412,8 @@ void CharacterRenderer::recreatePipelines() {
     destroy(device, fadeMod2xPipeline_);
     for (auto& [twoSided, culledPipeline] : culledPipelines_) destroy(device, culledPipeline);
     culledPipelines_.clear();
+    for (auto& [base, p] : noDepthTestPipelines_) destroy(device, p);
+    noDepthTestPipelines_.clear();
 
     // --- Load shaders ---
     rendering::VkShaderModule charVert, charFrag;

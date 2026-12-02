@@ -638,3 +638,37 @@ TEST_CASE("TBC expansion disables static M2 doodad shadow-map casters",
     CHECK_FALSE(M2Renderer::staticDoodadsUseShadowMap(true));
     CHECK(M2Renderer::staticDoodadsUseShadowMap(false));
 }
+
+TEST_CASE("M2 renderFlags 0x08 disables depth test on non-skybox batches only", "[m2][depth]") {
+    using wowee::rendering::kM2MaterialFlagNoDepthTest;
+    using wowee::rendering::m2BatchDisablesDepthTest;
+
+    CHECK(kM2MaterialFlagNoDepthTest == 0x08u);
+
+    // Non-skybox TBC models empirically verified on Native TBC 2.4.3:
+    // - creature/gryphon/gryphon_ghost.m2 materials 0 & 2: flags 0x18 (NoDepthWrite | NoDepthTest)
+    CHECK(m2BatchDisablesDepthTest(false, 0x18));
+    // - spells/curseoftongues_state_chest.m2 material 0: flags 0x1f
+    CHECK(m2BatchDisablesDepthTest(false, 0x1f));
+    // - spells/bloodlust_player_state_head.m2 material 1 & spells/taunt_head.m2 material 0: flags 0x1b
+    CHECK(m2BatchDisablesDepthTest(false, 0x1b));
+    // - world/.../dragonkinnestclump01.m2 material 0: flags 0x0c (TwoSided | NoDepthTest)
+    CHECK(m2BatchDisablesDepthTest(false, 0x0c));
+    // Pure bit 0x08 alone.
+    CHECK(m2BatchDisablesDepthTest(false, 0x08));
+
+    // Materials without bit 0x08 keep depth test enabled (even if 0x10 NoDepthWrite is set).
+    CHECK_FALSE(m2BatchDisablesDepthTest(false, 0x00));
+    CHECK_FALSE(m2BatchDisablesDepthTest(false, 0x01));
+    CHECK_FALSE(m2BatchDisablesDepthTest(false, 0x04));
+    CHECK_FALSE(m2BatchDisablesDepthTest(false, 0x10));
+    CHECK_FALSE(m2BatchDisablesDepthTest(false, 0x13));
+    CHECK_FALSE(m2BatchDisablesDepthTest(false, 0x17));
+
+    // Skybox M2s (environments/stars/*.m2, 99 TBC materials with 0x08) render after terrain
+    // at the far plane in WoWee and must keep depth testing enabled so terrain occludes sky.
+    CHECK_FALSE(m2BatchDisablesDepthTest(true, 0x08));
+    CHECK_FALSE(m2BatchDisablesDepthTest(true, 0x18));
+    CHECK_FALSE(m2BatchDisablesDepthTest(true, 0x1b));
+    CHECK_FALSE(m2BatchDisablesDepthTest(true, 0x1f));
+}

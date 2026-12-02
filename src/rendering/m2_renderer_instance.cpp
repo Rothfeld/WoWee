@@ -1938,6 +1938,8 @@ void M2Renderer::recreatePipelines() {
     destroy(device, cullModPipeline_);
     destroy(device, cullMod2xPipeline_);
     destroy(device, fadeDepthPipeline_);
+    for (auto& [base, p] : noDepthTestPipelines_) destroy(device, p);
+    noDepthTestPipelines_.clear();
     destroy(device, fadeAlphaPipeline_);
     destroy(device, cullFadeDepthPipeline_);
     destroy(device, cullFadeAlphaPipeline_);

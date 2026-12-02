@@ -356,7 +356,8 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
                                bool alphaToCoverage = false,
                                VkCullModeFlags cullMode = VK_CULL_MODE_NONE,
                                VkFrontFace frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-                               VkCompareOp depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL) -> VkPipeline {
+                               VkCompareOp depthCompare = VK_COMPARE_OP_LESS_OR_EQUAL,
+                               bool depthTest = true) -> VkPipeline {
         auto builder = PipelineBuilder()
             .setShaders(m2Vert.stageInfo(VK_SHADER_STAGE_VERTEX_BIT),
                         m2Frag.stageInfo(VK_SHADER_STAGE_FRAGMENT_BIT))
@@ -367,7 +368,7 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
             // pushed to the far plane, so the test is what lets ground drawn
             // before it occlude it, and a write would put the far plane over
             // everything drawn after.
-            .setDepthTest(true, skyMode_ ? false : depthWrite, depthCompare)
+            .setDepthTest(depthTest, (skyMode_ || !depthTest) ? false : depthWrite, depthCompare)
             .setColorBlendAttachment(blendState)
             .setMultisample(msaaSamples);
         // MSAA alpha-to-coverage dithers the shader's sharpened cutout alpha
@@ -482,6 +483,40 @@ bool M2Renderer::buildMainPassPipelines(VkDescriptorSetLayout perFrameLayout) {
         if (!cullAlphaPipeline_ || !cullAdditivePipeline_ || !cullModPipeline_ || !cullMod2xPipeline_ ||
             !cullFadeDepthPipeline_ || !cullFadeAlphaPipeline_) {
             LOG_ERROR("M2: failed to build one-sided blended pipelines");
+            return false;
+        }
+    }
+    noDepthTestPipelines_.clear();
+    if (!skyMode_) {
+        auto addNoDepth = [&](VkPipeline base, VkPipelineColorBlendAttachmentState blendState,
+                              bool alphaToCoverage = false,
+                              VkCullModeFlags cullMode = VK_CULL_MODE_NONE) -> bool {
+            if (!base) return true;
+            VkPipeline p = buildM2Pipeline(
+                blendState, false, VK_PIPELINE_CREATE_DERIVATIVE_BIT, opaquePipeline_,
+                alphaToCoverage, cullMode,
+                cullMode == VK_CULL_MODE_NONE ? VK_FRONT_FACE_COUNTER_CLOCKWISE : kM2FoliageFrontFace,
+                VK_COMPARE_OP_LESS_OR_EQUAL, /*depthTest=*/false);
+            if (!p) return false;
+            noDepthTestPipelines_[base] = p;
+            return true;
+        };
+        const bool ok =
+            addNoDepth(opaquePipeline_, PipelineBuilder::blendDisabled()) &&
+            addNoDepth(alphaTestPipeline_, PipelineBuilder::blendAlpha()) &&
+            addNoDepth(cutoutPipeline_, PipelineBuilder::blendDisabled(), true) &&
+            addNoDepth(alphaPipeline_, PipelineBuilder::blendAlpha()) &&
+            addNoDepth(additivePipeline_, PipelineBuilder::blendAdditive()) &&
+            addNoDepth(modPipeline_, modBlend) &&
+            addNoDepth(mod2xPipeline_, mod2xBlend) &&
+            addNoDepth(foliageCullOpaquePipeline_, PipelineBuilder::blendDisabled(), false, VK_CULL_MODE_BACK_BIT) &&
+            addNoDepth(foliageCullCutoutPipeline_, PipelineBuilder::blendDisabled(), true, VK_CULL_MODE_BACK_BIT) &&
+            addNoDepth(cullAlphaPipeline_, PipelineBuilder::blendAlpha(), false, VK_CULL_MODE_BACK_BIT) &&
+            addNoDepth(cullAdditivePipeline_, PipelineBuilder::blendAdditive(), false, VK_CULL_MODE_BACK_BIT) &&
+            addNoDepth(cullModPipeline_, modBlend, false, VK_CULL_MODE_BACK_BIT) &&
+            addNoDepth(cullMod2xPipeline_, mod2xBlend, false, VK_CULL_MODE_BACK_BIT);
+        if (!ok) {
+            LOG_ERROR("M2: failed to build no-depth-test pipelines");
             return false;
         }
     }
@@ -1140,6 +1175,8 @@ void M2Renderer::shutdown() {
     destroyPipeline(fadeAlphaPipeline_);
     destroyPipeline(cullFadeDepthPipeline_);
     destroyPipeline(cullFadeAlphaPipeline_);
+    for (auto& [base, p] : noDepthTestPipelines_) destroyPipeline(p);
+    noDepthTestPipelines_.clear();
     destroyPipeline(particlePipeline_);
     destroyPipeline(particleAdditivePipeline_);
     destroyPipeline(particleModPipeline_);

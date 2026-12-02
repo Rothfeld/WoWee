@@ -2051,6 +2051,9 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                             windingPreserved, batch.materialFlags)) {
                         desiredPipeline = culledPipeline(desiredPipeline);
                     }
+                    if (m2BatchDisablesDepthTest(skyMode_, batch.materialFlags)) {
+                        desiredPipeline = noDepthTestPipeline(desiredPipeline);
+                    }
                     if (desiredPipeline != currentPipeline) {
                         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, desiredPipeline);
                         currentPipeline = desiredPipeline;
@@ -2464,6 +2467,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             m2FoliageTransformPreservesWinding(e.model), batch.materialFlags);
         const bool useFadeDepthPrepass =
             !projectedDraw && !skyMode_ && instanceFaded && effectiveBlendMode <= 1 &&
+            !m2BatchDisablesDepthTest(skyMode_, batch.materialFlags) &&
             fadeDepthPipeline_ != VK_NULL_HANDLE && fadeAlphaPipeline_ != VK_NULL_HANDLE;
 
         if (batch.materialUBOMapped) {
@@ -2517,6 +2521,9 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         if (instanceFaded && effectiveBlendMode <= 1) desiredPipeline = alphaPipeline_;
         if (useAuthoredCull) {
             desiredPipeline = culledPipeline(desiredPipeline);
+        }
+        if (m2BatchDisablesDepthTest(skyMode_, batch.materialFlags)) {
+            desiredPipeline = noDepthTestPipeline(desiredPipeline);
         }
         if (desiredPipeline != currentPipeline) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, desiredPipeline);

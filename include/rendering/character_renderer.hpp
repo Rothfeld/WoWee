@@ -903,6 +903,8 @@ private:
     VkPipeline fadeMod2xPipeline_ = VK_NULL_HANDLE;
     // Back-face culled twin of each pipeline above, for one-sided materials.
     std::unordered_map<VkPipeline, VkPipeline> culledPipelines_;
+    // Depth-test-disabled (renderFlags & 0x08) twin of each pipeline above (two-sided and culled).
+    std::unordered_map<VkPipeline, VkPipeline> noDepthTestPipelines_;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
 
     // Descriptor set layouts
