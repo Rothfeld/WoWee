@@ -569,8 +569,17 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
                 const int nextSeq = instance.idleSequenceIndex;
                 instance.currentSequenceIndex = nextSeq;
                 instance.animDuration = static_cast<float>(seqs[nextSeq].duration);
-                instance.animTime = instance.animDuration > 0.0f
-                    ? std::fmod(overflow, instance.animDuration) : 0.0f;
+                if (instance.stateEffectAnimation && stateEffectSequenceHoldsAtEnd(seqs[nextSeq])) {
+                    instance.holdAtEnd = true;
+                    instance.animTime = std::min(overflow, instance.animDuration);
+                    if (instance.animDuration <= 0.0f || overflow >= instance.animDuration) {
+                        instance.animTime = instance.animDuration;
+                        instance.animSpeed = 0.0f;
+                    }
+                } else {
+                    instance.animTime = instance.animDuration > 0.0f
+                        ? std::fmod(overflow, instance.animDuration) : 0.0f;
+                }
             } else {
                 instance.animTime = 0.0f;
                 instance.animSpeed = 0.0f;
@@ -600,8 +609,17 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
                     : base;
                 instance.currentSequenceIndex = nextSeq;
                 instance.animDuration = static_cast<float>(seqs[nextSeq].duration);
-                instance.animTime = instance.animDuration > 0.0f
-                    ? std::fmod(overflow, instance.animDuration) : 0.0f;
+                if (instance.stateEffectAnimation && stateEffectSequenceHoldsAtEnd(seqs[nextSeq])) {
+                    instance.holdAtEnd = true;
+                    instance.animTime = std::min(overflow, instance.animDuration);
+                    if (instance.animDuration <= 0.0f || overflow >= instance.animDuration) {
+                        instance.animTime = instance.animDuration;
+                        instance.animSpeed = 0.0f;
+                    }
+                } else {
+                    instance.animTime = instance.animDuration > 0.0f
+                        ? std::fmod(overflow, instance.animDuration) : 0.0f;
+                }
             } else if (!instance.stateEffectAnimation && instance.cachedModel &&
                        instance.cachedModel->idleVariationIndices.size() > 1 &&
                        instance.idleSequenceIndex >= 0 &&
@@ -613,8 +631,17 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
                     seqs, instance.idleSequenceIndex, randRange(0x7FFFFFFFu));
                 instance.currentSequenceIndex = nextSeq;
                 instance.animDuration = static_cast<float>(seqs[nextSeq].duration);
-                instance.animTime = instance.animDuration > 0.0f
-                    ? std::fmod(overflow, instance.animDuration) : 0.0f;
+                if (instance.stateEffectAnimation && stateEffectSequenceHoldsAtEnd(seqs[nextSeq])) {
+                    instance.holdAtEnd = true;
+                    instance.animTime = std::min(overflow, instance.animDuration);
+                    if (instance.animDuration <= 0.0f || overflow >= instance.animDuration) {
+                        instance.animTime = instance.animDuration;
+                        instance.animSpeed = 0.0f;
+                    }
+                } else {
+                    instance.animTime = instance.animDuration > 0.0f
+                        ? std::fmod(overflow, instance.animDuration) : 0.0f;
+                }
             } else {
                 instance.animTime = std::fmod(instance.animTime, instance.animDuration);
             }
@@ -743,9 +770,22 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
                 instance.currentSequenceIndex = nextSeq;
                 if (nextSeq >= 0 && nextSeq < static_cast<int>(model.sequences.size())) {
                     instance.animDuration = static_cast<float>(model.sequences[nextSeq].duration);
+                    if (instance.stateEffectAnimation &&
+                        stateEffectSequenceHoldsAtEnd(model.sequences[nextSeq])) {
+                        instance.holdAtEnd = true;
+                        instance.animTime = std::min(overflow, instance.animDuration);
+                        if (instance.animDuration <= 0.0f || overflow >= instance.animDuration) {
+                            instance.animTime = instance.animDuration;
+                            instance.animSpeed = 0.0f;
+                        }
+                    } else {
+                        instance.animTime = instance.animDuration > 0.0f
+                            ? std::fmod(overflow, instance.animDuration) : 0.0f;
+                    }
+                } else {
+                    instance.animTime = instance.animDuration > 0.0f
+                        ? std::fmod(overflow, instance.animDuration) : 0.0f;
                 }
-                instance.animTime = instance.animDuration > 0.0f
-                    ? std::fmod(overflow, instance.animDuration) : 0.0f;
             } else {
                 // Use iterative subtraction instead of fmod() to preserve precision
                 float duration = std::max(1.0f, instance.animDuration);

@@ -1272,6 +1272,7 @@ void SpellVisualSystem::startChannelVisual(uint32_t visualId, const glm::vec3& p
         activeChannelSounds_[attachInstanceId] = snd;
     }
     startAnimEventLoop(attachInstanceId, visualId, position, /*fromChannel=*/true);
+    playKitShake(kit->second, position);
     if (!m2Renderer_) return;
     const auto effects = kitEffects_.find(kit->second);
     if (effects == kitEffects_.end()) return;
@@ -1419,6 +1420,9 @@ bool SpellVisualSystem::syncAuraVisuals(uint32_t attachInstanceId,
             if (isAuraVisualSuppressed(attachInstanceId, visual)) continue;
             if (const auto kit = stateKits_.find(visual); kit != stateKits_.end() && kit->second) {
                 startKitLight(kit->second, attachInstanceId);
+                if (!initialSync) {
+                    playKitShake(kit->second, position);
+                }
                 if (const auto chanRem = activeChannelRemainingForVisual(attachInstanceId, visual)) {
                     startKitWeaponTrail(kit->second, attachInstanceId, /*fromChannel=*/true, *chanRem, visual);
                 } else {

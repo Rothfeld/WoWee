@@ -5,6 +5,7 @@
 #include "rendering/collision_geometry.hpp"
 #include "rendering/m2_billboard.hpp"
 #include "rendering/m2_renderer.hpp"
+#include "rendering/m2_sequence_variation.hpp"
 #include "rendering/m2_track_sampler.hpp"
 #include "pipeline/m2_loader.hpp"
 #include "core/profiler.hpp"
@@ -274,20 +275,18 @@ inline glm::vec3 closestPointOnTriangle(const glm::vec3& p,
 ///
 // Persistent spell effects may author Stand intro, Hold loop, Decay outro.
 // Doodad random phase and idle variations do not apply to these instances.
+// When a state/channel/persistent-area M2 has no Hold (158) and its sequence
+// carries M2Sequence::flags & 0x01 (non-looping), hold on the final frame
+// rather than wrapping back to 0.
 inline void startStateEffect(const M2ModelGPU& model, M2Instance& instance) {
-    if (model.sequences.empty()) return;
-    int stand = -1, hold = -1;
-    for (int i=0; i<static_cast<int>(model.sequences.size()); ++i) {
-        if (model.sequences[i].id == 0 && stand < 0) stand = i;
-        if (model.sequences[i].id == 158 && hold < 0) hold = i;
-    }
-    const int first = stand >= 0 ? stand : (hold >= 0 ? hold : 0);
+    const StateEffectPlan plan = resolveStateEffectPlan(model.sequences);
+    if (plan.firstSequence < 0) return;
     instance.stateEffectAnimation = true;
-    instance.currentSequenceIndex = first;
-    instance.idleSequenceIndex = hold >= 0 ? hold : first;
-    instance.playingVariation = first != instance.idleSequenceIndex;
-    instance.holdAtEnd = false;
-    instance.animDuration = static_cast<float>(model.sequences[first].duration);
+    instance.currentSequenceIndex = plan.firstSequence;
+    instance.idleSequenceIndex = plan.idleSequence;
+    instance.playingVariation = plan.playingVariation;
+    instance.holdAtEnd = plan.holdAtEnd;
+    instance.animDuration = static_cast<float>(model.sequences[plan.firstSequence].duration);
     instance.animTime = 0;
     instance.animSpeed = 1;
 }

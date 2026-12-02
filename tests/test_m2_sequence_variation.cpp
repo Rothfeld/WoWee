@@ -323,3 +323,124 @@ TEST_CASE("Real TBC world geyser doodads (Un'Goro & SteamGeyser) erupt in Stand 
     CHECK(m2_track::sampleFloat(steam.particleEmitters[2].emissionRate, 1, 1900.0f, 0.0f,
                                 steam.globalSequenceDurations, 0.0f) == Catch::Approx(200.0f).margin(1.0f));
 }
+
+TEST_CASE("resolveStateEffectPlan honors M2Sequence non-looping 0x01 flag", "[m2-variation][spell-visual-kit]") {
+    using wowee::rendering::kM2SequenceFlagNonLooping;
+    using wowee::rendering::resolveStateEffectPlan;
+    using wowee::rendering::stateEffectSequenceHoldsAtEnd;
+
+    auto seqWithFlags = [](uint32_t id, uint32_t duration, uint32_t flags) {
+        M2Sequence s{};
+        s.id = id;
+        s.duration = duration;
+        s.flags = flags;
+        return s;
+    };
+
+    SECTION("Stand-only with 0x01 holds at end instead of looping") {
+        std::vector<M2Sequence> seqs = {seqWithFlags(0, 667, kM2SequenceFlagNonLooping)};
+        const auto plan = resolveStateEffectPlan(seqs);
+        CHECK(plan.firstSequence == 0);
+        CHECK(plan.idleSequence == 0);
+        CHECK_FALSE(plan.playingVariation);
+        CHECK(plan.holdAtEnd);
+    }
+
+    SECTION("Stand-only with 0x00 loops continuously") {
+        std::vector<M2Sequence> seqs = {seqWithFlags(0, 1000, 0x00u)};
+        const auto plan = resolveStateEffectPlan(seqs);
+        CHECK(plan.firstSequence == 0);
+        CHECK(plan.idleSequence == 0);
+        CHECK_FALSE(plan.playingVariation);
+        CHECK_FALSE(plan.holdAtEnd);
+    }
+
+    SECTION("Stand (0x01 intro) + Hold (0x00 loop) transitions from Stand into looping Hold") {
+        std::vector<M2Sequence> seqs = {
+            seqWithFlags(0, 867, kM2SequenceFlagNonLooping),
+            seqWithFlags(158, 1000, 0x00u),
+            seqWithFlags(159, 1000, kM2SequenceFlagNonLooping),
+        };
+        const auto plan = resolveStateEffectPlan(seqs);
+        CHECK(plan.firstSequence == 0);
+        CHECK(plan.idleSequence == 1);
+        CHECK(plan.playingVariation);
+        CHECK_FALSE(plan.holdAtEnd);
+        CHECK_FALSE(stateEffectSequenceHoldsAtEnd(seqs[1]));
+    }
+
+    SECTION("Hold-only with 0x01 holds at end") {
+        std::vector<M2Sequence> seqs = {seqWithFlags(158, 1500, kM2SequenceFlagNonLooping)};
+        const auto plan = resolveStateEffectPlan(seqs);
+        CHECK(plan.firstSequence == 0);
+        CHECK(plan.idleSequence == 0);
+        CHECK_FALSE(plan.playingVariation);
+        CHECK(plan.holdAtEnd);
+    }
+
+    SECTION("Empty sequence list produces invalid firstSequence") {
+        std::vector<M2Sequence> seqs;
+        const auto plan = resolveStateEffectPlan(seqs);
+        CHECK(plan.firstSequence == -1);
+        CHECK_FALSE(plan.holdAtEnd);
+    }
+}
+
+TEST_CASE("Shipped TBC 2.4.3 StateKit M2s resolve one-shot vs looping accurately", "[m2-variation][spell-visual-kit][tbc-data]") {
+    using wowee::rendering::resolveStateEffectPlan;
+
+    const auto root = tbcDataRoot();
+    if (root.empty() || !std::filesystem::exists(root)) {
+        SKIP("WOWEE_TBC_DATA_DIR not set");
+    }
+
+    auto loadPlan = [&](const char* relPath) {
+        const auto full = root / relPath;
+        REQUIRE(std::filesystem::exists(full));
+        const M2Model model = M2Loader::load(readBinaryFile(full));
+        return std::make_pair(model, resolveStateEffectPlan(model.sequences));
+    };
+
+    // One-shot impact M2s on StateKits (must hold at end, not loop):
+    {
+        const auto [disarm, plan] = loadPlan("spells/disarm_impact_chest.m2");
+        CHECK(plan.firstSequence == 0);
+        CHECK_FALSE(plan.playingVariation);
+        CHECK(plan.holdAtEnd);
+    }
+    {
+        const auto [hmark, plan] = loadPlan("spells/huntersmark_impact_chest.m2");
+        CHECK(plan.firstSequence == 0);
+        CHECK_FALSE(plan.playingVariation);
+        CHECK(plan.holdAtEnd);
+    }
+    // Sustained-state 0x01 M2s (hold at end keeps single-key continuous emitters / alpha=1 alive):
+    {
+        const auto [ghost, plan] = loadPlan("spells/ghost_state.m2");
+        CHECK(plan.firstSequence == 0);
+        CHECK_FALSE(plan.playingVariation);
+        CHECK(plan.holdAtEnd);
+        REQUIRE_FALSE(ghost.particleEmitters.empty());
+        CHECK_FALSE(m2_track::pastLastStepKey(ghost.particleEmitters[0].emissionRate, 0,
+                                              static_cast<float>(ghost.sequences[0].duration), 0.0f,
+                                              ghost.globalSequenceDurations));
+    }
+    {
+        const auto [cripple, plan] = loadPlan("spells/cripple_state_chest.m2");
+        CHECK(plan.firstSequence == 0);
+        CHECK_FALSE(plan.playingVariation);
+        CHECK(plan.holdAtEnd);
+        REQUIRE_FALSE(cripple.particleEmitters.empty());
+        CHECK_FALSE(m2_track::pastLastStepKey(cripple.particleEmitters[0].emissionRate, 0,
+                                              static_cast<float>(cripple.sequences[0].duration), 0.0f,
+                                              cripple.globalSequenceDurations));
+    }
+    // Stand intro (0x01) + Hold loop (0x00) + Decay outro (0x01):
+    {
+        const auto [ice, plan] = loadPlan("spells/icebarrier_state.m2");
+        CHECK(plan.firstSequence == 0);
+        CHECK(plan.idleSequence == 1);
+        CHECK(plan.playingVariation);
+        CHECK_FALSE(plan.holdAtEnd);
+    }
+}
