@@ -755,6 +755,7 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
             uintptr_t envTexPtr;
             bool alphaTest;
             bool unlit;
+            bool unfogged;
             bool specular;
             bool specularAlphaMask;
             bool isMetal;
@@ -768,7 +769,8 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
                 return texPtr == o.texPtr && envTexPtr == o.envTexPtr &&
                        alphaTest == o.alphaTest && twoSided == o.twoSided &&
                        clampS == o.clampS && clampT == o.clampT &&
-                       unlit == o.unlit && sidnColor == o.sidnColor &&
+                       unlit == o.unlit && unfogged == o.unfogged &&
+                       sidnColor == o.sidnColor &&
                        specular == o.specular &&
                        specularAlphaMask == o.specularAlphaMask &&
                        isMetal == o.isMetal &&
@@ -790,7 +792,8 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
                        (std::hash<bool>()(k.twoSided) << 9) ^
                        (std::hash<bool>()(k.clampS) << 10) ^
                        (std::hash<bool>()(k.clampT) << 11) ^
-                       (std::hash<uint8_t>()(k.lightingMode) << 12);
+                       (std::hash<uint8_t>()(k.lightingMode) << 12) ^
+                       (std::hash<bool>()(k.unfogged) << 13);
             }
         };
         std::unordered_map<BatchKey, GroupResources::MergedBatch, BatchKeyHash> batchMap;
@@ -850,6 +853,7 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
             const uint8_t emissiveLevel = nightGlow ? 1 : 0;
             const uint32_t sidnColor = nightGlow ? modelData.materialSidnColors.at(batch.materialId) : 0u;
 
+            const bool unfogged = wmoMaterialUnfogged(matFlags);
             const bool clampS = wmoMaterialClampS(matFlags);
             const bool clampT = wmoMaterialClampT(matFlags);
             const bool isMetal = wmoShaderIsMetal(matShader);
@@ -857,6 +861,7 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
             BatchKey key{ .texPtr = reinterpret_cast<uintptr_t>(tex),
                           .envTexPtr = reinterpret_cast<uintptr_t>(envTex),
                           .alphaTest = alphaTest, .unlit = unlit,
+                          .unfogged = unfogged,
                           .specular = !game::isActiveExpansion("tbc") ||
                               wmoShaderUsesSpecular(matShader),
                           .specularAlphaMask = game::isActiveExpansion("tbc") &&
@@ -873,6 +878,7 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
                 mb.hasTexture = hasTexture;
                 mb.alphaTest = alphaTest;
                 mb.unlit = unlit;
+                mb.unfogged = unfogged;
                 mb.isTransparent = (blendMode >= 2);
                 mb.twoSided = key.twoSided;
                 mb.clampS = clampS;
@@ -941,6 +947,7 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
             matData.wmoAmbientB = modelData.wmoAmbientColor.b;
             matData.emissive = static_cast<int32_t>(mb.emissiveLevel);
             matData.sidnColor = static_cast<int32_t>(mb.sidnColor);
+            matData.unfogged = mb.unfogged ? 1 : 0;
             if (matBuf.info.pMappedData) {
                 memcpy(matBuf.info.pMappedData, &matData, sizeof(matData));
             }

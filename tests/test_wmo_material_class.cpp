@@ -88,18 +88,26 @@ TEST_CASE("WMO MOMT environment-mapped and metal shaders are classified accurate
 TEST_CASE("WMO MOMT clamp flags 0x40 and 0x80 control S and T wrap modes independently", "[wmo-material]") {
     using wowee::rendering::wmoMaterialClampS;
     using wowee::rendering::wmoMaterialClampT;
+    using wowee::rendering::wmoMaterialUnfogged;
     using wowee::rendering::WMO_MAT_CLAMP_S;
     using wowee::rendering::WMO_MAT_CLAMP_T;
+    using wowee::rendering::WMO_MAT_UNFOGGED;
 
     CHECK_FALSE(wmoMaterialClampS(0x00));
     CHECK_FALSE(wmoMaterialClampT(0x00));
+    CHECK_FALSE(wmoMaterialUnfogged(0x00));
     CHECK(wmoMaterialClampS(WMO_MAT_CLAMP_S));
     CHECK_FALSE(wmoMaterialClampT(WMO_MAT_CLAMP_S));
     CHECK_FALSE(wmoMaterialClampS(WMO_MAT_CLAMP_T));
     CHECK(wmoMaterialClampT(WMO_MAT_CLAMP_T));
+    CHECK(wmoMaterialUnfogged(WMO_MAT_UNFOGGED));
+    // shattrathcity.wmo mat 56 / arakkoahut.wmo mat 3 carry 0x03 (F_UNLIT | F_UNFOGGED)
+    CHECK(wmoMaterialUnfogged(0x03));
+    CHECK_FALSE(wmoMaterialUnfogged(0x01));
     // duskwood_townhall.wmo MM_CLOCKFACE_01 carries 0xd0 (F_SIDN | F_CLAMP_S | F_CLAMP_T)
     CHECK(wmoMaterialClampS(0xd0));
     CHECK(wmoMaterialClampT(0xd0));
+    CHECK_FALSE(wmoMaterialUnfogged(0xd0));
 }
 
 TEST_CASE("WMO MOMT shader 5 EnvMetal modulates reflection by lit base color", "[wmo-material]") {

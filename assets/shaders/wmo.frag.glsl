@@ -50,6 +50,7 @@ layout(set = 1, binding = 1) uniform WMOMaterial {
     int hasVertexColors;
     int specularAlphaMask;
     int sidnColor;  // MOMT sidnColor, BGRA bytes
+    int unfogged;   // MOMT flag 0x02 (F_UNFOGGED)
 };
 
 layout(set = 1, binding = 2) uniform sampler2D uNormalHeightMap;
@@ -418,8 +419,10 @@ void main() {
         result += texColor.rgb * sidn;
     }
 
-    float dist = length(viewPos.xyz - FragPos);
-    result = applyFog(result, FragPos, dist);
+    if (unfogged == 0) {
+        float dist = length(viewPos.xyz - FragPos);
+        result = applyFog(result, FragPos, dist);
+    }
 
     float alpha = texColor.a;
 

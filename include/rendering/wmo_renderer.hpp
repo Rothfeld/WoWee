@@ -756,7 +756,8 @@ private:
         int32_t hasVertexColors;    // 68: the group carries MOCV (MOGP flag 0x4)
         int32_t specularAlphaMask;  // 72: texture alpha masks the specular term
         int32_t sidnColor;          // 76: MOMT sidnColor (BGRA)
-    };  // 80 bytes total
+        int32_t unfogged;           // 80: MOMT flag 0x02 (F_UNFOGGED)
+    };  // 84 bytes total
 
     /**
      * WMO group GPU resources
@@ -804,6 +805,7 @@ private:
             bool hasTexture = false;
             bool alphaTest = false;
             bool unlit = false;
+            bool unfogged = false;          // MOMT flag 0x02 (F_UNFOGGED)
             bool isTransparent = false;     // blendMode >= 2
             bool twoSided = false;          // MOMT flag 0x04 (F_UNCULLED)
             bool clampS = false;            // MOMT flag 0x40 (F_CLAMP_S)

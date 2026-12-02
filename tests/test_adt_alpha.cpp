@@ -242,7 +242,7 @@ TEST_CASE("ADT MCLY animation and overbright flags decode velocity and emission"
     CHECK(obBase.uvVelocity.y == Catch::Approx(0.0f));
     CHECK(decodeMclyLayer(0x180u).overbright);
 
-    // Burning Steppes azeroth_34_44.adt: 0x1e0 (rot=0 South, spd=4, anim+overbright).
+    // Burning Steppes azeroth_34_44.adt: 0x1e0 (rot=0 North, spd=4, anim+overbright).
     const auto rot0 = decodeMclyLayer(0x1e0u);
     CHECK(rot0.overbright);
     CHECK(rot0.uvVelocity.x == Catch::Approx(-4.0f * kMclyAnimSpeedStep).margin(1e-5f));
@@ -252,14 +252,27 @@ TEST_CASE("ADT MCLY animation and overbright flags decode velocity and emission"
     const auto rot6 = decodeMclyLayer(0x1eeu);
     CHECK(rot6.overbright);
     CHECK(rot6.uvVelocity.x == Catch::Approx(0.0f).margin(1e-5f));
-    CHECK(rot6.uvVelocity.y == Catch::Approx(5.0f * kMclyAnimSpeedStep).margin(1e-5f));
+    CHECK(rot6.uvVelocity.y == Catch::Approx(-5.0f * kMclyAnimSpeedStep).margin(1e-5f));
 
-    // Diagonal rot=1 (45 deg SE, spd=4) has equal negative u and v components.
+    // Diagonal rot=1 (45 deg NE, spd=4) has -u and +v components.
     const auto rot1 = decodeMclyLayer(0x40u | (4u << 3u) | 1u);
     CHECK_FALSE(rot1.overbright);
-    const float diag = -4.0f * kMclyAnimSpeedStep * 0.70710678f;
-    CHECK(rot1.uvVelocity.x == Catch::Approx(diag).margin(1e-5f));
+    const float diag = 4.0f * kMclyAnimSpeedStep * 0.70710678f;
+    CHECK(rot1.uvVelocity.x == Catch::Approx(-diag).margin(1e-5f));
     CHECK(rot1.uvVelocity.y == Catch::Approx(diag).margin(1e-5f));
+
+    // Shadowmoon Valley Deathforge 0x1c5 (rot=5 SW, spd=0) and LegionEnergyRift 0x1c2
+    // (rot=2 East, spd=0): speed tier 0 still scrolls at tier 1.
+    const auto spd0East = decodeMclyLayer(0x1c2u);
+    CHECK(spd0East.overbright);
+    CHECK(spd0East.uvVelocity.x == Catch::Approx(0.0f).margin(1e-5f));
+    CHECK(spd0East.uvVelocity.y == Catch::Approx(1.0f * kMclyAnimSpeedStep).margin(1e-5f));
+
+    const auto spd0Diag = decodeMclyLayer(0x1c5u);
+    CHECK(spd0Diag.overbright);
+    const float diag1 = 1.0f * kMclyAnimSpeedStep * 0.70710678f;
+    CHECK(spd0Diag.uvVelocity.x == Catch::Approx(diag1).margin(1e-5f));
+    CHECK(spd0Diag.uvVelocity.y == Catch::Approx(-diag1).margin(1e-5f));
 
     // Overbright blending matches legacy mix() and WDT bigAlpha coverage.
     CHECK(blendTerrainOverbright(false, 0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f) == Catch::Approx(0.5f));

@@ -52,6 +52,10 @@ enum WmoMaterialFlags : uint32_t {
     WMO_MAT_CLAMP_T  = 0x80,  ///< clamp V texture coordinate to edge
 };
 
+constexpr bool wmoMaterialUnfogged(uint32_t materialFlags) {
+    return (materialFlags & WMO_MAT_UNFOGGED) != 0;
+}
+
 constexpr bool wmoMaterialClampS(uint32_t materialFlags) {
     return (materialFlags & WMO_MAT_CLAMP_S) != 0;
 }

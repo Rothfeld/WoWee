@@ -17,10 +17,11 @@ inline constexpr uint32_t kMclyOverbright       = 0x80u;   // bit 7: emissive/un
 inline constexpr uint32_t kMclyUseAlpha         = 0x100u;  // bit 8: MCAL alpha map present
 inline constexpr uint32_t kMclyCompressedAlpha  = 0x200u;  // bit 9: RLE compressed MCAL alpha map
 
-// Native TBC 2.4.3 UV scroll rate per MCLY animation_speed step (UV tiles/sec).
-// Measured in Burning Steppes (azeroth_34_44.adt, rot=6 spd=5 -> ~0.156 tiles/sec,
-// rot=0 spd=4 -> ~0.125 tiles/sec).
-inline constexpr float kMclyAnimSpeedStep = 1.0f / 32.0f;
+// Native TBC 2.4.3 UV scroll rate per MCLY animation_speed tier (UV tiles/sec).
+// Measured side-by-side in Shadowmoon Valley (expansion01_28_38.adt 0x1c5
+// rot=5 spd=0 -> ~6 px/2s at tier 1 = 1/64, expansion01_29_38.adt 0x1d2
+// rot=2 spd=2 -> ~12 px/2s at tier 2 = 2/64).
+inline constexpr float kMclyAnimSpeedStep = 1.0f / 64.0f;
 
 struct TerrainLayerMclyParams {
     glm::vec2 uvVelocity{0.0f, 0.0f};
@@ -31,24 +32,28 @@ struct TerrainLayerMclyParams {
 /// and overbright (emissive) state.
 ///
 /// Terrain vertices assign TexCoord = (-renderY, -renderX) * (8 / CHUNK_SIZE)
-/// where +u runs South (-wowX) and +v runs East (-wowY). Negating (cos, sin)
-/// shifts the sampled texture pattern along the authored compass direction:
-///   rot=0 (0 deg):   duv=(-1, 0) -> pattern scrolls South (-wowX)
-///   rot=2 (90 deg):  duv=(0, -1) -> pattern scrolls East  (-wowY)
-///   rot=4 (180 deg): duv=(+1, 0) -> pattern scrolls North (+wowX)
-///   rot=6 (270 deg): duv=(0, +1) -> pattern scrolls West  (+wowY)
+/// where +u runs South (-wowX) and +v runs East (-wowY). Shifting UV by
+/// (-cos(angle), +sin(angle)) * rate moves the sampled pattern along the
+/// Native TBC 2.4.3 MCLY rotation bearing in 45-degree steps:
+///   rot=0 (0 deg):   duv=(-1,  0) -> pattern scrolls North (+wowX)
+///   rot=2 (90 deg):  duv=( 0, +1) -> pattern scrolls East  (-wowY)
+///   rot=4 (180 deg): duv=(+1,  0) -> pattern scrolls South (-wowX)
+///   rot=5 (225 deg): duv=(+s, -s) -> pattern scrolls SW    (-wowX, +wowY)
+///   rot=6 (270 deg): duv=( 0, -1) -> pattern scrolls West  (+wowY)
 inline TerrainLayerMclyParams decodeMclyLayer(uint32_t flags) {
     TerrainLayerMclyParams out{};
     out.overbright = (flags & kMclyOverbright) != 0u;
     if ((flags & kMclyAnimEnabled) != 0u) {
         const uint32_t rot = flags & kMclyAnimRotationMask;
         const uint32_t spd = (flags & kMclyAnimSpeedMask) >> kMclyAnimSpeedShift;
-        if (spd > 0u) {
-            constexpr float kQuarterPi = 0.78539816339744830962f;
-            const float angle = static_cast<float>(rot) * kQuarterPi;
-            const float rate = static_cast<float>(spd) * kMclyAnimSpeedStep;
-            out.uvVelocity = glm::vec2(-std::cos(angle) * rate, -std::sin(angle) * rate);
-        }
+        // Native TBC 2.4.3 still scrolls MCLY 0x40 layers whose 3-bit speed
+        // field is 0 (91 layers, e.g. Shadowmoon Valley Deathforge 0x1c5 and
+        // LegionEnergyRift 0x1c2); clamp tier 0 to 1.
+        const uint32_t tier = std::max(1u, spd);
+        constexpr float kQuarterPi = 0.78539816339744830962f;
+        const float angle = static_cast<float>(rot) * kQuarterPi;
+        const float rate = static_cast<float>(tier) * kMclyAnimSpeedStep;
+        out.uvVelocity = glm::vec2(-std::cos(angle) * rate, std::sin(angle) * rate);
     }
     return out;
 }
