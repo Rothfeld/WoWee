@@ -4993,15 +4993,28 @@ std::string GameHandler::formatSpellDescription(uint32_t selfSpellId,
             const auto& equipped = inventory.getEquipSlot(slot);
             return equipped.empty() ? nullptr : getItemInfo(equipped.item.itemId);
         };
-        if (name == "mwb" || name == "MWB" || name == "MWS") {
+        if (name == "HND") {
             const auto* info = weapon(EquipSlot::MAIN_HAND);
-            if (!info) return false;
-            out = name == "mwb" ? info->damageMin : name == "MWB" ? info->damageMax : info->delayMs / 1000.0;
+            out = (info && info->inventoryType == InvType::TWO_HAND) ? 2.0 : 1.0;
+            return true;
+        }
+        if (name == "mwb" || name == "MWB" || name == "mw" || name == "MW" || name == "MWS") {
+            const auto* info = weapon(EquipSlot::MAIN_HAND);
+            if (!info) {
+                out = (name == "mwb" || name == "mw") ? 1.0 : 2.0;
+                return true;
+            }
+            if (name == "mwb" || name == "mw") out = info->damageMin;
+            else if (name == "MWB" || name == "MW") out = info->damageMax;
+            else out = info->delayMs / 1000.0;
             return true;
         }
         if (name == "rwb" || name == "RWB") {
             const auto* info = weapon(EquipSlot::RANGED);
-            if (!info) return false;
+            if (!info) {
+                out = 0.0;
+                return true;
+            }
             out = name == "rwb" ? info->damageMin : info->damageMax;
             return true;
         }

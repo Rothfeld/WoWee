@@ -135,7 +135,11 @@ bool Formatter::letterValue(uint32_t id, char code, int index, bool signedValue,
             // Health and power regeneration auras (84, 85) state their amount
             // per five seconds and carry no interval.
             if (period == 0 && (r->auraType[index] == 84 || r->auraType[index] == 85)) period = 5000;
-            if (period == 0 || r->durationMs <= 0) return false;
+            if (period == 0 || r->durationMs <= 0) {
+                out = 0.0;
+                if (textOut) *textOut = "0";
+                return true;
+            }
             const EffectRange e = modifiedRange(id, *r, index);
             // Not whole ticks: native Darnassian Bleu (433, 17 per 5 sec over
             // 18 sec) reads "Restores 61 health" = 17 * 18 / 5.
@@ -145,17 +149,17 @@ bool Formatter::letterValue(uint32_t id, char code, int index, bool signedValue,
             return true;
         }
         case 't': case 'T':
-            if (r->amplitudeMs[index] == 0) return false;
             out = r->amplitudeMs[index] / 1000.0;
             if (textOut) *textOut = formatSpellDescriptionNumber(out);
             return true;
         case 'd': case 'D':
-            if (r->durationMs == 0) return false;
-            out = r->durationMs / 1000.0;
-            if (textOut) {
-                if (r->durationMs < 0) return false;
-                *textOut = formatSpellDescriptionDuration(r->durationMs);
+            if (r->durationMs < 0) {
+                out = 0.0;
+                if (textOut) *textOut = formatSpellDescriptionDuration(r->durationMs);
+                return true;
             }
+            out = r->durationMs / 1000.0;
+            if (textOut) *textOut = formatSpellDescriptionDuration(r->durationMs);
             return true;
         case 'a': case 'A':
             out = r->radius[index];
@@ -475,35 +479,54 @@ std::string Formatter::run(const std::string& text) {
             }
         }
 
-        // $/N;tok and $*N;tok
-        if (next == '/' || next == '*') {
-            size_t k = i + 2;
-            double factor = 0.0;
-            bool digits = false;
-            while (k < n && isDigit(text[k])) { factor = factor * 10 + (text[k] - '0'); ++k; digits = true; }
-            if (digits && k < n && text[k] == ';') {
+        // $[id]/N;[id]tok and $[id]*N;[id]tok (e.g. $/1000;S1, $33725/5;s1)
+        {
+            size_t k = i + 1;
+            uint32_t prefixRefId = 0;
+            bool hasPrefixRef = false;
+            while (k < n && isDigit(text[k])) {
+                prefixRefId = prefixRefId * 10 + static_cast<uint32_t>(text[k] - '0');
                 ++k;
-                uint32_t refId = 0;
-                bool hasRef = false;
-                while (k < n && isDigit(text[k])) { refId = refId * 10 + static_cast<uint32_t>(text[k] - '0'); ++k; hasRef = true; }
-                if (k < n && isAlpha(text[k])) {
-                    const char code = text[k++];
-                    int index = 0;
-                    if (k < n && text[k] >= '1' && text[k] <= '3') index = text[k++] - '1';
-                    double v = 0.0;
-                    if (letterValue(hasRef ? refId : self_, code, index, false, code == 'M', v, nullptr) &&
-                        (next == '*' || factor != 0.0)) {
-                        v = next == '/' ? v / factor : v * factor;
-                        out += formatSpellDescriptionNumber(v);
-                        lastNumber_ = v;
-                        haveNumber_ = true;
+                hasPrefixRef = true;
+            }
+            if (k < n && (text[k] == '/' || text[k] == '*')) {
+                const char op = text[k++];
+                double factor = 0.0;
+                bool digits = false;
+                while (k < n && isDigit(text[k])) {
+                    factor = factor * 10 + (text[k] - '0');
+                    ++k;
+                    digits = true;
+                }
+                if (digits && k < n && text[k] == ';') {
+                    ++k;
+                    uint32_t suffixRefId = 0;
+                    bool hasSuffixRef = false;
+                    while (k < n && isDigit(text[k])) {
+                        suffixRefId = suffixRefId * 10 + static_cast<uint32_t>(text[k] - '0');
+                        ++k;
+                        hasSuffixRef = true;
+                    }
+                    if (k < n && isAlpha(text[k])) {
+                        const char code = text[k++];
+                        int index = 0;
+                        if (k < n && text[k] >= '1' && text[k] <= '3') index = text[k++] - '1';
+                        const uint32_t targetId = hasSuffixRef ? suffixRefId : (hasPrefixRef ? prefixRefId : self_);
+                        double v = 0.0;
+                        if (letterValue(targetId, code, index, false, code == 'M', v, nullptr) &&
+                            (op == '*' || factor != 0.0)) {
+                            v = op == '/' ? v / factor : v * factor;
+                            out += formatSpellDescriptionNumber(v);
+                            lastNumber_ = v;
+                            haveNumber_ = true;
+                            i = k;
+                            continue;
+                        }
+                        report(text.substr(start, k - start));
+                        out += text.substr(start, k - start);
                         i = k;
                         continue;
                     }
-                    report(text.substr(start, k - start));
-                    out += text.substr(start, k - start);
-                    i = k;
-                    continue;
                 }
             }
         }
@@ -560,6 +583,7 @@ std::string formatSpellDescriptionNumber(double value) {
 }
 
 std::string formatSpellDescriptionDuration(int32_t ms) {
+    if (ms < 0) return "until cancelled";
     // GlobalStrings INT_SPELL_DURATION_DAYS/HOURS/MIN/SEC: "%d |4day:days;",
     // "%d |4hour:hrs;", "%d min", "%d sec". The largest unit that divides
     // the duration evenly.
