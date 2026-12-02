@@ -464,3 +464,30 @@ TEST_CASE("skyParamsFromLighting forwards skyDomeWeight from LightFloatBand[5]",
     const SkyParams sp = skyParamsFromLighting(23.2f, 23.2f, 0.0f, &lp, true);
     CHECK(sp.skyDomeWeight == Catch::Approx(0.0f));
 }
+
+TEST_CASE("computeCloudLayer2OvercastWeight filters clear-sky IntBand[12] tints while keeping neutral cloud decks",
+          "[sky][clouds][tbc]") {
+    // Clear-sky TBC zones with non-black IntBand[12] must not trigger an opaque
+    // procedural overcast blanket over daytime skies:
+    // - Mulgore LP 210 at 14:15: (21, 12, 18) -> luma 0.056
+    // - Winterspring LP 262 at 12:00: (16, 0, 18) -> luma 0.018
+    // - Silithus LP 253 at 12:00..14:15: (70, 26, 9) / (57, 21, 7) -> saturated warm dust
+    CHECK(computeCloudLayer2OvercastWeight(glm::vec3(0.0f)) == Catch::Approx(0.0f));
+    CHECK(computeCloudLayer2OvercastWeight(glm::vec3(21.0f, 12.0f, 18.0f) / 255.0f) == Catch::Approx(0.0f));
+    CHECK(computeCloudLayer2OvercastWeight(glm::vec3(16.0f, 0.0f, 18.0f) / 255.0f) == Catch::Approx(0.0f));
+    CHECK(computeCloudLayer2OvercastWeight(glm::vec3(70.0f, 26.0f, 9.0f) / 255.0f) == Catch::Approx(0.0f));
+    CHECK(computeCloudLayer2OvercastWeight(glm::vec3(57.0f, 21.0f, 7.0f) / 255.0f) == Catch::Approx(0.0f));
+
+    // Genuine neutral-grey secondary cloud decks (Hinterlands LP 51 / Jintha'Alor LP 72):
+    // night (38, 41, 37) and daytime (155, 155, 155) remain recognized.
+    CHECK(computeCloudLayer2OvercastWeight(glm::vec3(38.0f, 41.0f, 37.0f) / 255.0f) == Catch::Approx(1.0f));
+    CHECK(computeCloudLayer2OvercastWeight(glm::vec3(155.0f, 155.0f, 155.0f) / 255.0f) == Catch::Approx(1.0f));
+
+    // Combined with TBC daytime gating, FloatBand[3] <= 0.55 clear skies never draw
+    // the procedural overcast dome at 14:15, while permanent overcast zones (> 0.55) do.
+    const float mulgoreW = computeCloudLayer2OvercastWeight(glm::vec3(21.0f, 12.0f, 18.0f) / 255.0f);
+    CHECK_FALSE(shouldRenderProceduralCloudDome(true, false, false, 0.50f, 0.50f, mulgoreW));
+    const float silithusW = computeCloudLayer2OvercastWeight(glm::vec3(57.0f, 21.0f, 7.0f) / 255.0f);
+    CHECK_FALSE(shouldRenderProceduralCloudDome(true, false, false, 0.528f, 0.528f, silithusW));
+    CHECK(shouldRenderProceduralCloudDome(true, false, false, 0.70f, 0.70f, 0.0f));
+}

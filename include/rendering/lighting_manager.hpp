@@ -225,6 +225,20 @@ inline constexpr SubmergedLiquid classifySubmergedLiquid(uint16_t liquidType) {
 inline constexpr uint32_t kLightParamsSlime = 6;
 inline constexpr uint32_t kLightParamsMagma = 7;
 
+/// Weight in [0, 1] indicating whether LightIntBand[12] (CLOUD_LAYER2_COLOR)
+/// authors a genuine neutral overcast cloud deck (e.g. Hinterlands LP 51 /
+/// Jintha'Alor LP 72: (38,41,37)..(155,155,155)) rather than near-black or
+/// strongly tinted clear-sky horizon/dust accents (e.g. Winterspring LP 262
+/// (16,0,18), Mulgore LP 210 (21,12,18), Silithus LP 253 (70,26,9)).
+[[nodiscard]] inline float computeCloudLayer2OvercastWeight(const glm::vec3& layer2Color) noexcept {
+    const float luma = 0.2126f * layer2Color.r + 0.7152f * layer2Color.g + 0.0722f * layer2Color.b;
+    if (luma < 0.14f) return 0.0f;
+    const float maxC = std::max({layer2Color.r, layer2Color.g, layer2Color.b});
+    const float minC = std::min({layer2Color.r, layer2Color.g, layer2Color.b});
+    if ((maxC - minC) > 0.15f) return 0.0f;
+    return 1.0f;
+}
+
 class LightingManager {
 public:
     LightingManager();

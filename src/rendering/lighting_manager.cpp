@@ -978,7 +978,7 @@ LightingParams LightingManager::sampleLightParams(const LightParamsProfile* prof
         const glm::vec3 layer2 = sampleColorBand(cloudLayer2Band, timeHalfMinutes);
         if (glm::dot(layer2, layer2) > 1e-5f) {
             params.cloudLayer2Color = layer2;
-            params.cloudLayer2Weight = 1.0f;
+            params.cloudLayer2Weight = computeCloudLayer2OvercastWeight(layer2);
         }
     }
 

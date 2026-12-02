@@ -159,10 +159,17 @@ void SkySystem::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet,
     }
 
     // --- Clouds (TBC renders authored overcast cloud decks; non-TBC uses procedural cumulus/cirrus) ---
+    // In TBC daytime, clear-sky zones with FloatBand[3] <= 0.55 never draw an opaque
+    // procedural overcast blanket; IntBand[12]-only decks (e.g. Hinterlands LP 51)
+    // apply at night/dusk via starFieldTimeVisibility while permanent overcast zones
+    // (FloatBand[3] > 0.55: Karazhan/Deadwind 0.70, Duskwood 0.60, Plaguelands 0.68)
+    // remain active at all hours.
+    const float cloudDomeLayer2Weight =
+        params.cloudLayer2Weight * starFieldTimeVisibility(params.timeOfDay);
     if (clouds_ && shouldRenderProceduralCloudDome(
                        game::isActiveExpansion("tbc"), params.useOriginalSkybox,
                        params.submergedInWater, effectiveCloudDensity,
-                       params.cloudDensity, params.cloudLayer2Weight)) {
+                       params.cloudDensity, cloudDomeLayer2Weight)) {
         clouds_->setDensity(effectiveCloudDensity);
         clouds_->render(cmd, perFrameSet, params);
     }
