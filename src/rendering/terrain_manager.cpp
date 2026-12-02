@@ -2405,12 +2405,48 @@ void TerrainManager::appendSurfaceTriangles(const glm::vec3& boxMin, const glm::
     const float unitSize = CHUNK_SIZE / 8.0f;
     const float step = unitSize * 0.5f;
     std::vector<std::tuple<const pipeline::MapChunk*, int, int>> seen;
+    std::vector<const pipeline::MapChunk*> seenImpassChunks;
     for (float x = boxMin.x - unitSize; x <= boxMax.x + unitSize; x += step) {
         for (float y = boxMin.y - unitSize; y <= boxMax.y + unitSize; y += step) {
             float fracX = 0.0f, fracY = 0.0f;
             const TerrainTile* tile = nullptr;
             const pipeline::MapChunk* chunk = findChunkAt(x, y, fracX, fracY, &tile);
             if (!chunk || !tile) continue;
+            if (chunk->isImpassable() &&
+                std::find(seenImpassChunks.begin(), seenImpassChunks.end(), chunk) == seenImpassChunks.end()) {
+                seenImpassChunks.push_back(chunk);
+                const float maxX = chunk->position[0];
+                const float minX = maxX - CHUNK_SIZE;
+                const float maxY = chunk->position[1];
+                const float minY = maxY - CHUNK_SIZE;
+                const float midX = 0.5f * (minX + maxX);
+                const float midY = 0.5f * (minY + maxY);
+                const float loZ = boxMin.z - 2.0f;
+                const float hiZ = boxMax.z + 2.0f;
+                auto neighborImpass = [&](float px, float py) {
+                    float nfx = 0.0f, nfy = 0.0f;
+                    const pipeline::MapChunk* nb = findChunkAt(px, py, nfx, nfy);
+                    return nb != nullptr && nb->isImpassable();
+                };
+                auto emitQuad = [&](const glm::vec3& p0, const glm::vec3& p1,
+                                    const glm::vec3& p2, const glm::vec3& p3) {
+                    out.insert(out.end(), {p0, p1, p2, p0, p2, p3});
+                };
+                // Outward-facing vertical barrier quads (normal.z == 0, preserved by upFacing)
+                // on any chunk edge bordering a passable chunk (cross-tile safe via findChunkAt).
+                if (maxX >= boxMin.x && maxX <= boxMax.x && !neighborImpass(maxX + CHUNK_SIZE * 0.5f, midY)) {
+                    emitQuad({maxX, minY, loZ}, {maxX, maxY, loZ}, {maxX, maxY, hiZ}, {maxX, minY, hiZ});
+                }
+                if (minX >= boxMin.x && minX <= boxMax.x && !neighborImpass(minX - CHUNK_SIZE * 0.5f, midY)) {
+                    emitQuad({minX, maxY, loZ}, {minX, minY, loZ}, {minX, minY, hiZ}, {minX, maxY, hiZ});
+                }
+                if (maxY >= boxMin.y && maxY <= boxMax.y && !neighborImpass(midX, maxY + CHUNK_SIZE * 0.5f)) {
+                    emitQuad({maxX, maxY, loZ}, {minX, maxY, loZ}, {minX, maxY, hiZ}, {maxX, maxY, hiZ});
+                }
+                if (minY >= boxMin.y && minY <= boxMax.y && !neighborImpass(midX, minY - CHUNK_SIZE * 0.5f)) {
+                    emitQuad({minX, minY, loZ}, {maxX, minY, loZ}, {maxX, minY, hiZ}, {minX, minY, hiZ});
+                }
+            }
             const int qx = glm::clamp(static_cast<int>(std::floor(fracX)), 0, 7);
             const int qy = glm::clamp(static_cast<int>(std::floor(fracY)), 0, 7);
             const auto key = std::make_tuple(chunk, qx, qy);

@@ -73,6 +73,9 @@ struct MapChunk {
 
     [[nodiscard]] bool hasHeightMap() const { return heightMap.isLoaded(); }
     [[nodiscard]] bool hasLayers() const { return !layers.empty(); }
+    // MCNK header flag 0x02 (FLAG_IMPASS): Native TBC 2.4.3 enforces this as a
+    // solid vertical movement boundary around the chunk regardless of slope.
+    [[nodiscard]] bool isImpassable() const { return (flags & 0x02u) != 0; }
 
     // Check MCSH baked shadow bit at chunk fractions (fracX, fracY) in [0, 8].
     [[nodiscard]] bool isShadowed(float fracX, float fracY) const {

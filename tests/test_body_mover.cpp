@@ -1690,3 +1690,55 @@ TEST_CASE("Sunk-floor lift requires sole support and never snaps stationary feet
         CHECK(from.z == Catch::Approx(10.55f).margin(0.003f));
     }
 }
+
+TEST_CASE("MCNK 0x02 impassable chunk vertical boundary stops entry, slides diagonally, and allows exit",
+          "[body_mover][mcnk_impass]") {
+    constexpr float kHumanRadius = 0.305555552f;
+    constexpr float kHumanHeight = 2.0312655f;
+    // Flat Dun Morogh plateau (z = 178.87) with outward +X vertical wall at x = -2900.0
+    // matching TerrainManager::appendSurfaceTriangles for an MCNK 0x02 chunk at x <= -2900.0.
+    constexpr float kEdgeX = -2900.0f;
+    constexpr float kFloorZ = 178.8718f;
+    std::vector<BodyTriangle> tris = {
+        upFacing({-2910.0f, -3295.0f, kFloorZ}, {-2890.0f, -3295.0f, kFloorZ}, {-2890.0f, -3270.0f, kFloorZ}),
+        upFacing({-2910.0f, -3295.0f, kFloorZ}, {-2890.0f, -3270.0f, kFloorZ}, {-2910.0f, -3270.0f, kFloorZ}),
+        // Outward-facing +X vertical barrier quad (normal = (+1, 0, 0), preserved by upFacing):
+        upFacing({kEdgeX, -3295.0f, kFloorZ - 2.0f}, {kEdgeX, -3270.0f, kFloorZ - 2.0f},
+                 {kEdgeX, -3270.0f, kFloorZ + 5.0f}),
+        upFacing({kEdgeX, -3295.0f, kFloorZ - 2.0f}, {kEdgeX, -3270.0f, kFloorZ + 5.0f},
+                 {kEdgeX, -3295.0f, kFloorZ + 5.0f}),
+    };
+
+    // 1) Walking straight West (-X) into x = -2900.0 stops at -2900.0 + kHumanRadius (-2899.694),
+    //    matching Native TBC 2.4.3 (-2899.6943).
+    glm::vec3 pos(-2898.5f, -3283.33f, kFloorZ);
+    for (int i = 0; i < 30; ++i) {
+        const BodyMove m = walkBody(pos, glm::vec3(-0.12f, 0.0f, 0.0f), kMaxStepUp,
+                                    kHumanRadius, kHumanHeight, tris, kMinWalkableNormalZ,
+                                    kMaxStepUp, 4, glm::vec3(0.0f), true);
+        pos = m.position;
+    }
+    CHECK(pos.x == Catch::Approx(kEdgeX + kHumanRadius).margin(0.005f));
+    CHECK(pos.z == Catch::Approx(kFloorZ).margin(0.002f));
+
+    // 2) Walking diagonally (-X, +Y) slides smoothly along the boundary without crossing it.
+    const float yStart = pos.y;
+    for (int i = 0; i < 15; ++i) {
+        const BodyMove m = walkBody(pos, glm::vec3(-0.08f, 0.08f, 0.0f), kMaxStepUp,
+                                    kHumanRadius, kHumanHeight, tris, kMinWalkableNormalZ,
+                                    kMaxStepUp, 4, glm::vec3(0.0f), true);
+        pos = m.position;
+    }
+    CHECK(pos.x >= kEdgeX + kHumanRadius - 0.005f);
+    CHECK(pos.y > yStart + 0.8f);
+
+    // 3) Starting inside the impassable chunk (e.g. GM teleport) still permits walking back out (+X).
+    glm::vec3 inside(-2901.5f, -3283.33f, kFloorZ);
+    for (int i = 0; i < 30; ++i) {
+        const BodyMove m = walkBody(inside, glm::vec3(0.12f, 0.0f, 0.0f), kMaxStepUp,
+                                    kHumanRadius, kHumanHeight, tris, kMinWalkableNormalZ,
+                                    kMaxStepUp, 4, glm::vec3(0.0f), true);
+        inside = m.position;
+    }
+    CHECK(inside.x > kEdgeX + 1.0f);
+}
