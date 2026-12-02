@@ -958,6 +958,10 @@ GameScreen::UnitLabelVisibility GameScreen::unitLabelVisibility(
     const auto& cCache = gameHandler.getCreatureInfoCache();
     const auto cIt = !isPlayer ? cCache.find(unit.getEntry()) : cCache.end();
     const uint32_t creatureTypeFlags = (!isPlayer && cIt != cCache.end()) ? cIt->second.typeFlags : 0u;
+    if (!isPlayer && !game::creatureVisibleToPlayer(
+            gameHandler.isPlayerGhost(), cIt != cCache.end(), unit.getNpcFlags(), creatureTypeFlags)) {
+        return {};
+    }
     if (!isPlayer && !game::creatureAllowsNameplate(creatureTypeFlags)) {
         plate = false;
     }

@@ -5,6 +5,7 @@
 // units alone found none of them, and Tab cleared the target instead.
 #include <catch_amalgamated.hpp>
 
+#include "game/session_flag_rules.hpp"
 #include "game/tab_target.hpp"
 
 using namespace wowee::game;
@@ -108,4 +109,13 @@ TEST_CASE("reverse steps back through the same order", "[tab-target]") {
     CHECK(pickTabTarget(c, 0, false, true) == 1);
     CHECK(pickTabTarget(c, 1, false, true) == 3);
     CHECK(pickTabTarget(c, 3, false, true) == 2);
+}
+
+TEST_CASE("ghost players skip living creatures lacking VISIBLE_TO_GHOSTS during tab targeting", "[tab-target][ghost]") {
+    CHECK(creatureVisibleToPlayer(/*isPlayerGhost=*/false, true, 0u, 0u));
+    CHECK_FALSE(creatureVisibleToPlayer(/*isPlayerGhost=*/true, true, 0u, 0u));
+    CHECK(creatureVisibleToPlayer(/*isPlayerGhost=*/true, true, 0u, CREATURE_TYPEFLAG_VISIBLE_TO_GHOSTS));
+    CHECK(creatureVisibleToPlayer(/*isPlayerGhost=*/true, true, NPC_FLAG_SPIRIT_HEALER, 0u));
+    CHECK(creatureVisibleToPlayer(/*isPlayerGhost=*/true, true, NPC_FLAG_SPIRIT_GUIDE, 0u));
+    CHECK(creatureVisibleToPlayer(/*isPlayerGhost=*/true, false, 0u, 0u));
 }

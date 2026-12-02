@@ -20,6 +20,7 @@
 
 #include <glm/glm.hpp>
 
+#include "game/session_flag_rules.hpp"
 #include "rendering/camera.hpp"  // rendering::Ray
 
 namespace wowee {
@@ -89,6 +90,16 @@ bool terrainOccludesSceneRay(const rendering::Ray& ray, float hitDistance,
 [[nodiscard]] constexpr bool isScenePickCandidate(uint64_t guid, uint64_t playerGuid,
                                                   bool includeLocalPlayer) {
     return guid != 0 && (guid != playerGuid || includeLocalPlayer);
+}
+
+/// A creature is pickable only when it is selectable and visible to the player
+/// (ghost players cannot hover/click living creatures lacking VISIBLE_TO_GHOSTS).
+[[nodiscard]] constexpr bool isScenePickUnitCandidate(
+    uint32_t unitFlags, bool isPlayerGhost, bool hasCachedTemplate,
+    uint32_t npcFlags, uint32_t creatureTypeFlags) {
+    if ((unitFlags & game::UNIT_FLAG_NOT_SELECTABLE) != 0u) return false;
+    return game::creatureVisibleToPlayer(
+        isPlayerGhost, hasCachedTemplate, npcFlags, creatureTypeFlags);
 }
 
 /// Pass-2 fallback pick sphere for a lootable or skinnable corpse whose drawn

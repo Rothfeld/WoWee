@@ -91,6 +91,7 @@ TEST_CASE("TBC 8606 character fields match the server wire layout", "[updatefiel
     REQUIRE(table.index(UF::UNIT_FIELD_POWER_COST_MODIFIER) == 6 + 0xD4);
     REQUIRE(table.index(UF::UNIT_FIELD_POWER_COST_MULTIPLIER) == 6 + 0xDB);
     REQUIRE(table.index(UF::PLAYER_BYTES_3) == 234 + 0x07);
+    REQUIRE(table.index(UF::PLAYER_CHOSEN_TITLE) == 234 + 0x19E);
     REQUIRE(table.index(UF::PLAYER__FIELD_KNOWN_TITLES) == 234 + 0x2B2);
 }
 

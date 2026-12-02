@@ -511,3 +511,46 @@ TEST_CASE("Spell.dbc's created item comes from CREATE_ITEM and CREATE_ITEM_2", "
     CHECK(wowee::pipeline::spellCreatedItem(dbc, 1, effectFields, itemTypeFields) == 39900);
     CHECK(wowee::pipeline::spellCreatedItem(dbc, 2, effectFields, itemTypeFields) == 0);
 }
+
+#include "ui/unit_portrait.hpp"
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+
+TEST_CASE("TBC CreatureDisplayInfo.dbc col 9 PortraitTextureName resolves all 13 rows to existing BLPs", "[dbc][portrait]") {
+    namespace fs = std::filesystem;
+    const fs::path dataRoot = "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+    const fs::path dbcPath = dataRoot / "dbfilesclient" / "creaturedisplayinfo.dbc";
+    if (!fs::exists(dbcPath)) {
+        SKIP("Shipped TBC creaturedisplayinfo.dbc not present at " << dbcPath);
+    }
+
+    std::ifstream in(dbcPath, std::ios::binary | std::ios::ate);
+    REQUIRE(in.is_open());
+    const auto sz = in.tellg();
+    in.seekg(0);
+    std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+    REQUIRE(in.read(reinterpret_cast<char*>(bytes.data()), sz).good());
+
+    DBCFile dbc;
+    REQUIRE(dbc.load(bytes));
+    REQUIRE(dbc.getFieldCount() >= 10);
+
+    size_t nonEmptyCount = 0;
+    for (uint32_t r = 0; r < dbc.getRecordCount(); ++r) {
+        const std::string raw = dbc.getString(r, 9);
+        if (raw.empty()) continue;
+        ++nonEmptyCount;
+        const std::string resolved = wowee::ui::creatureDisplayPortraitPath(raw);
+        REQUIRE_FALSE(resolved.empty());
+
+        std::string rel = resolved + ".blp";
+        std::replace(rel.begin(), rel.end(), '\\', '/');
+        std::transform(rel.begin(), rel.end(), rel.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        INFO("displayId=" << dbc.getUInt32(r, 0) << " raw=" << raw << " rel=" << rel);
+        CHECK(fs::exists(dataRoot / rel));
+    }
+    CHECK(nonEmptyCount == 13u);
+}

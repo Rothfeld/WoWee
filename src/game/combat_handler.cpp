@@ -12,6 +12,7 @@
 #include "game/game_utils.hpp"
 #include "game/packet_parsers.hpp"
 #include "game/entity.hpp"
+#include "game/session_flag_rules.hpp"
 #include "game/tab_target.hpp"
 #include "game/update_field_table.hpp"
 #include "game/opcode_table.hpp"
@@ -2230,9 +2231,19 @@ void CombatHandler::cycleTarget(bool reverse,
     const auto& movement = owner_.getMovementInfo();
     const glm::vec3 player(movement.x, movement.y, movement.z);
 
+    const auto& cCache = owner_.getCreatureInfoCache();
+    const bool isGhost = owner_.isPlayerGhost();
     std::vector<TabCandidate> candidates;
     for (const auto& [guid, entity] : owner_.getEntityManager().getEntities()) {
         if (!entity || guid == owner_.getPlayerGuid()) continue;
+        if (entity->getType() == ObjectType::UNIT) {
+            const auto& unit = static_cast<const Unit&>(*entity);
+            const auto cIt = cCache.find(unit.getEntry());
+            const uint32_t typeFlags = (cIt != cCache.end()) ? cIt->second.typeFlags : 0u;
+            if (!creatureVisibleToPlayer(isGhost, cIt != cCache.end(), unit.getNpcFlags(), typeFlags)) {
+                continue;
+            }
+        }
         const glm::vec3 pos(entity->getX(), entity->getY(), entity->getZ());
         if (!isInTabRange(player, pos) || !isInTabCone(player, movement.orientation, pos)) continue;
         if (checkScreen && !isOnScreen(viewProjection, core::coords::canonicalToRender(pos))) continue;
@@ -2281,6 +2292,8 @@ uint64_t CombatHandler::findNearestEnemy() const {
     const auto& movement = owner_.getMovementInfo();
     const glm::vec3 player(movement.x, movement.y, movement.z);
 
+    const auto& cCache = owner_.getCreatureInfoCache();
+    const bool isGhost = owner_.isPlayerGhost();
     std::vector<TabCandidate> candidates;
     for (const auto& [guid, entity] : owner_.getEntityManager().getEntities()) {
         if (!entity || guid == owner_.getPlayerGuid()) continue;
@@ -2288,6 +2301,13 @@ uint64_t CombatHandler::findNearestEnemy() const {
         if (t != ObjectType::UNIT && t != ObjectType::PLAYER) continue;
         auto* unit = dynamic_cast<Unit*>(entity.get());
         if (!unit || unit->getHealth() == 0) continue;
+        if (t == ObjectType::UNIT) {
+            const auto cIt = cCache.find(unit->getEntry());
+            const uint32_t typeFlags = (cIt != cCache.end()) ? cIt->second.typeFlags : 0u;
+            if (!creatureVisibleToPlayer(isGhost, cIt != cCache.end(), unit->getNpcFlags(), typeFlags)) {
+                continue;
+            }
+        }
         if (!isEnemyTarget(guid, *unit)) continue;
         const glm::vec3 pos(entity->getX(), entity->getY(), entity->getZ());
         if (!isInTabRange(player, pos) || !isInTabCone(player, movement.orientation, pos)) continue;

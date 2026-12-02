@@ -1004,3 +1004,26 @@ TEST_CASE("Shipped TBC doodads occlude unit picks by collision mesh while bushes
         CHECK(stalk.cameras[0].targetBase.z == Catch::Approx(5.855f).margin(1e-2f));
     }
 }
+
+TEST_CASE("Ghost players cannot scene-pick living creatures lacking VISIBLE_TO_GHOSTS", "[scene-pick][ghost]") {
+    using wowee::ui::isScenePickUnitCandidate;
+    using namespace wowee::game;
+
+    // Living player picks ordinary selectable creatures, never NOT_SELECTABLE.
+    CHECK(isScenePickUnitCandidate(0u, false, true, 0u, 0u));
+    CHECK_FALSE(isScenePickUnitCandidate(UNIT_FLAG_NOT_SELECTABLE, false, true, 0u, 0u));
+
+    // Ghost player cannot pick ordinary living creatures whose template is cached without VISIBLE_TO_GHOSTS.
+    CHECK_FALSE(isScenePickUnitCandidate(0u, true, true, 0u, 0u));
+    CHECK_FALSE(isScenePickUnitCandidate(0u, true, true, NPC_FLAG_GOSSIP, 0u));
+
+    // Ghost player CAN pick creatures with VISIBLE_TO_GHOSTS (0x02), Spirit Healers/Guides, or uncached templates.
+    CHECK(isScenePickUnitCandidate(0u, true, true, 0u, CREATURE_TYPEFLAG_VISIBLE_TO_GHOSTS));
+    CHECK(isScenePickUnitCandidate(0u, true, true, NPC_FLAG_SPIRIT_HEALER, 0u));
+    CHECK(isScenePickUnitCandidate(0u, true, true, NPC_FLAG_SPIRIT_GUIDE, 0u));
+    CHECK(isScenePickUnitCandidate(0u, true, false, 0u, 0u));
+
+    // UNIT_FLAG_NOT_SELECTABLE still suppresses picking even for ghost-visible creatures.
+    CHECK_FALSE(isScenePickUnitCandidate(
+        UNIT_FLAG_NOT_SELECTABLE, true, true, NPC_FLAG_SPIRIT_HEALER, CREATURE_TYPEFLAG_VISIBLE_TO_GHOSTS));
+}

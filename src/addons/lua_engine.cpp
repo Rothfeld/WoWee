@@ -12488,7 +12488,7 @@ void LuaEngine::installMissingApiFallback() {
         "  'GetNumQuestLogRewardFactions',\n"
         "  'GetNumRandomDungeons',\n"
         "  'GetNumStationeries',\n"
-        "  'GetNumTitles','GetNumTooltips','GetNumTrackingTypes',\n"
+        "  'GetNumTooltips','GetNumTrackingTypes',\n"
         "  'GetNumVoiceSessionMembersBySessionID',\n"
         "  'GetNumDungeonMapLevels','GetNumMapOverlays','GetNumVoiceSessions',\n"
         "  'BNGetNumConversationMembers',\n"

@@ -67,12 +67,19 @@ ScenePick pickScene(game::GameHandler& gameHandler,
             type != game::ObjectType::GAMEOBJECT) continue;
         if (!isScenePickCandidate(guid, myGuid, params.includeLocalPlayer)) continue;
 
-        // Nor the scenery. A trigger is an ordinary unit on the wire - it has
-        // health, a name and a model - and UNIT_FLAG_NOT_SELECTABLE is the
-        // server saying it is not there to be clicked.
+        // Nor the scenery or living creatures invisible to a ghost player. A
+        // trigger is an ordinary unit on the wire - it has health, a name and a
+        // model - and UNIT_FLAG_NOT_SELECTABLE is the server saying it is not
+        // there to be clicked.
         if (type == game::ObjectType::UNIT) {
             auto unit = std::static_pointer_cast<game::Unit>(entity);
-            if (unit->getUnitFlags() & game::UNIT_FLAG_NOT_SELECTABLE) continue;
+            const auto& cCache = gameHandler.getCreatureInfoCache();
+            const auto cIt = cCache.find(unit->getEntry());
+            const uint32_t typeFlags = (cIt != cCache.end()) ? cIt->second.typeFlags : 0u;
+            if (!isScenePickUnitCandidate(unit->getUnitFlags(), gameHandler.isPlayerGhost(),
+                                          cIt != cCache.end(), unit->getNpcFlags(), typeFlags)) {
+                continue;
+            }
         }
 
         const game::GameObjectQueryResponseData* goInfo = nullptr;
