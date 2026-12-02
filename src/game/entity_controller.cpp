@@ -2999,6 +2999,22 @@ void EntityController::onCreateGameObject(const UpdateBlock& block, std::shared_
             }
         }
     }
+    if (owner_.gameObjectArtKitCallbackRef()) {
+        uint32_t artKit = 0;
+        const uint16_t ufArtKit = fieldIndex(UF::GAMEOBJECT_ARTKIT);
+        if (ufArtKit != 0xFFFF) {
+            if (auto itArt = block.fields.find(ufArtKit); itArt != block.fields.end()) {
+                artKit = itArt->second;
+            }
+        } else if (ufBytes1 != 0xFFFF) {
+            if (auto itB = block.fields.find(ufBytes1); itB != block.fields.end()) {
+                artKit = (itB->second >> 16) & 0xFFu;
+            }
+        }
+        if (artKit != 0) {
+            owner_.gameObjectArtKitCallbackRef()(block.guid, artKit);
+        }
+    }
 
     // Mark newly spawned dynamic GameObjects (CREATE_OBJECT2 or player-created
     // objects such as fishing bobbers) so EntitySpawner fades them in.
@@ -3438,6 +3454,18 @@ void EntityController::onValuesUpdateGameObject(const UpdateBlock& block, std::s
             owner_.gameObjectAnimProgressCallbackRef()) {
             const uint8_t prog = static_cast<uint8_t>(std::min(itProg->second, 255u));
             owner_.gameObjectAnimProgressCallbackRef()(block.guid, prog);
+        }
+    }
+    if (owner_.gameObjectArtKitCallbackRef()) {
+        const uint16_t ufArtKit = fieldIndex(UF::GAMEOBJECT_ARTKIT);
+        if (ufArtKit != 0xFFFF) {
+            if (auto itArt = block.fields.find(ufArtKit); itArt != block.fields.end()) {
+                owner_.gameObjectArtKitCallbackRef()(block.guid, itArt->second);
+            }
+        } else if (ufGoBytes1 != 0xFFFF) {
+            if (auto itB = block.fields.find(ufGoBytes1); itB != block.fields.end()) {
+                owner_.gameObjectArtKitCallbackRef()(block.guid, (itB->second >> 16) & 0xFFu);
+            }
         }
     }
 

@@ -11,6 +11,7 @@
 #include "rendering/animation/ground_direction.hpp"
 #include "rendering/animation/turn_shuffle.hpp"
 #include "rendering/animation/weapon_type.hpp"
+#include "rendering/gameobject_artkit.hpp"
 #include "rendering/unit_shadow.hpp"
 #include <memory>
 #include <string>
@@ -155,6 +156,7 @@ public:
     /// its closed pose however the server had it.
     void applyGameObjectState(uint64_t guid, uint8_t goState);
     void applyGameObjectAnimProgress(uint64_t guid, uint8_t animProgress);
+    void applyGameObjectArtKit(uint64_t guid, uint32_t artKitId);
     void playGameObjectStateSound(uint64_t guid, uint8_t goState);
     void playGameObjectCustomSound(uint64_t guid, uint32_t customIndex);
     /// gameObjectActiveShowsDestroy's pose for a state-driven object without
@@ -941,6 +943,10 @@ private:
         uint32_t displayId = 0;
         bool isWmo = false;
         float scale = 1.0f;
+        glm::mat4 modelMatrix{1.0f};
+        glm::vec3 renderPos{0.0f};
+        uint32_t artKitId = 0;
+        std::vector<uint32_t> artKitInstanceIds;
     };
     // Game objects spawned before their type was known, keyed by entry. Each is
     // frozen on the conservative assumption that it is state-driven until the
@@ -951,6 +957,11 @@ private:
     std::unordered_set<uint32_t> gameObjectDisplayIdFailedCache_;
     std::unordered_map<uint32_t, uint32_t> gameObjectDisplayIdWmoCache_;
     std::unordered_map<uint64_t, GameObjectInstanceInfo> gameObjectInstances_;
+    rendering::GameObjectArtKitTable gameObjectArtKitTable_;
+    bool gameObjectArtKitLoaded_ = false;
+    std::unordered_map<uint64_t, uint32_t> gameObjectPendingArtKit_;
+    std::unordered_map<std::string, uint32_t> gameObjectArtKitModelCache_;
+    std::unordered_set<std::string> gameObjectArtKitFailedCache_;
     // Helper-model attachments by display id (empty: not a helper model).
     std::unordered_map<uint32_t, std::unordered_map<uint32_t, glm::vec3>> helperAttachments_;
     /// States that arrived before their model did, applied when it spawns.

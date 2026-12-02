@@ -2024,6 +2024,9 @@ public:
     using GameObjectAnimProgressCallback = std::function<void(uint64_t guid, uint8_t animProgress)>;
     void setGameObjectAnimProgressCallback(GameObjectAnimProgressCallback cb) { gameObjectAnimProgressCallback_ = std::move(cb); }
 
+    using GameObjectArtKitCallback = std::function<void(uint64_t guid, uint32_t artKitId)>;
+    void setGameObjectArtKitCallback(GameObjectArtKitCallback cb) { gameObjectArtKitCallback_ = std::move(cb); }
+
     // Sprint aura callback - fired when sprint-type aura active state changes on player
     using SprintAuraCallback = std::function<void(bool active)>;
     void setSprintAuraCallback(SprintAuraCallback cb) { sprintAuraCallback_ = std::move(cb); }
@@ -4678,6 +4681,7 @@ public:
     auto& gameObjectSpawnCallbackRef() { return gameObjectSpawnCallback_; }
     auto& gameObjectStateCallbackRef() { return gameObjectStateCallback_; }
     auto& gameObjectAnimProgressCallbackRef() { return gameObjectAnimProgressCallback_; }
+    auto& gameObjectArtKitCallbackRef() { return gameObjectArtKitCallback_; }
     auto& hearthstonePreloadCallbackRef() { return hearthstonePreloadCallback_; }
     auto& hitReactionCallbackRef() { return hitReactionCallback_; }
     auto& knockBackCallbackRef() { return knockBackCallback_; }
@@ -5472,6 +5476,7 @@ private:
     GameObjectDespawnAnimCallback gameObjectDespawnAnimCallback_;
     GameObjectStateCallback gameObjectStateCallback_;
     GameObjectAnimProgressCallback gameObjectAnimProgressCallback_;
+    GameObjectArtKitCallback gameObjectArtKitCallback_;
     SprintAuraCallback sprintAuraCallback_;
     VehicleStateCallback vehicleStateCallback_;
 

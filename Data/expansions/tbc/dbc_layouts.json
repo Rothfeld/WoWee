@@ -178,6 +178,16 @@
     "FriendGroup": 4,
     "ID": 0
   },
+  "GameObjectArtKit": {
+    "AttachModel0": 4,
+    "AttachModel1": 5,
+    "AttachModel2": 6,
+    "AttachModel3": 7,
+    "ID": 0,
+    "TextureVariation0": 1,
+    "TextureVariation1": 2,
+    "TextureVariation2": 3
+  },
   "GameObjectDisplayInfo": {
     "GeoBoxMaxX": 15,
     "GeoBoxMaxY": 16,

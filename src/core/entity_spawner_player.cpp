@@ -2066,7 +2066,7 @@ void EntitySpawner::spawnOnlineGameObject(uint64_t guid, uint32_t entry, uint32_
             applyGameObjectAnimationPolicy(guid, entry, instanceId);
         }
 
-        gameObjectInstances_[guid] = {.modelId = modelId, .instanceId = instanceId, .displayId = displayId, .isWmo = false, .scale = scale};
+        gameObjectInstances_[guid] = {.modelId = modelId, .instanceId = instanceId, .displayId = displayId, .isWmo = false, .scale = scale, .modelMatrix = m2ModelMatrix, .renderPos = renderPos};
 
         // Newly spawned dynamic M2 GameObjects (e.g. fishing bobber CREATE_OBJECT2)
         // fade in over kGameObjectFadeInSeconds (1.5 s) matching TBC 2.4.3.
@@ -2091,6 +2091,12 @@ void EntitySpawner::spawnOnlineGameObject(uint64_t guid, uint32_t entry, uint32_
             const uint8_t prog = pendingProg->second;
             gameObjectPendingAnimProgress_.erase(pendingProg);
             applyGameObjectAnimProgress(guid, prog);
+        }
+        if (auto pendingArt = gameObjectPendingArtKit_.find(guid);
+            pendingArt != gameObjectPendingArtKit_.end()) {
+            const uint32_t artKit = pendingArt->second;
+            gameObjectPendingArtKit_.erase(pendingArt);
+            applyGameObjectArtKit(guid, artKit);
         }
 
         // Notify transport system for M2 transports (e.g. Deeprun Tram cars)

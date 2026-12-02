@@ -886,7 +886,13 @@ void EntitySpawner::finishWmoSpawn(const PreparedGameObjectWMO& result, uint32_t
     uint32_t instanceId = wmoRenderer->createInstanceWithMatrix(modelId, wmoModelMatrix);
     if (instanceId == 0) return;
 
-    gameObjectInstances_[result.guid] = {.modelId = modelId, .instanceId = instanceId, .displayId = result.displayId, .isWmo = true, .scale = result.scale};
+    gameObjectInstances_[result.guid] = {.modelId = modelId, .instanceId = instanceId, .displayId = result.displayId, .isWmo = true, .scale = result.scale, .modelMatrix = wmoModelMatrix, .renderPos = renderPos};
+    if (auto pendingArt = gameObjectPendingArtKit_.find(result.guid);
+        pendingArt != gameObjectPendingArtKit_.end()) {
+        const uint32_t artKit = pendingArt->second;
+        gameObjectPendingArtKit_.erase(pendingArt);
+        applyGameObjectArtKit(result.guid, artKit);
+    }
 
     // The synchronous WMO path notifies TransportManager after creating the
     // render instance. Do the same here: unique/uncached transport WMOs (notably
@@ -2038,6 +2044,90 @@ void EntitySpawner::applyGameObjectAnimProgress(uint64_t guid, uint8_t animProgr
     m2->setInstanceAnimProgress(it->second.instanceId, game::normalizeGameObjectAnimProgress(animProgress));
 }
 
+void EntitySpawner::applyGameObjectArtKit(uint64_t guid, uint32_t artKitId) {
+    auto it = gameObjectInstances_.find(guid);
+    if (it == gameObjectInstances_.end()) {
+        if (artKitId != 0) gameObjectPendingArtKit_[guid] = artKitId;
+        else gameObjectPendingArtKit_.erase(guid);
+        return;
+    }
+    auto& info = it->second;
+    if (info.artKitId == artKitId) return;
+
+    auto* m2Renderer = renderer_ ? renderer_->getM2Renderer() : nullptr;
+    if (m2Renderer) {
+        for (uint32_t childInst : info.artKitInstanceIds) {
+            m2Renderer->removeInstance(childInst);
+        }
+    }
+    info.artKitInstanceIds.clear();
+    info.artKitId = artKitId;
+    if (artKitId == 0 || !m2Renderer || !assetManager_) return;
+
+    if (!gameObjectArtKitLoaded_) {
+        gameObjectArtKitLoaded_ = true;
+        if (auto dbc = assetManager_->loadDBC("GameObjectArtKit.dbc"); dbc && dbc->isLoaded()) {
+            const auto* layout = pipeline::getActiveDBCLayout()
+                ? pipeline::getActiveDBCLayout()->getLayout("GameObjectArtKit")
+                : nullptr;
+            gameObjectArtKitTable_.load(*dbc, layout);
+            LOG_INFO("Loaded GameObjectArtKit.dbc: ", gameObjectArtKitTable_.size(), " art kits");
+        }
+    }
+
+    const auto* entry = gameObjectArtKitTable_.lookup(artKitId);
+    if (!entry) return;
+
+    for (const auto& modelPath : entry->attachModels) {
+        if (modelPath.empty()) continue;
+        if (gameObjectArtKitFailedCache_.count(modelPath)) continue;
+
+        uint32_t modelId = 0;
+        if (auto cacheIt = gameObjectArtKitModelCache_.find(modelPath);
+            cacheIt != gameObjectArtKitModelCache_.end()) {
+            modelId = cacheIt->second;
+        } else {
+            auto m2Data = assetManager_->readFile(modelPath);
+            if (m2Data.empty()) {
+                LOG_WARNING("GameObjectArtKit ", artKitId, ": failed to read M2 ", modelPath);
+                gameObjectArtKitFailedCache_.insert(modelPath);
+                continue;
+            }
+            pipeline::M2Model model = pipeline::M2Loader::load(m2Data);
+            model.name = modelPath;
+            const std::string skinPath = pipeline::skinPathForM2(modelPath);
+            auto skinData = assetManager_->readFile(skinPath);
+            if (!skinData.empty() && model.version >= 264) {
+                pipeline::M2Loader::loadSkin(skinData, model);
+            }
+            if (!model.hasRenderableContent()) {
+                LOG_WARNING("GameObjectArtKit ", artKitId, ": M2 has nothing to draw: ", modelPath);
+                gameObjectArtKitFailedCache_.insert(modelPath);
+                continue;
+            }
+            modelId = nextGameObjectModelId_++;
+            if (!m2Renderer->loadModel(model, modelId)) {
+                LOG_WARNING("GameObjectArtKit ", artKitId, ": failed to load M2 ", modelPath);
+                gameObjectArtKitFailedCache_.insert(modelPath);
+                continue;
+            }
+            m2Renderer->setModelPinned(modelId, true);
+            m2Renderer->markModelAsGameObject(modelId);
+            gameObjectArtKitModelCache_[modelPath] = modelId;
+        }
+
+        const uint32_t childInst = m2Renderer->createInstanceWithMatrix(
+            modelId, info.modelMatrix, info.renderPos, /*allowPositionDedup=*/false);
+        if (childInst != 0) {
+            m2Renderer->setInstanceIsGameObject(childInst, true);
+            m2Renderer->setSkipCollision(childInst, true);
+            info.artKitInstanceIds.push_back(childInst);
+        }
+    }
+    LOG_DEBUG("GameObjectArtKit: guid=0x", std::hex, guid, std::dec,
+              " artKit=", artKitId, " attached=", info.artKitInstanceIds.size());
+}
+
 void EntitySpawner::applyGameObjectState(uint64_t guid, uint8_t goState) {
     auto it = gameObjectInstances_.find(guid);
     if (it == gameObjectInstances_.end()) {
@@ -2392,6 +2482,7 @@ void EntitySpawner::removeFadingGameObjects() {
 void EntitySpawner::despawnGameObject(uint64_t guid) {
     gameObjectAppliedState_.erase(guid);
     gameObjectPendingAnimProgress_.erase(guid);
+    gameObjectPendingArtKit_.erase(guid);
     gameObjectDespawningGuids_.erase(guid);
     std::erase_if(fadingInGameObjects_, [guid](const FadingInGameObject& f) { return f.guid == guid; });
     pendingTransportDoodadBatches_.erase(
@@ -2421,6 +2512,11 @@ void EntitySpawner::despawnGameObject(uint64_t guid) {
     }
 
     if (renderer_) {
+        if (auto* m2Renderer = renderer_->getM2Renderer()) {
+            for (uint32_t childInst : it->second.artKitInstanceIds) {
+                m2Renderer->removeInstance(childInst);
+            }
+        }
         if (it->second.isWmo) {
             if (auto* wmoRenderer = renderer_->getWMORenderer()) {
                 wmoRenderer->removeInstance(it->second.instanceId);

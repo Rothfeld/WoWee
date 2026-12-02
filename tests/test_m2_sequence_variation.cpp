@@ -3,6 +3,7 @@
 #include "core/game_object_animation_policy.hpp"
 #include "pipeline/dbc_loader.hpp"
 #include "pipeline/m2_loader.hpp"
+#include "rendering/gameobject_artkit.hpp"
 #include "rendering/m2_sequence_variation.hpp"
 #include "rendering/m2_track_sampler.hpp"
 
@@ -443,4 +444,68 @@ TEST_CASE("Shipped TBC 2.4.3 StateKit M2s resolve one-shot vs looping accurately
         CHECK(plan.playingVariation);
         CHECK_FALSE(plan.holdAtEnd);
     }
+}
+
+TEST_CASE("GameObjectArtKitTable parses shipped TBC 2.4.3 GameObjectArtKit.dbc and resolves all attach M2s",
+          "[gameobject-artkit][tbc-data]") {
+    using wowee::rendering::GameObjectArtKitTable;
+
+    const auto root = tbcDataRoot();
+    if (root.empty() || !std::filesystem::exists(root)) {
+        SKIP("WOWEE_TBC_DATA_DIR not set");
+    }
+
+    const auto dbcPath = root / "dbfilesclient" / "gameobjectartkit.dbc";
+    REQUIRE(std::filesystem::exists(dbcPath));
+
+    DBCFile dbc;
+    REQUIRE(dbc.load(readBinaryFile(dbcPath)));
+
+    GameObjectArtKitTable table;
+    REQUIRE(table.load(dbc));
+    CHECK(table.isLoaded());
+    CHECK(table.size() == 17);
+    CHECK(table.lookup(0) == nullptr);
+    CHECK(table.lookup(999999) == nullptr);
+
+    // Hellfire Peninsula Overlook tower banner kits (Horde 61, Alliance 62, Neutral 63)
+    const auto* horde = table.lookup(61);
+    const auto* alliance = table.lookup(62);
+    const auto* neutral = table.lookup(63);
+    REQUIRE(horde != nullptr);
+    REQUIRE(alliance != nullptr);
+    REQUIRE(neutral != nullptr);
+    CHECK(horde->attachModels[0].find("NorthFortFlagsH.m2") != std::string::npos);
+    CHECK(alliance->attachModels[0].find("NorthFortFlagsA.m2") != std::string::npos);
+    CHECK(neutral->attachModels[0].find("NorthFortFlagsN.m2") != std::string::npos);
+
+    // Midsummer Bonfire ON/OFF (121/122)
+    const auto* bonfireOn = table.lookup(121);
+    const auto* bonfireOff = table.lookup(122);
+    REQUIRE(bonfireOn != nullptr);
+    REQUIRE(bonfireOff != nullptr);
+    CHECK(bonfireOn->attachModels[0].find("SummerFest_Bonfire_ON.m2") != std::string::npos);
+    CHECK(bonfireOff->attachModels[0].find("SummerFest_Bonfire_OFF.m2") != std::string::npos);
+
+    // Verify every referenced attach model across all 17 rows exists on disk and loads cleanly.
+    size_t verifiedModels = 0;
+    for (uint32_t r = 0; r < dbc.getRecordCount(); ++r) {
+        const uint32_t id = dbc.getUInt32(r, 0);
+        const auto* entry = table.lookup(id);
+        REQUIRE(entry != nullptr);
+        for (const auto& modelRel : entry->attachModels) {
+            if (modelRel.empty()) continue;
+            std::string lower = modelRel;
+            for (char& c : lower) {
+                if (c == '\\') c = '/';
+                else if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            }
+            const auto fullPath = root / lower;
+            REQUIRE(std::filesystem::exists(fullPath));
+            const M2Model m = M2Loader::load(readBinaryFile(fullPath));
+            CHECK(m.hasRenderableContent());
+            ++verifiedModels;
+        }
+    }
+    CHECK(verifiedModels == 20);
 }

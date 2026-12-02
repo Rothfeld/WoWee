@@ -195,6 +195,9 @@ void EntitySpawnCallbackHandler::setupCallbacks() {
     gameHandler_.setGameObjectAnimProgressCallback([this](uint64_t guid, uint8_t animProgress) {
         entitySpawner_.applyGameObjectAnimProgress(guid, animProgress);
     });
+    gameHandler_.setGameObjectArtKitCallback([this](uint64_t guid, uint32_t artKitId) {
+        entitySpawner_.applyGameObjectArtKit(guid, artKitId);
+    });
 
     // Creature move callback (online mode) - update creature positions
     gameHandler_.setCreatureMoveCallback([this](uint64_t guid, float, float, float, uint32_t durationMs) {
