@@ -1021,7 +1021,122 @@ void TerrainManager::logMissingAdtOnce(const std::string& adtPath) {
     }
 }
 
-bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
+bool TerrainManager::isWithinUnloadRadius(const TileCoord& coord) const {
+    if (currentTile.x < 0 || currentTile.y < 0) return true;
+    const int dx = coord.x - currentTile.x;
+    const int dy = coord.y - currentTile.y;
+    return dx * dx + dy * dy <= unloadRadius * unloadRadius;
+}
+
+int TerrainManager::tileDistSq(const TileCoord& coord) const {
+    if (currentTile.x < 0 || currentTile.y < 0) return 0;
+    const int dx = coord.x - currentTile.x;
+    const int dy = coord.y - currentTile.y;
+    return dx * dx + dy * dy;
+}
+
+void TerrainManager::pinFinalizingWmoModel(FinalizingTile& ft, uint32_t modelId) {
+    if (!wmoRenderer || modelId == 0) return;
+    if (++wmoFinalizingModelPins_[modelId] == 1) {
+        wmoRenderer->setModelPinned(modelId, true);
+    }
+    ft.pinnedWmoModelIds.push_back(modelId);
+}
+
+void TerrainManager::releaseFinalizingWmoModelPins(FinalizingTile& ft) {
+    for (uint32_t modelId : ft.pinnedWmoModelIds) {
+        auto it = wmoFinalizingModelPins_.find(modelId);
+        if (it != wmoFinalizingModelPins_.end() && --it->second == 0) {
+            if (wmoRenderer) wmoRenderer->setModelPinned(modelId, false);
+            wmoFinalizingModelPins_.erase(it);
+        }
+    }
+    ft.pinnedWmoModelIds.clear();
+}
+
+void TerrainManager::releaseWmoUniqueIds(const std::vector<uint32_t>& uniqueIds) {
+    for (uint32_t uid : uniqueIds) {
+        auto it = placedWmoIds.find(uid);
+        if (it == placedWmoIds.end()) continue;
+        if (it->second.refCount > 1) {
+            --it->second.refCount;
+            continue;
+        }
+        if (m2Renderer && !it->second.doodadInstanceIds.empty()) {
+            m2Renderer->removeInstances(it->second.doodadInstanceIds);
+        }
+        if (waterRenderer) {
+            waterRenderer->removeWMO(it->second.instanceId);
+        }
+        if (wmoRenderer) {
+            wmoRenderer->removeInstances({it->second.instanceId});
+        }
+        placedWmoIds.erase(it);
+        std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
+        preparedWmoUniqueIds_.erase(uid);
+    }
+}
+
+void TerrainManager::releaseUnplacedPreparedWmos(const std::shared_ptr<PendingTile>& pending) {
+    if (!pending || pending->wmoDoodads.empty()) return;
+    std::unordered_set<uint32_t> unplacedUids;
+    for (const auto& doodad : pending->wmoDoodads) {
+        if (doodad.wmoUniqueId != 0 && placedWmoIds.find(doodad.wmoUniqueId) == placedWmoIds.end()) {
+            unplacedUids.insert(doodad.wmoUniqueId);
+        }
+    }
+    if (!unplacedUids.empty()) {
+        std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
+        for (uint32_t uid : unplacedUids) {
+            preparedWmoUniqueIds_.erase(uid);
+        }
+    }
+}
+
+void TerrainManager::abortFinalizingTile(FinalizingTile& ft) {
+    if (!ft.pending) return;
+    const int x = ft.pending->coord.x;
+    const int y = ft.pending->coord.y;
+    if (ft.terrainMeshDone && terrainRenderer) {
+        terrainRenderer->removeTile(x, y);
+    }
+    if (ft.phase != FinalizationPhase::TERRAIN && waterRenderer) {
+        waterRenderer->removeTile(x, y);
+    }
+    if (m2Renderer && !ft.m2InstanceIds.empty()) {
+        m2Renderer->removeInstances(ft.m2InstanceIds);
+    }
+    if (wmoRenderer && !ft.wmoInstanceIds.empty()) {
+        for (uint32_t id : ft.wmoInstanceIds) {
+            if (waterRenderer) waterRenderer->removeWMO(id);
+        }
+        wmoRenderer->removeInstances(ft.wmoInstanceIds);
+    }
+    if (ft.phase == FinalizationPhase::WMO_MODELS && wmoRenderer &&
+        ft.wmoModelIndex < ft.pending->wmoModels.size()) {
+        const uint32_t abortedModelId = ft.pending->wmoModels[ft.wmoModelIndex].modelId;
+        bool referencedElsewhere = false;
+        for (const auto& other : finalizingTiles_) {
+            if (&other == &ft || !other.pending) continue;
+            for (size_t wi = other.wmoModelIndex; wi < other.pending->wmoModels.size(); ++wi) {
+                if (other.pending->wmoModels[wi].modelId == abortedModelId) {
+                    referencedElsewhere = true;
+                    break;
+                }
+            }
+            if (referencedElsewhere) break;
+        }
+        if (!referencedElsewhere && wmoRenderer->isModelLoading(abortedModelId)) {
+            wmoRenderer->cancelLoadingModel(abortedModelId);
+        }
+    }
+    releaseFinalizingWmoModelPins(ft);
+    for (uint32_t uid : ft.tileUniqueIds) placedDoodadIds.erase(uid);
+    releaseWmoUniqueIds(ft.tileWmoUniqueIds);
+    releaseUnplacedPreparedWmos(ft.pending);
+}
+
+bool TerrainManager::advanceFinalization(FinalizingTile& ft, bool urgent) {
     auto& pending = ft.pending;
     int x = pending->coord.x;
     int y = pending->coord.y;
@@ -1063,9 +1178,10 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
                 ft.phase = FinalizationPhase::DONE;
                 return true;
             }
+            const int chunksPerStep = urgent ? 64 : 16;
             bool allDone = terrainRenderer->loadTerrainIncremental(
                 pending->mesh, pending->terrain.textures, x, y,
-                ft.terrainChunkNext, 16);
+                ft.terrainChunkNext, chunksPerStep);
             if (!allDone) {
                 return false; // More chunks remain - yield to time budget
             }
@@ -1116,7 +1232,7 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
                 std::lock_guard<std::mutex> lk(queueMutex);
                 workersIdle = loadQueue.empty() && readyQueue.empty();
             }
-            const size_t kModelsPerStep = workersIdle ? 6 : 4;
+            const size_t kModelsPerStep = urgent ? 12 : (workersIdle ? 6 : 4);
             size_t uploaded = 0;
             while (ft.m2ModelIndex < pending->m2Models.size() && uploaded < kModelsPerStep) {
                 auto& m2Ready = pending->m2Models[ft.m2ModelIndex];
@@ -1207,7 +1323,7 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             // steps: a 286-group WMO took 131ms to upload in one go, against
             // this phase's 8ms budget. Uploading two per step when the workers
             // were idle only doubled that worst case.
-            constexpr float kWmoGroupBudgetMs = 6.0f;
+            const float kWmoGroupBudgetMs = urgent ? 16.0f : 6.0f;
             while (ft.wmoModelIndex < pending->wmoModels.size()) {
                 auto& wmoReady = pending->wmoModels[ft.wmoModelIndex];
                 if (wmoReady.uniqueId != 0 && placedWmoIds.count(wmoReady.uniqueId)) {
@@ -1218,6 +1334,9 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
                     wmoReady.model, wmoReady.modelId, kWmoGroupBudgetMs);
                 if (result == WMORenderer::ModelLoadResult::InProgress) {
                     break;  // same model resumes on the next call
+                }
+                if (result == WMORenderer::ModelLoadResult::Complete) {
+                    pinFinalizingWmoModel(ft, wmoReady.modelId);
                 }
                 ft.wmoModelIndex++;  // Complete or Failed - either way, move on
                 break;               // one model per step
@@ -1242,16 +1361,26 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
             size_t liquidGroupsLoaded = 0;
             while (ft.wmoInstanceIndex < pending->wmoModels.size() && created < kWmoInstancesPerStep) {
                 auto& wmoReady = pending->wmoModels[ft.wmoInstanceIndex];
-                // Skip duplicates and unloaded models
-                if (ft.wmoLiquidGroupIndex == 0 && wmoReady.uniqueId != 0 &&
-                        placedWmoIds.count(wmoReady.uniqueId)) {
-                    ft.wmoInstanceIndex++;
-                    ft.wmoLiquidGroupIndex = 0;
-                    continue;
+                // If another tile already placed this MODF uniqueId, attach a refcount
+                // so the building and its doodads stay alive until all referencing tiles unload.
+                if (ft.wmoLiquidGroupIndex == 0 && wmoReady.uniqueId != 0) {
+                    auto existing = placedWmoIds.find(wmoReady.uniqueId);
+                    if (existing != placedWmoIds.end()) {
+                        if (std::find(ft.tileWmoUniqueIds.begin(), ft.tileWmoUniqueIds.end(),
+                                      wmoReady.uniqueId) == ft.tileWmoUniqueIds.end()) {
+                            ++existing->second.refCount;
+                            ft.tileWmoUniqueIds.push_back(wmoReady.uniqueId);
+                        }
+                        ft.wmoInstanceIndex++;
+                        ft.wmoLiquidGroupIndex = 0;
+                        ft.activeWmoInstanceId = 0;
+                        continue;
+                    }
                 }
                 if (!wmoRenderer->isModelLoaded(wmoReady.modelId)) {
                     ft.wmoInstanceIndex++;
                     ft.wmoLiquidGroupIndex = 0;
+                    ft.activeWmoInstanceId = 0;
                     continue;
                 }
                 // Create the instance on first visit (liquidGroupIndex == 0)
@@ -1260,17 +1389,21 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
                         wmoReady.modelId, wmoReady.position, wmoReady.rotation, wmoReady.scale, wmoReady.nameSet);
                     if (!wmoInstId) {
                         ft.wmoInstanceIndex++;
+                        ft.activeWmoInstanceId = 0;
                         continue;
                     }
-                    ft.wmoInstanceIds.push_back(wmoInstId);
+                    ft.activeWmoInstanceId = wmoInstId;
                     if (wmoReady.uniqueId != 0) {
-                        placedWmoIds.emplace(wmoReady.uniqueId, wmoInstId);
+                        placedWmoIds.emplace(wmoReady.uniqueId,
+                                             PlacedWmo{.instanceId = wmoInstId, .refCount = 1, .doodadInstanceIds = {}});
                         ft.tileWmoUniqueIds.push_back(wmoReady.uniqueId);
+                    } else {
+                        ft.wmoInstanceIds.push_back(wmoInstId);
                     }
                 }
                 // Load WMO liquids incrementally (canals, pools, etc.)
-                if (waterRenderer) {
-                    uint32_t wmoInstId = ft.wmoInstanceIds.back();
+                if (waterRenderer && ft.activeWmoInstanceId != 0) {
+                    uint32_t wmoInstId = ft.activeWmoInstanceId;
                     glm::mat4 modelMatrix = glm::mat4(1.0f);
                     modelMatrix = glm::translate(modelMatrix, wmoReady.position);
                     modelMatrix = glm::rotate(modelMatrix, wmoReady.rotation.z, glm::vec3(0.0f, 0.0f, 1.0f));
@@ -1292,13 +1425,15 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
                 }
                 ft.wmoInstanceIndex++;
                 ft.wmoLiquidGroupIndex = 0;
+                ft.activeWmoInstanceId = 0;
                 created++;
             }
             if (ft.wmoInstanceIndex < pending->wmoModels.size()) {
                 return false; // More WMO instances to create - yield
             }
-            LOG_DEBUG("  Loaded WMOs for tile [", x, ",", y, "]: ", ft.wmoInstanceIds.size(), " instances");
+            LOG_DEBUG("  Loaded WMOs for tile [", x, ",", y, "]: ", ft.tileWmoUniqueIds.size() + ft.wmoInstanceIds.size(), " instances");
         }
+        releaseFinalizingWmoModelPins(ft);
         ft.phase = FinalizationPhase::WMO_DOODADS;
         return false;
     }
@@ -1308,10 +1443,16 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
         if (m2Renderer && ft.wmoDoodadIndex < pending->wmoDoodads.size()) {
             // Set pre-decoded BLP cache for doodad M2 textures
             m2Renderer->setPredecodedBLPCache(&pending->preloadedM2Textures);
-            constexpr size_t kDoodadsPerStep = 4;
+            const size_t kDoodadsPerStep = urgent ? 16 : 4;
             size_t uploaded = 0;
             while (ft.wmoDoodadIndex < pending->wmoDoodads.size() && uploaded < kDoodadsPerStep) {
                 auto& doodad = pending->wmoDoodads[ft.wmoDoodadIndex];
+                auto building = (doodad.wmoUniqueId != 0) ? placedWmoIds.find(doodad.wmoUniqueId) : placedWmoIds.end();
+                if (doodad.wmoUniqueId != 0 && building == placedWmoIds.end()) {
+                    // Building failed to load or was unloaded; skip spawning an orphaned doodad.
+                    ft.wmoDoodadIndex++;
+                    continue;
+                }
                 if (!m2Renderer->loadModel(doodad.model, doodad.modelId)) {
                     ft.wmoDoodadIndex++;
                     uploaded++;
@@ -1329,17 +1470,12 @@ bool TerrainManager::advanceFinalization(FinalizingTile& ft) {
                             wmoDoodadInstId, *doodad.indoorLighting,
                             doodad.indoorLightRig ? &(*doodad.indoorLightRig) : nullptr);
                     }
-                    // Doodads are prepared once per uniqueId, by the tile that
-                    // placed the building first, so it is placed by now.
-                    const auto building = placedWmoIds.find(doodad.wmoUniqueId);
-                    if (building == placedWmoIds.end()) {
-                        if (!doodad.rooms.empty())
-                            LOG_ERROR("WMO doodad ", doodad.modelId, " of uniqueId ", doodad.wmoUniqueId,
-                                      " has no placed building; drawn without its rooms");
+                    if (building != placedWmoIds.end()) {
+                        m2Renderer->addInstanceWmoDoodad(wmoDoodadInstId, building->second.instanceId, doodad.rooms);
+                        building->second.doodadInstanceIds.push_back(wmoDoodadInstId);
                     } else {
-                        m2Renderer->addInstanceWmoDoodad(wmoDoodadInstId, building->second, doodad.rooms);
+                        ft.m2InstanceIds.push_back(wmoDoodadInstId);
                     }
-                    ft.m2InstanceIds.push_back(wmoDoodadInstId);
                 }
                 ft.wmoDoodadIndex++;
                 uploaded++;
@@ -1508,19 +1644,28 @@ void TerrainManager::workerLoop() {
 
 void TerrainManager::processReadyTiles() {
     ZoneScopedN("TerrainManager::processReadyTiles");
-    // Move newly ready tiles into the finalizing deque.
-    // Keep them in pendingTiles so streamTiles() won't re-enqueue them.
+    // Move newly ready tiles into the finalizing deque, discarding any
+    // out-of-range tiles that workers finished after a teleport.
+    // Keep in-range tiles in pendingTiles so streamTiles() won't re-enqueue them.
+    std::vector<std::shared_ptr<PendingTile>> droppedReady;
     {
         std::lock_guard<std::mutex> lock(queueMutex);
         while (!readyQueue.empty()) {
             auto pending = readyQueue.front();
             readyQueue.pop();
-            if (pending) {
-                FinalizingTile ft;
-                ft.pending = std::move(pending);
-                finalizingTiles_.push_back(std::move(ft));
+            if (!pending) continue;
+            if (!isWithinUnloadRadius(pending->coord)) {
+                pendingTiles.erase(pending->coord);
+                droppedReady.push_back(std::move(pending));
+                continue;
             }
+            FinalizingTile ft;
+            ft.pending = std::move(pending);
+            finalizingTiles_.push_back(std::move(ft));
         }
+    }
+    for (const auto& dropped : droppedReady) {
+        releaseUnplacedPreparedWmos(dropped);
     }
 
     VkContext* vkCtx = terrainRenderer ? terrainRenderer->getVkContext() : nullptr;
@@ -1531,16 +1676,40 @@ void TerrainManager::processReadyTiles() {
     // Nothing to finalize - done.
     if (finalizingTiles_.empty()) return;
 
+    // Prioritize the closest tile to currentTile so the player's own tile and
+    // immediate ring finalize ahead of lighter distant tiles after a teleport.
+    if (finalizingTiles_.size() > 1 && currentTile.x >= 0 && currentTile.y >= 0) {
+        size_t bestIdx = 0;
+        int bestDist = finalizingTiles_[0].pending
+            ? tileDistSq(finalizingTiles_[0].pending->coord)
+            : std::numeric_limits<int>::max();
+        for (size_t i = 1; i < finalizingTiles_.size(); ++i) {
+            if (!finalizingTiles_[i].pending) continue;
+            const int d = tileDistSq(finalizingTiles_[i].pending->coord);
+            if (d < bestDist) {
+                bestDist = d;
+                bestIdx = i;
+            }
+        }
+        if (bestIdx != 0) {
+            std::swap(finalizingTiles_[0], finalizingTiles_[bestIdx]);
+        }
+    }
+
     // Async upload batch: record GPU copies into a command buffer, submit with
     // a fence, but DON'T wait.  The fence is polled on subsequent frames.
     // This eliminates the main-thread stall from vkWaitForFences entirely.
     //
-    // Time-budgeted: yield after 8ms to prevent main-loop stalls. Each
-    // advanceFinalization step is designed to be small, but texture uploads
-    // and M2 model loads can occasionally spike. The budget ensures we
-    // spread heavy tiles across multiple frames instead of blocking.
+    // Time-budgeted: yield after 8ms to prevent main-loop stalls. When the
+    // player's own tile is still pending (e.g. right after a same-continent
+    // teleport), use a larger burst budget so the destination ground and WMOs
+    // arrive quickly instead of leaving the player in void.
+    const bool centerTilePending =
+        currentTile.x >= 0 && currentTile.y >= 0 &&
+        loadedTiles.find(currentTile) == loadedTiles.end() &&
+        failedTiles.find(currentTile) == failedTiles.end();
     const auto budgetStart = std::chrono::steady_clock::now();
-    const float budgetMs = taxiStreamingMode_ ? 16.0f : 8.0f;
+    const float budgetMs = centerTilePending ? 32.0f : (taxiStreamingMode_ ? 16.0f : 8.0f);
 
     if (vkCtx) vkCtx->beginUploadBatch();
 
@@ -1566,9 +1735,10 @@ void TerrainManager::processReadyTiles() {
 
     while (!finalizingTiles_.empty()) {
         auto& ft = finalizingTiles_.front();
+        const bool urgent = centerTilePending && ft.pending && tileDistSq(ft.pending->coord) <= 2;
         const auto phaseBefore = ft.phase;
         const auto stepStart = std::chrono::steady_clock::now();
-        bool done = advanceFinalization(ft);
+        bool done = advanceFinalization(ft, urgent);
         const float stepMs = std::chrono::duration<float, std::milli>(
             std::chrono::steady_clock::now() - stepStart).count();
         // Reported the first time a phase overruns, and after that only when
@@ -1688,50 +1858,7 @@ void TerrainManager::unloadTile(int x, int y) {
     // Water may have already been loaded in TERRAIN phase, so clean it up.
     for (auto fit = finalizingTiles_.begin(); fit != finalizingTiles_.end(); ++fit) {
         if (fit->pending && fit->pending->coord == coord) {
-            // If terrain chunks were already uploaded, free their descriptor sets
-            if (fit->terrainMeshDone && terrainRenderer) {
-                terrainRenderer->removeTile(x, y);
-            }
-            // If past TERRAIN phase, water was already loaded - remove it
-            if (fit->phase != FinalizationPhase::TERRAIN && waterRenderer) {
-                waterRenderer->removeTile(x, y);
-            }
-            // Clean up any M2/WMO instances that were already created
-            if (m2Renderer && !fit->m2InstanceIds.empty()) {
-                m2Renderer->removeInstances(fit->m2InstanceIds);
-            }
-            if (wmoRenderer && !fit->wmoInstanceIds.empty()) {
-                for (uint32_t id : fit->wmoInstanceIds) {
-                    if (waterRenderer) waterRenderer->removeWMO(id);
-                }
-                wmoRenderer->removeInstances(fit->wmoInstanceIds);
-            }
-            // If WMO_MODELS was partway through uploading a model that no other
-            // finalizing tile references, cancel its partial state in WMORenderer.
-            if (fit->phase == FinalizationPhase::WMO_MODELS && wmoRenderer &&
-                fit->wmoModelIndex < fit->pending->wmoModels.size()) {
-                const uint32_t abortedModelId = fit->pending->wmoModels[fit->wmoModelIndex].modelId;
-                bool referencedElsewhere = false;
-                for (auto oit = finalizingTiles_.begin(); oit != finalizingTiles_.end(); ++oit) {
-                    if (oit == fit || !oit->pending) continue;
-                    for (size_t wi = oit->wmoModelIndex; wi < oit->pending->wmoModels.size(); ++wi) {
-                        if (oit->pending->wmoModels[wi].modelId == abortedModelId) {
-                            referencedElsewhere = true;
-                            break;
-                        }
-                    }
-                    if (referencedElsewhere) break;
-                }
-                if (!referencedElsewhere && wmoRenderer->isModelLoading(abortedModelId)) {
-                    wmoRenderer->cancelLoadingModel(abortedModelId);
-                }
-            }
-            for (uint32_t uid : fit->tileUniqueIds) placedDoodadIds.erase(uid);
-            for (uint32_t uid : fit->tileWmoUniqueIds) {
-                placedWmoIds.erase(uid);
-                std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
-                preparedWmoUniqueIds_.erase(uid);
-            }
+            abortFinalizingTile(*fit);
             finalizingTiles_.erase(fit);
             return;
         }
@@ -1750,11 +1877,7 @@ void TerrainManager::unloadTile(int x, int y) {
     for (uint32_t uid : tile->doodadUniqueIds) {
         placedDoodadIds.erase(uid);
     }
-    for (uint32_t uid : tile->wmoUniqueIds) {
-        placedWmoIds.erase(uid);
-        std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
-        preparedWmoUniqueIds_.erase(uid);
-    }
+    releaseWmoUniqueIds(tile->wmoUniqueIds);
 
     // Remove M2 doodad instances
     if (m2Renderer) {
@@ -1830,8 +1953,12 @@ void TerrainManager::softReset() {
     pendingTiles.clear();
     finalizingTiles_.clear();
     if (wmoRenderer) {
+        for (const auto& [modelId, count] : wmoFinalizingModelPins_) {
+            if (count > 0) wmoRenderer->setModelPinned(modelId, false);
+        }
         wmoRenderer->cancelAllLoadingModels();
     }
+    wmoFinalizingModelPins_.clear();
     placedDoodadIds.clear();
     placedWmoIds.clear();
     {
@@ -2671,8 +2798,63 @@ void TerrainManager::streamTiles() {
 void TerrainManager::streamFrom(float renderX, float renderY) {
     currentTile = worldToTile(renderX, renderY);
     lastStreamTile = currentTile;
+
+    // Purge out-of-range tiles from loadQueue, readyQueue, and finalizingTiles_
+    // so stale pre-teleport tiles do not clog maxReadyQueueSize_ or consume
+    // main-thread finalization budget ahead of the new destination tiles.
+    size_t droppedLoad = 0;
+    std::vector<std::shared_ptr<PendingTile>> droppedReady;
+    {
+        std::lock_guard<std::mutex> lock(queueMutex);
+        std::deque<TileCoord> keptLoad;
+        for (const auto& coord : loadQueue) {
+            if (isWithinUnloadRadius(coord)) {
+                keptLoad.push_back(coord);
+            } else {
+                pendingTiles.erase(coord);
+                ++droppedLoad;
+            }
+        }
+        loadQueue = std::move(keptLoad);
+
+        std::queue<std::shared_ptr<PendingTile>> keptReady;
+        while (!readyQueue.empty()) {
+            auto p = std::move(readyQueue.front());
+            readyQueue.pop();
+            if (!p) continue;
+            if (isWithinUnloadRadius(p->coord)) {
+                keptReady.push(std::move(p));
+            } else {
+                pendingTiles.erase(p->coord);
+                droppedReady.push_back(std::move(p));
+            }
+        }
+        readyQueue = std::move(keptReady);
+    }
+    for (const auto& dropped : droppedReady) {
+        releaseUnplacedPreparedWmos(dropped);
+    }
+
+    size_t droppedFinalizing = 0;
+    for (auto fit = finalizingTiles_.begin(); fit != finalizingTiles_.end(); ) {
+        if (fit->pending && !isWithinUnloadRadius(fit->pending->coord)) {
+            const TileCoord coord = fit->pending->coord;
+            abortFinalizingTile(*fit);
+            {
+                std::lock_guard<std::mutex> lock(queueMutex);
+                pendingTiles.erase(coord);
+            }
+            fit = finalizingTiles_.erase(fit);
+            ++droppedFinalizing;
+        } else {
+            ++fit;
+        }
+    }
+
     LOG_INFO("Streaming re-centred on tile [", currentTile.x, ",", currentTile.y,
-             "] loaded=", loadedTiles.size());
+             "] loaded=", loadedTiles.size(),
+             " purged(load=", droppedLoad, ", ready=", droppedReady.size(),
+             ", finalizing=", droppedFinalizing, ")");
     streamTiles();
 }
 

@@ -198,6 +198,7 @@ struct FinalizingTile {
     size_t wmoInstanceIndex = 0;   // Next WMO placement to instantiate
     size_t wmoDoodadIndex   = 0;   // Next WMO doodad to upload
     size_t wmoLiquidGroupIndex = 0; // Next liquid group within current WMO instance
+    uint32_t activeWmoInstanceId = 0; // Active WMO instance id while loading liquid groups
 
     // Incremental terrain upload state (splits TERRAIN phase across frames)
     bool terrainPreloaded = false;  // True after preloaded textures uploaded
@@ -209,6 +210,7 @@ struct FinalizingTile {
     std::vector<uint32_t> wmoInstanceIds;
     std::vector<uint32_t> tileUniqueIds;
     std::vector<uint32_t> tileWmoUniqueIds;
+    std::vector<uint32_t> pinnedWmoModelIds;
     std::unordered_set<uint32_t> uploadedM2ModelIds;
 };
 
@@ -458,7 +460,15 @@ private:
      * Advance incremental finalization of a tile (one bounded unit of work).
      * Returns true when the tile is fully finalized (phase == DONE).
      */
-    bool advanceFinalization(FinalizingTile& ft);
+    bool advanceFinalization(FinalizingTile& ft, bool urgent = false);
+
+    [[nodiscard]] bool isWithinUnloadRadius(const TileCoord& coord) const;
+    [[nodiscard]] int tileDistSq(const TileCoord& coord) const;
+    void pinFinalizingWmoModel(FinalizingTile& ft, uint32_t modelId);
+    void releaseFinalizingWmoModelPins(FinalizingTile& ft);
+    void releaseWmoUniqueIds(const std::vector<uint32_t>& uniqueIds);
+    void releaseUnplacedPreparedWmos(const std::shared_ptr<PendingTile>& pending);
+    void abortFinalizingTile(FinalizingTile& ft);
 
     /**
      * Background worker thread loop
@@ -615,8 +625,15 @@ private:
     // both of which run exclusively on the main thread.
     std::unordered_set<uint32_t> placedDoodadIds;
 
-    // MAIN-THREAD-ONLY: same contract as placedDoodadIds.
-    std::unordered_map<uint32_t, uint32_t> placedWmoIds;  // MODF uniqueId -> WMO instance id
+    // MAIN-THREAD-ONLY: refcounted across all loaded/finalizing tiles referencing
+    // each MODF uniqueId so multi-tile WMOs and their doodads share one lifetime.
+    struct PlacedWmo {
+        uint32_t instanceId = 0;
+        uint32_t refCount = 0;
+        std::vector<uint32_t> doodadInstanceIds;
+    };
+    std::unordered_map<uint32_t, PlacedWmo> placedWmoIds;  // MODF uniqueId -> placed WMO + doodads
+    std::unordered_map<uint32_t, size_t> wmoFinalizingModelPins_;
 
     // Tiles currently being incrementally finalized across frames
     std::deque<FinalizingTile> finalizingTiles_;

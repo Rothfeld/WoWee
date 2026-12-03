@@ -15,6 +15,7 @@
 #include <vk_mem_alloc.h>
 #include <glm/glm.hpp>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -276,10 +277,16 @@ public:
     size_t getLoadedModelCount() const { return loadedModels.size(); }
 
     /**
-     * Remove models that have no instances referencing them
-     * Call periodically to free GPU memory
+     * Remove models that have no instances referencing them (after a grace period).
+     * Pinned or mid-stream models are never evicted.
      */
-    void cleanupUnusedModels();
+    void cleanupUnusedModels(bool ignoreGracePeriod = false);
+
+    /**
+     * Pin or unpin a model ID so cleanupUnusedModels() will not evict it while
+     * tile finalization is between WMO_MODELS and WMO_INSTANCES.
+     */
+    void setModelPinned(uint32_t modelId, bool pinned);
 
     /**
      * Get total triangle count (all instances)
@@ -1232,6 +1239,8 @@ private:
     // Models part-way through an incremental load; moved into loadedModels once
     // every group is uploaded, so a half-built model is never rendered.
     std::unordered_map<uint32_t, ModelData> loadingModels_;
+    std::unordered_set<uint32_t> pinnedModelIds_;
+    std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> modelUnusedSince_;
     size_t modelCacheLimit_ = 4000;
     uint32_t modelLimitRejectWarnings_ = 0;
 

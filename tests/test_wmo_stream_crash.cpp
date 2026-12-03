@@ -400,3 +400,44 @@ TEST_CASE("WMORenderer culls all Blackrock_lower_guild groups when camera is ben
     CHECK(wmo.anyGroupDrawn(instId, {6u}));
     CHECK(wmo.anyGroupDrawn(instId, allGroups));
 }
+
+TEST_CASE("WMORenderer::cleanupUnusedModels preserves pinned and in-grace models before instancing",
+          "[wmo-stream][wmo-cleanup]") {
+    using wowee::rendering::WMORenderer;
+    constexpr uint32_t kModelId = 1913347852u;  // prisonhq.wmo model hash from sweep5 log
+    const auto model = makeMultiGroupSyntheticWmo(
+        4u, 64u, "world\\wmo\\azeroth\\buildings\\prison_camp\\prisonhq.wmo");
+
+    WMORenderer wmo;
+    while (wmo.loadModelIncremental(model, kModelId, 100.0f) ==
+           WMORenderer::ModelLoadResult::InProgress) {
+    }
+    REQUIRE(wmo.isModelLoaded(kModelId));
+    REQUIRE(wmo.getInstanceCount() == 0u);
+
+    // 1. Pinned model (as held between WMO_MODELS and WMO_INSTANCES) must survive
+    //    both normal and forced cleanup passes.
+    wmo.setModelPinned(kModelId, true);
+    wmo.cleanupUnusedModels(false);
+    CHECK(wmo.isModelLoaded(kModelId));
+    wmo.cleanupUnusedModels(true);
+    CHECK(wmo.isModelLoaded(kModelId));
+
+    // 2. Once unpinned, a freshly loaded model with 0 instances still survives
+    //    normal periodic cleanup during its grace period.
+    wmo.setModelPinned(kModelId, false);
+    wmo.cleanupUnusedModels(false);
+    CHECK(wmo.isModelLoaded(kModelId));
+
+    // 3. Creating an instance keeps the model alive even under forced cleanup.
+    const uint32_t instId = wmo.createInstance(kModelId, glm::vec3(0.0f), glm::vec3(0.0f), 1.0f);
+    REQUIRE(instId != 0u);
+    wmo.cleanupUnusedModels(true);
+    CHECK(wmo.isModelLoaded(kModelId));
+
+    // 4. After removing the last instance, forced cleanup evicts the unpinned model.
+    wmo.removeInstance(instId);
+    REQUIRE(wmo.getInstanceCount() == 0u);
+    wmo.cleanupUnusedModels(true);
+    CHECK_FALSE(wmo.isModelLoaded(kModelId));
+}

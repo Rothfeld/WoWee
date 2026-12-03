@@ -386,6 +386,8 @@ void WMORenderer::shutdown() {
     if (!vkCtx_) {
         loadedModels.clear();
         loadingModels_.clear();
+        pinnedModelIds_.clear();
+        modelUnusedSince_.clear();
         liveTextureByPtr_.clear();
         fallbackRetryModels_.clear();
         fallbackRetryModelsCapped_ = false;
@@ -437,6 +439,8 @@ void WMORenderer::shutdown() {
 
     loadedModels.clear();
     loadingModels_.clear();
+    pinnedModelIds_.clear();
+    modelUnusedSince_.clear();
     instances.clear();
     spatialGrid.clear();
     instanceIndexById.clear();
@@ -1122,6 +1126,7 @@ WMORenderer::ModelLoadResult WMORenderer::loadModelIncremental(
     registerRtModel(id, modelData);
     loadedModels[id] = std::move(modelData);
     loadingModels_.erase(id);
+    modelUnusedSince_.erase(id);
     core::Logger::getInstance().debug("WMO model ", id, " loaded successfully (", loadedGroupCount, " groups)");
     return ModelLoadResult::Complete;
 }
@@ -1172,21 +1177,53 @@ void WMORenderer::unloadModel(uint32_t id) {
     }
 
     loadedModels.erase(it);
+    modelUnusedSince_.erase(id);
     core::Logger::getInstance().info("WMO model ", id, " unloaded");
 }
 
-void WMORenderer::cleanupUnusedModels() {
+void WMORenderer::setModelPinned(uint32_t modelId, bool pinned) {
+    if (pinned) {
+        pinnedModelIds_.insert(modelId);
+        modelUnusedSince_.erase(modelId);
+    } else {
+        pinnedModelIds_.erase(modelId);
+    }
+}
+
+void WMORenderer::cleanupUnusedModels(bool ignoreGracePeriod) {
     // Build set of model IDs that are still referenced by instances
     std::unordered_set<uint32_t> usedModelIds;
     for (const auto& instance : instances) {
         usedModelIds.insert(instance.modelId);
     }
 
-    // Find and remove models with no instances
+    const auto now = std::chrono::steady_clock::now();
+    constexpr auto kGracePeriod = std::chrono::seconds(15);
+
+    // Find and remove models with no instances that are neither pinned nor
+    // mid-stream and have exceeded the grace period. Without pinning/grace,
+    // periodic cleanup can evict a model between TerrainManager's WMO_MODELS
+    // and WMO_INSTANCES phases, leaving its building unplaced and its doodads
+    // orphaned.
     std::vector<uint32_t> toRemove;
     for (const auto& [id, model] : loadedModels) {
-        if (usedModelIds.find(id) == usedModelIds.end()) {
+        if (usedModelIds.find(id) != usedModelIds.end() ||
+            pinnedModelIds_.find(id) != pinnedModelIds_.end() ||
+            loadingModels_.find(id) != loadingModels_.end()) {
+            modelUnusedSince_.erase(id);
+            continue;
+        }
+        if (ignoreGracePeriod) {
             toRemove.push_back(id);
+            modelUnusedSince_.erase(id);
+            continue;
+        }
+        auto unusedIt = modelUnusedSince_.find(id);
+        if (unusedIt == modelUnusedSince_.end()) {
+            modelUnusedSince_[id] = now;
+        } else if (now - unusedIt->second >= kGracePeriod) {
+            toRemove.push_back(id);
+            modelUnusedSince_.erase(unusedIt);
         }
     }
 
@@ -1210,6 +1247,7 @@ uint32_t WMORenderer::createInstance(uint32_t modelId, const glm::vec3& position
         core::Logger::getInstance().error("Cannot create instance of unloaded WMO model ", modelId);
         return 0;
     }
+    modelUnusedSince_.erase(modelId);
 
     WMOInstance instance;
     instance.id = nextInstanceId++;
@@ -1519,6 +1557,8 @@ void WMORenderer::clearAll() {
 
     loadedModels.clear();
     loadingModels_.clear();
+    pinnedModelIds_.clear();
+    modelUnusedSince_.clear();
     liveTextureByPtr_.clear();
     textureCache.clear();
     textureCacheBytes_ = 0;
