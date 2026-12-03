@@ -215,6 +215,7 @@ struct M2ModelGPU {
     ///
     bool isTransportDoodad = false; // Animated ship sail/paddle child
     bool hasTextureAnimation = false; // True if any batch has UV animation
+    bool hasColorOrAlphaAnim = false; // True if any batch has animated color/alpha/tex-weight tracks
     bool hasTransparentBatches = false; // True if any batch uses alpha-blend or additive (blendMode >= 2)
     uint8_t availableLODs = 0;  // Bitmask: bit N set if any batch has submeshLevel==N
 
@@ -1514,6 +1515,53 @@ private:
         float effectiveMaxDistSq;
         bool groundDetail = false;  // blended clutter: drawn last, far to near
     };
+    struct VisibleChunk {
+        std::vector<VisibleEntry> opaque;
+        std::vector<VisibleEntry> transparent;
+    };
+    struct PendingInstance {
+        uint32_t instanceIdx;
+        float fadeAlpha;
+        bool useBones;
+        uint16_t targetLOD;
+    };
+    /// Compact 48-byte cull record parallel to `instances` so render() frustum/distance
+    /// culling streams ~0.6 MB instead of ~6.5 MB of full M2Instance structs.
+public:
+    struct M2CullEntry {
+        static constexpr uint16_t kValid                  = 1u << 0;
+        static constexpr uint16_t kInvisibleTrap          = 1u << 1;
+        static constexpr uint16_t kRetiring               = 1u << 2;
+        static constexpr uint16_t kGroundDetail           = 1u << 3;
+        static constexpr uint16_t kSkyBirdAnimated        = 1u << 4;
+        static constexpr uint16_t kServerVisibility       = 1u << 5;
+        static constexpr uint16_t kExternalPose           = 1u << 6;
+        static constexpr uint16_t kHasTransparentOrEffect = 1u << 7;
+        static constexpr uint16_t kUsesSmallCull          = 1u << 8;
+        static constexpr uint16_t kFadeBelowOne           = 1u << 9;
+        static constexpr uint16_t kExteriorCullable       = 1u << 10;
+
+        glm::vec3 position{0.0f};
+        float effectiveMaxDistSqFactor = 1.0f;
+        glm::vec3 cullCenter{0.0f};
+        float paddedRadius = 0.0f;
+        uint32_t modelId = 0;
+        uint32_t wmoRoomInstance = 0;
+        uint16_t flags = 0;
+        uint16_t pad = 0;
+    };
+private:
+    std::vector<M2CullEntry> cullEntries_;
+    std::vector<VisibleChunk> cullChunks_;
+    std::vector<std::future<void>> cullFutures_;
+    std::vector<PendingInstance> pendingInstances_;
+    static bool instanceNeedsClock(const M2Instance& inst);
+    void syncCullEntry(size_t idx);
+    void registerInstanceIndices(size_t idx);
+    void rebuildAuxiliaryIndices();
+    void clearAuxiliaryIndices();
+    static void ensureInIndexList(std::vector<size_t>& list, size_t idx);
+    void evaluateBoneWorkList(const std::vector<size_t>& workList);
     WmoRoomQuery wmoRoomDrawn_;
     InteriorLightQuery interiorLightQuery_;
     ObjectLightQuery objectLightQuery_;
@@ -1639,13 +1687,18 @@ private:
     // Animation update buffers (avoid per-frame allocation)
     std::vector<uint32_t> retiredInstanceIds_;  // drained this update, removed after the particle loop
     std::vector<size_t> boneWorkIndices_;        // Reused each frame
+    std::vector<size_t> deferredBoneWorkIndices_; // Decorative world-doodad bones deferred on undrawn ticks
     std::vector<std::future<void>> animFutures_; // Reused each frame
     bool spatialIndexDirty_ = false;
+    bool lastTickUndrawn_ = false;
 
     // Fast-path instance index lists (rebuilt in rebuildSpatialIndex / on create)
-    std::vector<size_t> animatedInstanceIndices_;   // hasAnimation && !disableAnimation
+    std::vector<size_t> animatedInstanceIndices_;     // hasAnimation && !disableAnimation
     std::vector<size_t> particleOnlyInstanceIndices_; // !hasAnimation && hasParticleEmitters
-    std::vector<size_t> particleInstanceIndices_;    // ALL instances with particle emitters
+    std::vector<size_t> particleInstanceIndices_;     // ALL instances with particle/ribbon emitters
+    std::vector<size_t> ribbonInstanceIndices_;       // ALL instances whose model has ribbon emitters
+    std::vector<size_t> gameObjectInstanceIndices_;   // ALL instances with isGameObject == true
+    std::vector<size_t> clockedInstanceIndices_;      // ALL instances needing per-tick animTime/globalSequenceTime advance
 
 
     // M2 particle emitter system

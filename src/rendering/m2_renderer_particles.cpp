@@ -716,6 +716,7 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
     if (kNoRibbons) return;
 
     if (before) ribbonBeforeTransparentEnd_ = 0;
+    if (ribbonInstanceIndices_.empty() && chainStrips_.empty() && weaponTrailStrips_.empty()) return;
 
     // Trail edges carry their world ends (updateRibbons); SpellChainEffects
     // beams below are widened across their direction and the line of sight.
@@ -728,7 +729,9 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
     // BeforeTransparent has recorded draws against it.
     if (before || ribbonBeforeTransparentEnd_ == 0) {
         size_t required = 0;
-        for (const auto& inst : instances) {
+        for (size_t idx : ribbonInstanceIndices_) {
+            if (idx >= instances.size()) continue;
+            const auto& inst = instances[idx];
             if (!inst.cachedModel || inst.cachedModel->ribbonEmitters.empty()) continue;
             for (const auto& edges : inst.ribbonEdges) required += edges.size() * 2;
         }
@@ -769,7 +772,9 @@ void M2Renderer::renderM2Ribbons(VkCommandBuffer cmd, VkDescriptorSet perFrameSe
     ribbonDraws_.clear();
     auto& draws = ribbonDraws_;
 
-    for (const auto& inst : instances) {
+    for (size_t idx : ribbonInstanceIndices_) {
+        if (idx >= instances.size()) continue;
+        const auto& inst = instances[idx];
         if (!inst.cachedModel || inst.fade <= 0.0f) continue;
         if (outsideVisibleRegion(inst.position) || exteriorCulled(inst) || roomCulled(inst)) continue;
         const auto& gpu = *inst.cachedModel;

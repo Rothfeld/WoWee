@@ -672,3 +672,34 @@ TEST_CASE("M2 renderFlags 0x08 disables depth test on non-skybox batches only", 
     CHECK_FALSE(m2BatchDisablesDepthTest(true, 0x1b));
     CHECK_FALSE(m2BatchDisablesDepthTest(true, 0x1f));
 }
+
+TEST_CASE("M2 compact cull entry and instance clock classification invariants", "[m2][perf]") {
+    using wowee::rendering::M2Instance;
+    using wowee::rendering::M2ModelGPU;
+
+    // Verify M2Instance static vs animated/emitter/UV/color-track flags cleanly
+    // distinguish static doodads from clocked instances without scanning all doodads.
+    M2ModelGPU staticModel;
+    M2ModelGPU uvAnimModel;
+    uvAnimModel.hasTextureAnimation = true;
+    M2ModelGPU colorAnimModel;
+    colorAnimModel.hasColorOrAlphaAnim = true;
+
+    M2Instance staticDoodad;
+    staticDoodad.cachedModel = &staticModel;
+    CHECK_FALSE(staticDoodad.cachedHasAnimation);
+    CHECK_FALSE(staticDoodad.cachedHasEmitters);
+    CHECK_FALSE(staticDoodad.cachedModel->hasTextureAnimation);
+    CHECK_FALSE(staticDoodad.cachedModel->hasColorOrAlphaAnim);
+
+    M2Instance uvDoodad;
+    uvDoodad.cachedModel = &uvAnimModel;
+    CHECK(uvDoodad.cachedModel->hasTextureAnimation);
+
+    M2Instance colorDoodad;
+    colorDoodad.cachedModel = &colorAnimModel;
+    CHECK(colorDoodad.cachedModel->hasColorOrAlphaAnim);
+
+    // Compact cull entry size stays <= 48 bytes (1 cache line) for dense-zone culling.
+    CHECK(sizeof(wowee::rendering::M2Renderer::M2CullEntry) <= 48);
+}

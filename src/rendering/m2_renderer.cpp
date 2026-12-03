@@ -1116,6 +1116,7 @@ void M2Renderer::shutdown() {
         destroyInstanceBones(inst);
     }
     instances.clear();
+    clearAuxiliaryIndices();
     spatialGrid.clear();
     instanceIndexById.clear();
     instanceDedupMap_.clear();
@@ -2406,6 +2407,11 @@ bool M2Renderer::loadModel(const pipeline::M2Model& model, uint32_t modelId, boo
                                 bgpu.indexCount, " indices is not one quad - drawn unprojected");
                 }
             }
+            if (!bgpu.animatedColorRGB.sequences.empty() ||
+                !bgpu.animatedColorAlpha.sequences.empty() ||
+                !bgpu.animatedTextureWeight.sequences.empty()) {
+                gpuModel.hasColorOrAlphaAnim = true;
+            }
             gpuModel.batches.push_back(bgpu);
         }
     } else {
@@ -2445,16 +2451,24 @@ bool M2Renderer::loadModel(const pipeline::M2Model& model, uint32_t modelId, boo
             vmaCreateBuffer(vkCtx_->getAllocator(), &bci, &aci, &bgpu.materialUBO, &bgpu.materialUBOAlloc, &matAllocInfo);
 
             // Material opacity is per batch; instance distance fading lives in the SSBO.
+            const bool opaqueByMaterial = bgpu.blendMode == M2_BLEND_OPAQUE;
+            const bool silhouetteCutout = !gpuModel.isSpellEffect && opaqueByMaterial &&
+                                          bgpu.alphaIsSilhouette;
+            const bool forceCutout =
+                !gpuModel.isSpellEffect &&
+                !m2BlendIsAdditive(bgpu.blendMode) &&
+                (gpuModel.isGroundDetail || silhouetteCutout ||
+                 m2BatchNeedsAlphaTest(bgpu.blendMode, bgpu.hasAlpha));
             M2MaterialUBO mat{};
             mat.hasTexture = (bgpu.texture != nullptr && bgpu.texture != whiteTexture_.get()) ? 1 : 0;
-            mat.alphaTest = m2BatchNeedsAlphaTest(bgpu.blendMode, bgpu.hasAlpha) ? 1 : 0;
+            mat.alphaTest = forceCutout ? (gpuModel.isGroundDetail ? 3 : 1) : 0;
             // No colour key: authored blend mode and texture alpha decide coverage.
             mat.colorKeyBlack = 0;
             mat.tintR = bgpu.tint.r;
             mat.tintG = bgpu.tint.g;
             mat.tintB = bgpu.tint.b;
             mat.colorKeyThreshold = 0.08f;
-            mat.unlit = (bgpu.materialFlags & 0x01) ? 1 : 0;
+            mat.unlit = (forceCutout && gpuModel.isGroundDetail) ? 0 : ((bgpu.materialFlags & 0x01) ? 1 : 0);
             mat.blendMode = bgpu.blendMode;
             mat.volumetricBeam = 0;
             mat.fadeAlpha = bgpu.batchOpacity;

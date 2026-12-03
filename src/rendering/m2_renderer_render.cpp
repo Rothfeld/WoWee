@@ -218,15 +218,7 @@ uint32_t M2Renderer::createInstance(uint32_t modelId, const glm::vec3& position,
     censusInstance(instance);
     instances.push_back(instance);
     size_t idx = instances.size() - 1;
-    // Track special instances for fast-path iteration
-    if (instance.cachedHasEmitters) {
-        particleInstanceIndices_.push_back(idx);
-    }
-    if (mdlRef.hasAnimation && !mdlRef.disableAnimation) {
-        animatedInstanceIndices_.push_back(idx);
-    } else if (instance.cachedHasEmitters) {
-        particleOnlyInstanceIndices_.push_back(idx);
-    }
+    registerInstanceIndices(idx);
     instanceIndexById[instance.id] = idx;
     insertBounds(spatialGrid, instance.worldBoundsMin, instance.worldBoundsMax, instance.id);
 
@@ -324,14 +316,7 @@ uint32_t M2Renderer::createInstanceWithMatrix(uint32_t modelId, const glm::mat4&
     censusInstance(instance);
     instances.push_back(instance);
     size_t idx = instances.size() - 1;
-    if (instance.cachedHasEmitters) {
-        particleInstanceIndices_.push_back(idx);
-    }
-    if (mdl2.hasAnimation && !mdl2.disableAnimation) {
-        animatedInstanceIndices_.push_back(idx);
-    } else if (instance.cachedHasEmitters) {
-        particleOnlyInstanceIndices_.push_back(idx);
-    }
+    registerInstanceIndices(idx);
     instanceIndexById[instance.id] = idx;
     insertBounds(spatialGrid, instance.worldBoundsMin, instance.worldBoundsMax, instance.id);
 
@@ -377,10 +362,7 @@ uint32_t M2Renderer::createExternalPoseInstance(uint32_t modelId, const glm::mat
 
     instances.push_back(std::move(instance));
     const size_t idx = instances.size() - 1;
-    // Only the emitter list: never the animated list (its bones are the
-    // owner's) nor the particle-only list (its clock is the owner's).
-    if (!mdl.particleEmitters.empty() || !mdl.ribbonEmitters.empty())
-        particleInstanceIndices_.push_back(idx);
+    registerInstanceIndices(idx);
     instanceIndexById[instances[idx].id] = idx;
     insertBounds(spatialGrid, instances[idx].worldBoundsMin, instances[idx].worldBoundsMax,
                  instances[idx].id);
@@ -411,6 +393,7 @@ void M2Renderer::setExternalPose(uint32_t instanceId, const ExternalPose& pose) 
     inst.externalClockHeld = pose.clockHeld;
     assert(pose.particleScale > 0.0f && "ExternalPose::particleScale must be set by the owner");
     inst.externalParticleScale = pose.particleScale;
+    syncCullEntry(idxIt->second);
 }
 
 void M2Renderer::updateExternalPoseEffects(float deltaTime) {
@@ -485,7 +468,9 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
     // moved a quarter yard or a second on (a WMO loading in).
     // Its room is asked at the same moments (setRoomAtQuery).
     if (objectLightQuery_ || interiorLightQuery_ || roomAtQuery_) {
-        for (auto& instance : instances) {
+        for (size_t idx : gameObjectInstanceIndices_) {
+            if (idx >= instances.size()) continue;
+            auto& instance = instances[idx];
             if (!instance.isGameObject) continue;
             instance.interiorLightAge += deltaTime;
             const glm::vec3 moved = instance.position - instance.interiorLightQueriedAt;
@@ -510,6 +495,7 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
                         }
                     }
                 }
+                syncCullEntry(idx);
             }
             if (objectLightQuery_) {
                 const float sampleHeight = std::max(0.5f * (instance.worldBoundsMax.z - instance.worldBoundsMin.z), 0.5f);
@@ -540,7 +526,9 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
         }
     }
 
-    for (auto& instance : instances) {
+    for (size_t idx : clockedInstanceIndices_) {
+        if (idx >= instances.size()) continue;
+        auto& instance = instances[idx];
         if (instance.externalPose) continue;  // its owner keeps its clock
         if (instance.skyTimeOfDaySynced) {
             instance.currentSequenceIndex = 0;
@@ -693,6 +681,7 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
 
     boneWorkIndices_.clear();
     boneWorkIndices_.reserve(animatedInstanceIndices_.size());
+    deferredBoneWorkIndices_.clear();
 
     // Update animated instances (full animation state + bone computation culling)
     // Note: animTime was already advanced by dtMs in the global loop above.
@@ -831,74 +820,19 @@ void M2Renderer::update(float deltaTime, const glm::vec3& cameraPos, const glm::
 
         // Distance and frustum culling above limit work; visible meshes retain
         // a fresh pose every frame, including distant wings and machinery.
-        boneWorkIndices_.push_back(idx);
+        // On undrawn ticks, defer decorative world-doodad bone evaluation to
+        // prepareRender() (if the tick turns out to be drawn) while keeping
+        // GameObject collision and emitter-bearing instances updated live.
+        if (lastTickUndrawn_ && !instance.isGameObject && !instance.isSpellVisual &&
+            !instance.cachedHasEmitters) {
+            deferredBoneWorkIndices_.push_back(idx);
+        } else {
+            boneWorkIndices_.push_back(idx);
+        }
     }
 
     // Compute bone matrices (expensive, parallel if enough work)
-    const size_t animCount = boneWorkIndices_.size();
-    if (animCount > 0) {
-        static const size_t minParallelAnimInstances = std::max<size_t>(
-            8, envSizeOrDefault("WOWEE_M2_ANIM_MT_MIN", 96));
-        if (animCount < minParallelAnimInstances || numAnimThreads_ <= 1) {
-            // Sequential - not enough work to justify thread overhead
-            for (size_t i : boneWorkIndices_) {
-                if (i >= instances.size()) continue;
-                auto& inst = instances[i];
-                if (!inst.cachedModel) continue;
-                computeBoneMatrices(*inst.cachedModel, inst, &cachedCamPos_);
-            }
-        } else {
-            // Parallel - dispatch across worker threads
-            static const size_t minAnimWorkPerThread = std::max<size_t>(
-                16, envSizeOrDefault("WOWEE_M2_ANIM_WORK_PER_THREAD", 64));
-            const size_t maxUsefulThreads = std::max<size_t>(
-                1, (animCount + minAnimWorkPerThread - 1) / minAnimWorkPerThread);
-            const size_t numThreads = std::min(static_cast<size_t>(numAnimThreads_), maxUsefulThreads);
-            if (numThreads <= 1) {
-                for (size_t i : boneWorkIndices_) {
-                    if (i >= instances.size()) continue;
-                    auto& inst = instances[i];
-                    if (!inst.cachedModel) continue;
-                    computeBoneMatrices(*inst.cachedModel, inst, &cachedCamPos_);
-                }
-            } else {
-                const size_t chunkSize = animCount / numThreads;
-                const size_t remainder = animCount % numThreads;
-
-                auto processRange = [this](size_t begin, size_t end) {
-                    for (size_t j = begin; j < end; ++j) {
-                        size_t idx = boneWorkIndices_[j];
-                        if (idx >= instances.size()) continue;
-                        auto& inst = instances[idx];
-                        if (!inst.cachedModel) continue;
-                        computeBoneMatrices(*inst.cachedModel, inst, &cachedCamPos_);
-                    }
-                };
-
-                // Reuse persistent futures vector to avoid allocation
-                animFutures_.clear();
-                if (animFutures_.capacity() < numThreads) {
-                    animFutures_.reserve(numThreads);
-                }
-
-                // Dispatch all but the last chunk to the shared pool; process the
-                // last chunk on this thread so this call always makes progress even
-                // when it itself runs on a pool worker (see ThreadPool docs).
-                size_t start = 0;
-                for (size_t t = 0; t + 1 < numThreads; ++t) {
-                    size_t end = start + chunkSize + (t < remainder ? 1 : 0);
-                    animFutures_.push_back(core::ThreadPool::frameWorkers().submit(
-                        [processRange, start, end]() { processRange(start, end); }));
-                    start = end;
-                }
-                processRange(start, animCount);
-
-                for (auto& f : animFutures_) {
-                    f.get();
-                }
-            }
-        }
-    }
+    evaluateBoneWorkList(boneWorkIndices_);
 
     // Particle update (sequential - uses RNG, not thread-safe)
     // Only iterate instances that have particle emitters (pre-built list).
@@ -1031,9 +965,76 @@ void M2Renderer::updateProjectedTextures(const ProjectedSurfaceQuery& surface) {
     });
 }
 
+void M2Renderer::evaluateBoneWorkList(const std::vector<size_t>& workList) {
+    const size_t animCount = workList.size();
+    if (animCount == 0) return;
+
+    static const size_t minParallelAnimInstances = std::max<size_t>(
+        8, envSizeOrDefault("WOWEE_M2_ANIM_MT_MIN", 96));
+    if (animCount < minParallelAnimInstances || numAnimThreads_ <= 1) {
+        for (size_t i : workList) {
+            if (i >= instances.size()) continue;
+            auto& inst = instances[i];
+            if (!inst.cachedModel) continue;
+            computeBoneMatrices(*inst.cachedModel, inst, &cachedCamPos_);
+        }
+        return;
+    }
+
+    static const size_t minAnimWorkPerThread = std::max<size_t>(
+        16, envSizeOrDefault("WOWEE_M2_ANIM_WORK_PER_THREAD", 64));
+    const size_t maxUsefulThreads = std::max<size_t>(
+        1, (animCount + minAnimWorkPerThread - 1) / minAnimWorkPerThread);
+    const size_t numThreads = std::min(static_cast<size_t>(numAnimThreads_), maxUsefulThreads);
+    if (numThreads <= 1) {
+        for (size_t i : workList) {
+            if (i >= instances.size()) continue;
+            auto& inst = instances[i];
+            if (!inst.cachedModel) continue;
+            computeBoneMatrices(*inst.cachedModel, inst, &cachedCamPos_);
+        }
+        return;
+    }
+
+    const size_t chunkSize = animCount / numThreads;
+    const size_t remainder = animCount % numThreads;
+    auto processRange = [this, &workList](size_t begin, size_t end) {
+        for (size_t j = begin; j < end; ++j) {
+            size_t idx = workList[j];
+            if (idx >= instances.size()) continue;
+            auto& inst = instances[idx];
+            if (!inst.cachedModel) continue;
+            computeBoneMatrices(*inst.cachedModel, inst, &cachedCamPos_);
+        }
+    };
+
+    animFutures_.clear();
+    if (animFutures_.capacity() < numThreads) {
+        animFutures_.reserve(numThreads);
+    }
+    size_t start = 0;
+    for (size_t t = 0; t + 1 < numThreads; ++t) {
+        size_t end = start + chunkSize + (t < remainder ? 1 : 0);
+        animFutures_.push_back(core::ThreadPool::frameWorkers().submit(
+            [processRange, start, end]() { processRange(start, end); }));
+        start = end;
+    }
+    processRange(start, animCount);
+    for (auto& f : animFutures_) {
+        f.get();
+    }
+}
+
 void M2Renderer::prepareRender(uint32_t frameIndex, const Camera& camera) {
     if (!initialized_ || instances.empty()) return;
     (void)camera;  // reserved for future frustum-based culling
+
+    // Catch up any decorative world-doodad bones deferred when transitioning
+    // from undrawn ticks back to a drawn frame.
+    if (!deferredBoneWorkIndices_.empty()) {
+        evaluateBoneWorkList(deferredBoneWorkIndices_);
+        deferredBoneWorkIndices_.clear();
+    }
 
     // --- Mega bone SSBO: assign ranges and upload all animated instance bones ---
     // Offset 0 is reserved as the identity/no-bones sentinel; animated instances
@@ -1134,6 +1135,7 @@ void M2Renderer::stepRenderDistance() {
 }
 
 void M2Renderer::passUndrawn() {
+    lastTickUndrawn_ = true;
     // The conditions under which render() gets as far as the step.
     if (instances.empty() || !opaquePipeline_) return;
     stepRenderDistance();
@@ -1143,6 +1145,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                         VkCommandBuffer transparentCmd,
                         const std::function<void()>& afterOpaque,
                         const std::function<bool(float)>& beforeTransparentDepth) {
+    lastTickUndrawn_ = false;
     if (instances.empty() || !opaquePipeline_) {
         if (afterOpaque) afterOpaque();
         if (beforeTransparentDepth) beforeTransparentDepth(std::numeric_limits<float>::infinity());
@@ -1229,51 +1232,52 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         viewDistanceAbsolute_ * viewDistanceAbsolute_);
 
     const uint32_t totalInstances = static_cast<uint32_t>(instances.size());
-    struct VisibleChunk {
-        std::vector<VisibleEntry> opaque;
-        std::vector<VisibleEntry> transparent;
-    };
+    assert(cullEntries_.size() == instances.size());
 
-    // Visibility classification is independent per instance and was the
-    // remaining monolithic M2 CPU pass. Split dense scenes across a few pool
-    // workers; the caller handles the final chunk so nested use from the M2
-    // render worker cannot deadlock the shared pool.
+    // Visibility classification is independent per instance. Stream the compact
+    // 48-byte `cullEntries_` array (~0.6 MB vs ~6.5 MB of full M2Instance structs)
+    // and reuse persistent chunk/future buffers across frames (zero heap allocs).
     const uint32_t chunkCount = totalInstances >= 2048
         ? std::min<uint32_t>(4, (totalInstances + 1023) / 1024)
         : 1;
-    std::vector<VisibleChunk> chunks(chunkCount);
+    if (cullChunks_.size() < chunkCount) cullChunks_.resize(chunkCount);
     auto classifyRange = [&](uint32_t chunk, uint32_t begin, uint32_t end) {
-        auto& out = chunks[chunk];
-        out.opaque.reserve((end - begin) / 3);
-        out.transparent.reserve((end - begin) / 12);
+        auto& out = cullChunks_[chunk];
+        out.opaque.clear();
+        out.transparent.clear();
+        if (out.opaque.capacity() < (end - begin) / 6) out.opaque.reserve((end - begin) / 6);
+        if (out.transparent.capacity() < (end - begin) / 24) out.transparent.reserve((end - begin) / 24);
+        const bool cullExterior = exteriorHidden_;
+        const bool checkRegion = visibleRegion_.has_value();
+        const bool noCull = forceNoCull_;
         for (uint32_t i = begin; i < end; ++i) {
-            const auto& instance = instances[i];
-            if (outsideVisibleRegion(instance.position) || exteriorCulled(instance)) continue;
+            const auto& ce = cullEntries_[i];
+            if (checkRegion && outsideVisibleRegion(ce.position)) continue;
+            if (cullExterior && exteriorCulled(instances[i])) continue;
             float distSq;
             float effectiveMaxDistSq;
 
-            // Server objects draw to the view distance instead of following the
-            // ambient doodad distance down; it also feeds the fade curve below,
-            // so a mailbox doesn't fade out at the doodad boundary either.
-            const float instanceMaxDistSq = maxDistSqOf(instance, maxRenderDistanceSq);
+            const float instanceMaxDistSq = (ce.flags & M2CullEntry::kServerVisibility)
+                ? (viewDistanceAbsolute_ * viewDistanceAbsolute_)
+                : (maxRenderDistanceSq * ce.effectiveMaxDistSqFactor);
 
-            if (forceNoCull_) {
-                if (!instance.cachedIsValid) continue;
-                glm::vec3 toCam = instance.position - camPos;
+            if (noCull) {
+                if (!(ce.flags & M2CullEntry::kValid)) continue;
+                glm::vec3 toCam = ce.position - camPos;
                 distSq = glm::dot(toCam, toCam);
                 effectiveMaxDistSq = instanceMaxDistSq;
             } else {
-                if (!instance.cachedIsValid || instance.cachedIsInvisibleTrap || instance.retiring) continue;
-                glm::vec3 toCam = instance.position - camPos;
+                if ((ce.flags & (M2CullEntry::kValid | M2CullEntry::kInvisibleTrap | M2CullEntry::kRetiring))
+                    != M2CullEntry::kValid) continue;
+                glm::vec3 toCam = ce.position - camPos;
                 distSq = glm::dot(toCam, toCam);
                 if (distSq > maxPossibleDistSq) continue;
                 effectiveMaxDistSq = instanceMaxDistSq;
                 if (distSq > effectiveMaxDistSq) continue;
-                float paddedRadius = instance.cachedPaddedRadius;
-                if (paddedRadius > 0.0f && !frustum.intersectsSphere(instance.cachedCullCenter, paddedRadius)) continue;
+                if (ce.paddedRadius > 0.0f && !frustum.intersectsSphere(ce.cullCenter, ce.paddedRadius)) continue;
             }
 
-            if (instance.cachedIsSkyBird && instance.cachedHasAnimation && !instance.cachedDisableAnimation) {
+            if (ce.flags & M2CullEntry::kSkyBirdAnimated) {
                 constexpr float kBirdMaxDistSq =
                     rendering::M2_SKY_BIRD_MAX_RENDER_DISTANCE *
                     rendering::M2_SKY_BIRD_MAX_RENDER_DISTANCE;
@@ -1281,51 +1285,48 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                 if (distSq > effectiveMaxDistSq) continue;
             }
             // A doodad inside a room is drawn with that room.
-            if (instance.wmoRoomInstance != 0 && wmoRoomDrawn_ &&
-                !wmoRoomDrawn_(instance.wmoRoomInstance, instance.wmoRooms)) continue;
+            if (ce.wmoRoomInstance != 0 && wmoRoomDrawn_ &&
+                !wmoRoomDrawn_(ce.wmoRoomInstance, instances[i].wmoRooms)) continue;
 
-            VisibleEntry visible{.index = i, .modelId = instance.modelId, .distSq = distSq,
+            VisibleEntry visible{.index = i, .modelId = ce.modelId, .distSq = distSq,
                                  .effectiveMaxDistSq = effectiveMaxDistSq,
-                                 .groundDetail = instance.cachedIsGroundDetail};
-            float distFadeAlpha = 1.0f;
-            if (usesDoodadSmallCull(instance)) {
+                                 .groundDetail = (ce.flags & M2CullEntry::kGroundDetail) != 0};
+            bool faded = (ce.flags & M2CullEntry::kFadeBelowOne) != 0;
+            if (!faded && (ce.flags & M2CullEntry::kUsesSmallCull)) {
+                const auto& instance = instances[i];
                 const float opaqueDist = doodadOpaqueDistanceOf(instance);
                 const float fadeBand = doodadMaxDistanceOf(instance) - opaqueDist;
-                distFadeAlpha = tbcDoodadDistanceAlpha(distSq, opaqueDist, fadeBand);
+                faded = tbcDoodadDistanceAlpha(distSq, opaqueDist, fadeBand) < 0.999f;
             }
             // A faded instance (sky crossfade or TBC objectFade band) is drawn
             // blended across all its layers so opaque batches smoothly fade out.
             // External-pose companions only carry projected transparent batches.
-            const bool faded = (instance.fade * distFadeAlpha) < 0.999f;
-            if (!faded && !instance.externalPose) out.opaque.push_back(visible);
-            if (faded || (instance.cachedModel &&
-                (instance.cachedModel->hasTransparentBatches || instance.cachedModel->isSpellEffect ||
-                 instance.cachedModel->hasProjectedBatches))) {
+            if (!faded && !(ce.flags & M2CullEntry::kExternalPose)) out.opaque.push_back(visible);
+            if (faded || (ce.flags & M2CullEntry::kHasTransparentOrEffect)) {
                 out.transparent.push_back(visible);
             }
         }
     };
 
-    std::vector<std::future<void>> visibilityFutures;
-    visibilityFutures.reserve(chunkCount > 0 ? chunkCount - 1 : 0);
+    cullFutures_.clear();
+    if (chunkCount > 1 && cullFutures_.capacity() < chunkCount - 1) {
+        cullFutures_.reserve(chunkCount - 1);
+    }
     const uint32_t chunkSize = (totalInstances + chunkCount - 1) / chunkCount;
     for (uint32_t chunk = 0; chunk + 1 < chunkCount; ++chunk) {
         const uint32_t begin = chunk * chunkSize;
         const uint32_t end = std::min(totalInstances, begin + chunkSize);
-        visibilityFutures.push_back(core::ThreadPool::frameWorkers().submit(
+        cullFutures_.push_back(core::ThreadPool::frameWorkers().submit(
             [&, chunk, begin, end]() { classifyRange(chunk, begin, end); }));
     }
     const uint32_t lastChunk = chunkCount - 1;
     classifyRange(lastChunk, lastChunk * chunkSize, totalInstances);
-    for (auto& future : visibilityFutures) future.get();
+    for (auto& future : cullFutures_) future.get();
 
-    for (auto& chunk : chunks) {
-        sortedVisible_.insert(sortedVisible_.end(),
-                              std::make_move_iterator(chunk.opaque.begin()),
-                              std::make_move_iterator(chunk.opaque.end()));
-        transparentVisible_.insert(transparentVisible_.end(),
-                                   std::make_move_iterator(chunk.transparent.begin()),
-                                   std::make_move_iterator(chunk.transparent.end()));
+    for (uint32_t chunk = 0; chunk < chunkCount; ++chunk) {
+        auto& c = cullChunks_[chunk];
+        sortedVisible_.insert(sortedVisible_.end(), c.opaque.begin(), c.opaque.end());
+        transparentVisible_.insert(transparentVisible_.end(), c.transparent.begin(), c.transparent.end());
     }
 
     // The furthest doodad actually drawn, for the diagnostic that sets it
@@ -1499,15 +1500,22 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
     // targetLOD to guarantee all instances in one vkCmdDrawIndexed use the
     // same batch set.  Per-instance data (model matrix, fade, bones) is
     // written to the instance SSBO; the shader reads it via gl_InstanceIndex.
+    const bool isTbcExpansion = game::isActiveExpansion("tbc");
+    static const std::string kDrawDiag = [] {
+        const char* v = std::getenv("WOWEE_M2_BATCH_DIAG");
+        std::string t = v ? v : "";
+        std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        return t;
+    }();
+    static const int kOnlyBatch = [] {
+        const char* v = std::getenv("WOWEE_M2_ONLY_BATCH");
+        return (v && *v) ? std::atoi(v) : -1;
+    }();
     {
-        struct PendingInstance {
-            uint32_t instanceIdx;
-            float fadeAlpha;
-            bool useBones;
-            uint16_t targetLOD;
-        };
-        std::vector<PendingInstance> pending;
-        pending.reserve(128);
+        auto& pending = pendingInstances_;
+        if (pending.capacity() < 128) pending.reserve(128);
 
         size_t visStart = 0;
         while (visStart < sortedVisible_.size()) {
@@ -1604,7 +1612,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             for (const auto& p : pending) {
                 if (instanceDataCount_ >= MAX_INSTANCE_DATA) break;
                 auto& inst = instances[p.instanceIdx];
-                auto& e = instSSBO[instanceDataCount_];
+                M2InstanceGPU e{};
                 e.model = inst.modelMatrix;
                 e.uvOffset = glm::vec2(0.0f);
                 e.uvOffset2 = glm::vec2(0.0f);
@@ -1634,6 +1642,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                             : glm::vec4(0.0f, 0.0f, -1.0f, bc.z);
                     }
                 }
+                instSSBO[instanceDataCount_] = e;
                 instanceDataCount_++;
                 ++writtenInstances;
             }
@@ -1694,14 +1703,6 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                 // readings of the model data in a row said every batch was
                 // present and correct, which it is, so the answer has to come
                 // from the frame rather than from the file.
-                static const std::string kDrawDiag = [] {
-                    const char* v = std::getenv("WOWEE_M2_BATCH_DIAG");
-                    std::string t = v ? v : "";
-                    std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) {
-                        return static_cast<char>(std::tolower(c));
-                    });
-                    return t;
-                }();
                 bool diagThisModel = false;
                 if (!kDrawDiag.empty()) {
                     std::string lowerName = model.name;
@@ -1709,21 +1710,6 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                     diagThisModel = lowerName.find(kDrawDiag) != std::string::npos;
                 }
-                // WOWEE_M2_ONLY_BATCH=<n> draws just that batch of the named
-                // model and hides the rest.
-                //
-                // Everything checkable has now been checked on these trees and
-                // every answer came back correct: the trunk mesh is continuous
-                // from root to tip, its submesh level matches, its texture
-                // loads, its mips preserve coverage, and the draw diagnostic
-                // says every batch reaches the frame. A section still looks
-                // missing. Seeing the trunk by itself is the difference
-                // between the trunk being wrong and the canopy eating it, and
-                // no amount of reading the files can tell those apart.
-                static const int kOnlyBatch = [] {
-                    const char* v = std::getenv("WOWEE_M2_ONLY_BATCH");
-                    return (v && *v) ? std::atoi(v) : -1;
-                }();
                 for (size_t bi = 0; bi < model.batches.size(); bi++) {
                     const auto& batch = model.batches[bi];
                     const char* skipped = nullptr;
@@ -1763,7 +1749,7 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                     glowCard.modelIsBrazierOrFire = model.isBrazierOrFire;
                     glowCard.modelIsSpellEffect = model.isSpellEffect;
                     glowCard.modelIsKoboldFlame = model.isKoboldFlame;
-                    const bool shouldUseGlowSprite = !game::isActiveExpansion("tbc") && m2WantsGlowSprite(glowCard);
+                    const bool shouldUseGlowSprite = !isTbcExpansion && m2WantsGlowSprite(glowCard);
                     if (shouldUseGlowSprite) {
                         // Generate glow sprites for each instance in the group
                         for (size_t j = lodIdx; j < lodEnd; j++) {
@@ -2059,18 +2045,8 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                         currentPipeline = desiredPipeline;
                     }
 
-                    // Update material UBO
-                    if (batch.materialUBOMapped) {
-                        auto* mat = static_cast<M2MaterialUBO*>(batch.materialUBOMapped);
-                        // interiorDarken is a camera-based flag - it darkens ALL M2s (incl.
-                        // outdoor trees) when the camera is inside a WMO.  Disable it; indoor
-                        // M2s already look correct from the darker ambient/lighting.
-                        mat->interiorDarken = 0.0f;
-                        if (forceCutout) {
-                            mat->alphaTest = model.isGroundDetail ? 3 : 1;
-                            if (model.isGroundDetail) mat->unlit = 0;
-                        }
-                    }
+                    // Material UBO fields (interiorDarken, alphaTest, unlit) are initialized
+                    // once at model load in m2_renderer.cpp to avoid per-draw WC writes.
 
                     // Bind material descriptor set (set 1)
                     if (!batch.materialSet) continue;
@@ -2189,7 +2165,6 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         }();
         return skipBlend;
     }();
-    const bool isTbcExpansion = game::isActiveExpansion("tbc");
     const auto& frameProjectedDraws = projectedDraws_[vkCtx_->getCurrentFrame()];
 
     transparentBatchDraws_.clear();
@@ -2469,15 +2444,6 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             !projectedDraw && !skyMode_ && instanceFaded && effectiveBlendMode <= 1 &&
             !m2BatchDisablesDepthTest(skyMode_, batch.materialFlags) &&
             fadeDepthPipeline_ != VK_NULL_HANDLE && fadeAlphaPipeline_ != VK_NULL_HANDLE;
-
-        if (batch.materialUBOMapped) {
-            auto* mat = static_cast<M2MaterialUBO*>(batch.materialUBOMapped);
-            mat->interiorDarken = 0.0f;
-            if (forceCutout) {
-                mat->alphaTest = model.isGroundDetail ? 3 : 1;
-                if (model.isGroundDetail) mat->unlit = 0;
-            }
-        }
 
         if (batch.materialSet != currentMaterialSet) {
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,

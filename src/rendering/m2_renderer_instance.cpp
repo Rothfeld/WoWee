@@ -72,12 +72,14 @@ void M2Renderer::setInstancePosition(uint32_t instanceId, const glm::vec3& posit
     // Incrementally update spatial grid
     refileBounds(spatialGrid, oldBoundsMin, oldBoundsMax,
                  inst.worldBoundsMin, inst.worldBoundsMax, instanceId);
+    syncCullEntry(idxIt->second);
 }
 
 void M2Renderer::setInstanceFade(uint32_t instanceId, float alpha) {
     auto idxIt = instanceIndexById.find(instanceId);
     if (idxIt == instanceIndexById.end()) return;
     instances[idxIt->second].fade = std::clamp(alpha, 0.0f, 1.0f);
+    syncCullEntry(idxIt->second);
 }
 
 void M2Renderer::setInstanceSkyLayerOrder(uint32_t instanceId, int32_t order) {
@@ -93,6 +95,7 @@ void M2Renderer::setInstanceSkyTimeOfDaySync(uint32_t instanceId, bool enabled, 
     inst.skyTimeOfDaySynced = enabled;
     inst.skyTimeOfDayFraction = dayFraction;
     if (enabled) {
+        ensureInIndexList(clockedInstanceIndices_, idxIt->second);
         inst.currentSequenceIndex = 0;
         if (inst.cachedModel && !inst.cachedModel->sequences.empty()) {
             inst.animDuration = static_cast<float>(inst.cachedModel->sequences[0].duration);
@@ -154,6 +157,7 @@ void M2Renderer::addInstanceWmoDoodad(uint32_t instanceId, uint32_t wmoInstanceI
     instance.wmoDoodadPlaced = merged.placed;
     instance.wmoRoomInstance = merged.wmoInstance;
     instance.wmoRooms = std::move(merged.rooms);
+    syncCullEntry(index->second);
 }
 
 void M2Renderer::copyInstanceRoom(uint32_t instanceId, uint32_t sourceInstanceId) {
@@ -164,6 +168,7 @@ void M2Renderer::copyInstanceRoom(uint32_t instanceId, uint32_t sourceInstanceId
     assert(!instance.wmoDoodadPlaced);
     instance.wmoRoomInstance = instances[source->second].wmoRoomInstance;
     instance.wmoRooms = instances[source->second].wmoRooms;
+    syncCullEntry(index->second);
 }
 
 void M2Renderer::setInstanceHighlight(uint32_t instanceId, float amount) {
@@ -530,6 +535,7 @@ void M2Renderer::setInstanceTransform(uint32_t instanceId, const glm::mat4& tran
     // Incrementally update spatial grid (remove old cells, add new cells)
     refileBounds(spatialGrid, oldBoundsMin, oldBoundsMax,
                  inst.worldBoundsMin, inst.worldBoundsMax, instanceId);
+    syncCullEntry(idxIt->second);
     // No spatialIndexDirty_ = true - handled incrementally
 }
 
@@ -542,6 +548,7 @@ void M2Renderer::retireInstance(uint32_t instanceId) {
         return;
     }
     inst.retiring = true;
+    syncCullEntry(idxIt->second);
     inst.ribbonEdges.clear();
     inst.ribbonLiveHeads.clear();
     inst.ribbonEdgeAccumulators.clear();
@@ -595,30 +602,17 @@ void M2Renderer::removeInstance(uint32_t instanceId) {
         uint32_t movedId = instances.back().id;
         instances[idx] = std::move(instances.back());
         instances.pop_back();
+        if (cullEntries_.size() > idx) {
+            cullEntries_[idx] = cullEntries_.back();
+            cullEntries_.pop_back();
+        }
         instanceIndexById[movedId] = idx;
     } else {
         instances.pop_back();
+        if (!cullEntries_.empty()) cullEntries_.pop_back();
     }
 
-    // Rebuild the lightweight auxiliary index vectors (portal, particles, etc.)
-    // These are small vectors of indices that are rebuilt cheaply.
-    animatedInstanceIndices_.clear();
-    particleOnlyInstanceIndices_.clear();
-    particleInstanceIndices_.clear();
-    for (size_t i = 0; i < instances.size(); i++) {
-        auto& ri = instances[i];
-        if (ri.externalPose) {
-            if (ri.cachedModel && (!ri.cachedModel->particleEmitters.empty() ||
-                                   !ri.cachedModel->ribbonEmitters.empty()))
-                particleInstanceIndices_.push_back(i);
-            continue;
-        }
-        if (ri.cachedHasEmitters) particleInstanceIndices_.push_back(i);
-        if (ri.cachedHasAnimation && !ri.cachedDisableAnimation)
-            animatedInstanceIndices_.push_back(i);
-        else if (ri.cachedHasEmitters)
-            particleOnlyInstanceIndices_.push_back(i);
-    }
+    rebuildAuxiliaryIndices();
 }
 
 void M2Renderer::setInstanceIsGameObject(uint32_t instanceId, bool isGameObject) {
@@ -636,6 +630,13 @@ void M2Renderer::setInstanceIsGameObject(uint32_t instanceId, bool isGameObject)
         }
     }
     inst.isGameObject = isGameObject;
+    if (isGameObject) {
+        ensureInIndexList(gameObjectInstanceIndices_, idxIt->second);
+    } else {
+        auto it = std::find(gameObjectInstanceIndices_.begin(), gameObjectInstanceIndices_.end(), idxIt->second);
+        if (it != gameObjectInstanceIndices_.end()) gameObjectInstanceIndices_.erase(it);
+    }
+    syncCullEntry(idxIt->second);
 }
 
 void M2Renderer::setInstanceIsSpellVisual(uint32_t instanceId) {
@@ -651,6 +652,8 @@ void M2Renderer::setInstanceIsSpellVisual(uint32_t instanceId) {
         instanceDedupMap_.erase(dit);
     }
     inst.isSpellVisual = true;
+    ensureInIndexList(clockedInstanceIndices_, idxIt->second);
+    syncCullEntry(idxIt->second);
 }
 
 void M2Renderer::setInstanceSuppressAudioEvents(uint32_t instanceId, bool suppress) {
@@ -778,9 +781,7 @@ void M2Renderer::clear() {
     instanceIndexById.clear();
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
-    animatedInstanceIndices_.clear();
-    particleOnlyInstanceIndices_.clear();
-    particleInstanceIndices_.clear();
+    clearAuxiliaryIndices();
 
     // Clear texture cache so stale textures don't block loads for the next
     // character/map.  Without this, the old session's textures fill the cache
@@ -805,9 +806,7 @@ void M2Renderer::clearInstances() {
     instanceIndexById.clear();
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
-    animatedInstanceIndices_.clear();
-    particleOnlyInstanceIndices_.clear();
-    particleInstanceIndices_.clear();
+    clearAuxiliaryIndices();
 }
 
 void M2Renderer::setCollisionFocus(const glm::vec3& worldPos, float radius) {
@@ -819,15 +818,123 @@ void M2Renderer::resetQueryStats() {
     queryCallCount = 0;
 }
 
+bool M2Renderer::instanceNeedsClock(const M2Instance& inst) {
+    if (inst.externalPose) return false;
+    return inst.cachedHasAnimation || inst.cachedHasEmitters ||
+           inst.skyTimeOfDaySynced || inst.stateEffectAnimation ||
+           inst.playingVariation || inst.isSpellVisual ||
+           (inst.cachedModel && (inst.cachedModel->hasTextureAnimation ||
+                                 inst.cachedModel->hasColorOrAlphaAnim));
+}
+
+void M2Renderer::ensureInIndexList(std::vector<size_t>& list, size_t idx) {
+    if (std::find(list.begin(), list.end(), idx) == list.end()) {
+        list.push_back(idx);
+    }
+}
+
+void M2Renderer::syncCullEntry(size_t idx) {
+    if (idx >= instances.size()) return;
+    if (cullEntries_.size() < instances.size()) {
+        cullEntries_.resize(instances.size());
+    }
+    const auto& inst = instances[idx];
+    auto& e = cullEntries_[idx];
+    e.position = inst.position;
+    e.effectiveMaxDistSqFactor = inst.cachedEffectiveMaxDistSqFactor;
+    e.cullCenter = inst.cachedCullCenter;
+    e.paddedRadius = inst.cachedPaddedRadius;
+    e.modelId = inst.modelId;
+    e.wmoRoomInstance = inst.wmoRoomInstance;
+    uint16_t flags = 0;
+    if (inst.cachedIsValid) flags |= M2CullEntry::kValid;
+    if (inst.cachedIsInvisibleTrap) flags |= M2CullEntry::kInvisibleTrap;
+    if (inst.retiring) flags |= M2CullEntry::kRetiring;
+    if (inst.cachedIsGroundDetail) flags |= M2CullEntry::kGroundDetail;
+    if (inst.cachedIsSkyBird && inst.cachedHasAnimation && !inst.cachedDisableAnimation)
+        flags |= M2CullEntry::kSkyBirdAnimated;
+    if (inst.serverVisibility()) flags |= M2CullEntry::kServerVisibility;
+    if (inst.externalPose) flags |= M2CullEntry::kExternalPose;
+    if (inst.cachedModel && (inst.cachedModel->hasTransparentBatches ||
+                             inst.cachedModel->isSpellEffect ||
+                             inst.cachedModel->hasProjectedBatches))
+        flags |= M2CullEntry::kHasTransparentOrEffect;
+    if (!inst.serverVisibility() && !inst.cachedIsGroundDetail &&
+        !inst.cachedIsLightBeam && !inst.cachedIsTransportDoodad)
+        flags |= M2CullEntry::kUsesSmallCull;
+    if (inst.fade < 0.999f) flags |= M2CullEntry::kFadeBelowOne;
+    if (!inst.isGameObject && !inst.isSpellVisual && !inst.externalPose &&
+        inst.wmoRoomInstance == 0 && !inst.onExteriorRoofAboveInterior)
+        flags |= M2CullEntry::kExteriorCullable;
+    e.flags = flags;
+}
+
+void M2Renderer::registerInstanceIndices(size_t idx) {
+    if (idx >= instances.size()) return;
+    const auto& inst = instances[idx];
+    if (inst.externalPose) {
+        if (inst.cachedModel && (!inst.cachedModel->particleEmitters.empty() ||
+                                 !inst.cachedModel->ribbonEmitters.empty())) {
+            particleInstanceIndices_.push_back(idx);
+        }
+        if (inst.cachedModel && !inst.cachedModel->ribbonEmitters.empty()) {
+            ribbonInstanceIndices_.push_back(idx);
+        }
+    } else {
+        if (inst.cachedHasEmitters) {
+            particleInstanceIndices_.push_back(idx);
+        }
+        if (inst.cachedModel && !inst.cachedModel->ribbonEmitters.empty()) {
+            ribbonInstanceIndices_.push_back(idx);
+        }
+        if (inst.cachedHasAnimation && !inst.cachedDisableAnimation) {
+            animatedInstanceIndices_.push_back(idx);
+        } else if (inst.cachedHasEmitters) {
+            particleOnlyInstanceIndices_.push_back(idx);
+        }
+        if (inst.isGameObject) {
+            gameObjectInstanceIndices_.push_back(idx);
+        }
+        if (instanceNeedsClock(inst)) {
+            clockedInstanceIndices_.push_back(idx);
+        }
+    }
+    syncCullEntry(idx);
+}
+
+void M2Renderer::clearAuxiliaryIndices() {
+    animatedInstanceIndices_.clear();
+    particleOnlyInstanceIndices_.clear();
+    particleInstanceIndices_.clear();
+    ribbonInstanceIndices_.clear();
+    gameObjectInstanceIndices_.clear();
+    clockedInstanceIndices_.clear();
+    deferredBoneWorkIndices_.clear();
+    cullEntries_.clear();
+}
+
+void M2Renderer::rebuildAuxiliaryIndices() {
+    animatedInstanceIndices_.clear();
+    particleOnlyInstanceIndices_.clear();
+    particleInstanceIndices_.clear();
+    ribbonInstanceIndices_.clear();
+    gameObjectInstanceIndices_.clear();
+    clockedInstanceIndices_.clear();
+    deferredBoneWorkIndices_.clear();
+    cullEntries_.resize(instances.size());
+    for (size_t i = 0; i < instances.size(); i++) {
+        registerInstanceIndices(i);
+    }
+}
+
 void M2Renderer::rebuildSpatialIndex() {
     spatialGrid.clear();
     instanceIndexById.clear();
     boneSeedInstanceByModel_.clear();
     instanceDedupMap_.clear();
     instanceIndexById.reserve(instances.size());
-    animatedInstanceIndices_.clear();
-    particleOnlyInstanceIndices_.clear();
-    particleInstanceIndices_.clear();
+    clearAuxiliaryIndices();
+    cullEntries_.resize(instances.size());
 
     for (size_t i = 0; i < instances.size(); i++) {
         auto& inst = instances[i];
@@ -846,21 +953,7 @@ void M2Renderer::rebuildSpatialIndex() {
             instanceDedupMap_[dk] = inst.id;
         }
 
-        if (inst.externalPose) {
-            if (inst.cachedModel && (!inst.cachedModel->particleEmitters.empty() ||
-                                     !inst.cachedModel->ribbonEmitters.empty()))
-                particleInstanceIndices_.push_back(i);
-        } else {
-            if (inst.cachedHasEmitters) {
-                particleInstanceIndices_.push_back(i);
-            }
-            if (inst.cachedHasAnimation && !inst.cachedDisableAnimation) {
-                animatedInstanceIndices_.push_back(i);
-            } else if (inst.cachedHasEmitters) {
-                particleOnlyInstanceIndices_.push_back(i);
-            }
-        }
-
+        registerInstanceIndices(i);
         insertBounds(spatialGrid, inst.worldBoundsMin, inst.worldBoundsMax, inst.id);
     }
     spatialIndexDirty_ = false;
