@@ -272,6 +272,22 @@ public:
 
     [[nodiscard]] bool isSwapchainDirty() const { return swapchainDirty; }
     void markSwapchainDirty() { swapchainDirty = true; }
+    [[nodiscard]] bool isPresentSkipped() const { return skipPresent_; }
+
+    /// Request at least MAX_FRAMES_IN_FLIGHT + 1 swapchain images (clamped to
+    /// maxImageCount when bounded) so acquiring the next frame never starves
+    /// while earlier frame slots are still in flight.
+    static constexpr uint32_t desiredSwapchainImageCount(
+        uint32_t minImageCount,
+        uint32_t maxImageCount,
+        uint32_t maxFramesInFlight = MAX_FRAMES_IN_FLIGHT) {
+        const uint32_t target = maxFramesInFlight + 1;
+        uint32_t desired = minImageCount > target ? minImageCount : target;
+        if (maxImageCount > 0 && desired > maxImageCount) {
+            desired = maxImageCount;
+        }
+        return desired;
+    }
 
     // VSync (present mode)
     [[nodiscard]] bool isVsyncEnabled() const { return vsync_; }
@@ -472,6 +488,10 @@ private:
     // presentThroughShm_ says whether frames take that path.
     std::unique_ptr<X11ShmPresenter> x11Window_;
     bool presentThroughShm_ = false;
+    /// WOWEE_NO_PRESENT=1: skip window presentation and release swapchain images
+    /// via VK_EXT_swapchain_maintenance1 (keeping off-screen readbacks intact).
+    bool skipPresentRequested_ = false;
+    bool skipPresent_ = false;
     /// WOWEE_PRESENT_CHECK: compare the window with the frame presented.
     bool presentCheck_ = false;
     uint64_t presentCheckCounter_ = 0;
@@ -489,6 +509,7 @@ private:
     void destroyPresentReadback();
     void recordPresentReadback(VkCommandBuffer cmd, uint32_t imageIndex);
     bool waitForSubmittedFrame(uint64_t timelineValue, VkFence fence);
+    void releaseSwapchainImage(uint32_t imageIndex);
     void presentThroughSharedMemory(uint32_t imageIndex);
     void checkPresentedFrame();
     /// The vsync state the present-mode line last reported, so a rebuild

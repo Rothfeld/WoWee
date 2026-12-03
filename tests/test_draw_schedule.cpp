@@ -147,3 +147,16 @@ TEST_CASE("a sample that changes between two drawn ticks is the whole of the dif
     }
     CHECK(b - a < 0.01f);
 }
+
+TEST_CASE("a lockstep host with render=False every tick stays undrawn until asked", "[draw-schedule]") {
+    DrawSchedule schedule;
+    for (int step = 0; step < 6; ++step) {
+        schedule.request(false);
+        CHECK_FALSE(schedule.beginTick(true));
+    }
+    CHECK(schedule.ticks() == 6);
+    CHECK(schedule.drawnTicks() == 0);
+    schedule.request(true);
+    CHECK(schedule.beginTick(true));
+    CHECK(schedule.drawnTicks() == 1);
+}

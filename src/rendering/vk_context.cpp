@@ -725,10 +725,10 @@ bool VkContext::createLogicalDevice() {
                                 instanceApiVersion_ >= VK_API_VERSION_1_3;
     const bool amdCoherentAvailable = vkbPhysicalDevice_.enable_extension_if_present(
         VK_AMD_DEVICE_COHERENT_MEMORY_EXTENSION_NAME);
-    // Only for a window that will be presented through shared memory: giving
-    // an acquired image back without presenting it.
+    // Needed for MIT-SHM present and WOWEE_NO_PRESENT=1: giving an acquired
+    // swapchain image back without calling vkQueuePresentKHR.
     bool swapchainMaintenanceAvailable = false;
-    if (x11Window_ && surfaceMaintenanceEnabled_) {
+    if ((x11Window_ || skipPresentRequested_) && surfaceMaintenanceEnabled_) {
         VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT supported{};
         supported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT;
         VkPhysicalDeviceFeatures2 probe{};
@@ -1303,6 +1303,15 @@ static bool requestIdentityTransform(vkb::SwapchainBuilder& builder,
     return true;
 }
 
+static uint32_t chooseSwapchainImageCount(VkPhysicalDevice physicalDevice,
+                                          VkSurfaceKHR surface) {
+    VkSurfaceCapabilitiesKHR caps{};
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &caps) != VK_SUCCESS) {
+        return MAX_FRAMES_IN_FLIGHT + 1;
+    }
+    return VkContext::desiredSwapchainImageCount(caps.minImageCount, caps.maxImageCount);
+}
+
 bool VkContext::createSwapchain(int width, int height) {
     vkb::SwapchainBuilder swapchainBuilder{physicalDevice, device, surface};
 
@@ -1310,7 +1319,7 @@ bool VkContext::createSwapchain(int width, int height) {
         .set_desired_format({.format = VK_FORMAT_B8G8R8A8_UNORM, .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
         .set_desired_extent(static_cast<uint32_t>(width), static_cast<uint32_t>(height))
         .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-        .set_desired_min_image_count(2)
+        .set_desired_min_image_count(chooseSwapchainImageCount(physicalDevice, surface))
         .set_old_swapchain(swapchain);
 
     presentsOffNativeTransform_ = requestIdentityTransform(builder, physicalDevice, surface);
@@ -2908,7 +2917,7 @@ bool VkContext::recreateSwapchain(int width, int height) {
         .set_desired_format({.format = VK_FORMAT_B8G8R8A8_UNORM, .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR})
         .set_desired_extent(static_cast<uint32_t>(width), static_cast<uint32_t>(height))
         .set_image_usage_flags(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-        .set_desired_min_image_count(2)
+        .set_desired_min_image_count(chooseSwapchainImageCount(physicalDevice, surface))
         .set_old_swapchain(oldSwapchain);
 
     presentsOffNativeTransform_ = requestIdentityTransform(builder, physicalDevice, surface);
@@ -3153,7 +3162,15 @@ int envSwitch(const char* name) {
 
 bool VkContext::probeSharedMemoryPresent(SDL_Window* window) {
     const int wanted = envSwitch("WOWEE_X11_SHM_PRESENT");
+    skipPresentRequested_ = envSwitch("WOWEE_NO_PRESENT") == 1;
     presentCheck_ = envSwitch("WOWEE_PRESENT_CHECK") == 1;
+    if (skipPresentRequested_) {
+        if (presentCheck_) {
+            LOG_ERROR("WOWEE_NO_PRESENT=1 cannot be combined with WOWEE_PRESENT_CHECK=1");
+            return false;
+        }
+        return true;
+    }
     std::string reason;
     x11Window_ = X11ShmPresenter::create(window, reason);
     if (!x11Window_) {
@@ -3174,6 +3191,18 @@ bool VkContext::probeSharedMemoryPresent(SDL_Window* window) {
 }
 
 bool VkContext::finishSharedMemoryPresentChoice() {
+    if (skipPresentRequested_) {
+        if (releaseSwapchainImages_ == nullptr) {
+            LOG_ERROR("Skipping present was required (WOWEE_NO_PRESENT=1) and is not available: "
+                      "the device has no VK_EXT_swapchain_maintenance1");
+            return false;
+        }
+        skipPresent_ = true;
+        LOG_WARNING("Presenting skipped (WOWEE_NO_PRESENT=1): frames render off-screen and "
+                    "release swapchain images via VK_EXT_swapchain_maintenance1 without "
+                    "copying to the X11 window.");
+        return true;
+    }
     if (!x11Window_) return true;
     const int wanted = envSwitch("WOWEE_X11_SHM_PRESENT");
     if (wanted == 0) {
@@ -3307,14 +3336,8 @@ bool VkContext::waitForSubmittedFrame(uint64_t timelineValue, VkFence fence) {
     return true;
 }
 
-void VkContext::presentThroughSharedMemory(uint32_t imageIndex) {
-    const auto copyStart = std::chrono::steady_clock::now();
-    const size_t bytes = static_cast<size_t>(swapchainExtent.width) * swapchainExtent.height * 4;
-    vmaInvalidateAllocation(allocator, presentReadbackAlloc_, 0, VK_WHOLE_SIZE);
-    std::memcpy(x11Window_->pixels(), presentReadbackMapped_, bytes);
-    const auto putStart = std::chrono::steady_clock::now();
-    x11Window_->put();
-
+void VkContext::releaseSwapchainImage(uint32_t imageIndex) {
+    if (swapchain == VK_NULL_HANDLE || releaseSwapchainImages_ == nullptr) return;
     VkReleaseSwapchainImagesInfoEXT release{};
     release.sType = VK_STRUCTURE_TYPE_RELEASE_SWAPCHAIN_IMAGES_INFO_EXT;
     release.swapchain = swapchain;
@@ -3325,6 +3348,17 @@ void VkContext::presentThroughSharedMemory(uint32_t imageIndex) {
         LOG_ERROR("vkReleaseSwapchainImagesEXT failed: ", static_cast<int>(released));
         swapchainDirty = true;
     }
+}
+
+void VkContext::presentThroughSharedMemory(uint32_t imageIndex) {
+    const auto copyStart = std::chrono::steady_clock::now();
+    const size_t bytes = static_cast<size_t>(swapchainExtent.width) * swapchainExtent.height * 4;
+    vmaInvalidateAllocation(allocator, presentReadbackAlloc_, 0, VK_WHOLE_SIZE);
+    std::memcpy(x11Window_->pixels(), presentReadbackMapped_, bytes);
+    const auto putStart = std::chrono::steady_clock::now();
+    x11Window_->put();
+
+    releaseSwapchainImage(imageIndex);
     const auto end = std::chrono::steady_clock::now();
     lastPresentCopyMs_ = std::chrono::duration<float, std::milli>(putStart - copyStart).count();
     lastPresentPutMs_ = std::chrono::duration<float, std::milli>(end - putStart).count();
@@ -3479,7 +3513,7 @@ void VkContext::endFrame(VkCommandBuffer cmd, uint32_t imageIndex) {
 
     // See "Presenting through shared memory" above.
     const bool checkThisFrame = presentCheck_ && x11Window_ && (presentCheckCounter_++ % 30) == 29;
-    if ((presentThroughShm_ || checkThisFrame) && presentReadback_ != VK_NULL_HANDLE) {
+    if (((presentThroughShm_ && !skipPresent_) || checkThisFrame) && presentReadback_ != VK_NULL_HANDLE) {
         recordPresentReadback(cmd, imageIndex);
     }
 
@@ -3505,7 +3539,7 @@ void VkContext::endFrame(VkCommandBuffer cmd, uint32_t imageIndex) {
     // nothing would consume it, and a binary semaphore signalled twice is
     // invalid, so it is left out.
     std::vector<VkSemaphore> signalSemaphores;
-    if (!presentThroughShm_) signalSemaphores.push_back(renderSem);
+    if (!presentThroughShm_ && !skipPresent_) signalSemaphores.push_back(renderSem);
     for (const ExtraPresent& extra : extras) {
         waitSemaphores.push_back(extra.acquired);
         waitStages.push_back(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
@@ -3603,7 +3637,14 @@ void VkContext::endFrame(VkCommandBuffer cmd, uint32_t imageIndex) {
         return;
     }
 
-    if (presentThroughShm_) {
+    if (skipPresent_) {
+        const bool finished = waitForSubmittedFrame(frame.timelineValue, frame.inFlightFence);
+        lastPresentGpuWaitMs_ = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - presentStart).count();
+        if (finished) {
+            releaseSwapchainImage(imageIndex);
+        }
+    } else if (presentThroughShm_) {
         const bool finished = waitForSubmittedFrame(frame.timelineValue, frame.inFlightFence);
         lastPresentGpuWaitMs_ = std::chrono::duration<float, std::milli>(
             std::chrono::steady_clock::now() - presentStart).count();
