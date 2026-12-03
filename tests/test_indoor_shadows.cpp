@@ -96,6 +96,32 @@ TEST_CASE("Renderer::shouldSampleShadowMap disables sampling when shadow pass is
         true, false, false, true, VK_IMAGE_LAYOUT_UNDEFINED));
 }
 
+TEST_CASE("Renderer::shouldRunReflectionPass skips empty 1x pass when MSAA is active or no drawers exist",
+          "[indoor_shadows][shadows][reflection]") {
+    using wowee::rendering::Renderer;
+
+    // 1x MSAA with reflection pass, water surfaces, and at least one scene drawer.
+    CHECK(Renderer::shouldRunReflectionPass(
+        VK_SAMPLE_COUNT_1_BIT, /*hasReflectionPass=*/true, /*hasWaterSurfaces=*/true, /*hasSceneDrawers=*/true));
+
+    // Any MSAA > 1x cannot draw scene pipelines into the 1x reflection pass;
+    // recording an empty reflection render pass must be skipped.
+    CHECK_FALSE(Renderer::shouldRunReflectionPass(
+        VK_SAMPLE_COUNT_2_BIT, true, true, true));
+    CHECK_FALSE(Renderer::shouldRunReflectionPass(
+        VK_SAMPLE_COUNT_4_BIT, true, true, true));
+    CHECK_FALSE(Renderer::shouldRunReflectionPass(
+        VK_SAMPLE_COUNT_8_BIT, true, true, true));
+
+    // Missing reflection pass, water surfaces, or scene drawers also skips.
+    CHECK_FALSE(Renderer::shouldRunReflectionPass(
+        VK_SAMPLE_COUNT_1_BIT, /*hasReflectionPass=*/false, true, true));
+    CHECK_FALSE(Renderer::shouldRunReflectionPass(
+        VK_SAMPLE_COUNT_1_BIT, true, /*hasWaterSurfaces=*/false, true));
+    CHECK_FALSE(Renderer::shouldRunReflectionPass(
+        VK_SAMPLE_COUNT_1_BIT, true, true, /*hasSceneDrawers=*/false));
+}
+
 TEST_CASE("Interior WMO groups skip shadow sampling", "[indoor_shadows]") {
     // Even when shadows are globally on and the shadow map says 0.2 (dark shadow),
     // interior groups should get 1.0 (no shadow)

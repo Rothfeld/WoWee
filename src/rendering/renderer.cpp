@@ -1,5 +1,6 @@
 #include "rendering/view_sync.hpp"
 #include "rendering/renderer.hpp"
+#include "core/agent_link.hpp"
 #include "rendering/sun_occlusion_ease.hpp"
 #include "core/frame_stage_times.hpp"
 #include "rendering/sun_direction.hpp"
@@ -1391,6 +1392,7 @@ void Renderer::applyMsaaChange() {
     if (grassRenderer_) grassRenderer_->recreatePipelines();
     if (waterRenderer) {
         waterRenderer->recreatePipelines();
+        reflectionPassDirty_ = true;
         // Under MSAA the water draws single-sampled in its own pass, after the
         // scene has resolved - it is a large alpha-blended surface whose edges
         // MSAA does nothing for, and drawing it there also keeps it out of its
@@ -1548,6 +1550,7 @@ void Renderer::beginFrame() {
         // Rebuild water resources that reference swapchain extent/views
         if (waterRenderer) {
             waterRenderer->recreatePipelines();
+        reflectionPassDirty_ = true;
             waterRenderer->destroyWater1xResources();
             setupWater1xPass();
         }
@@ -5539,14 +5542,31 @@ void Renderer::renderReflectionPass() {
     if (!waterRenderer || !camera || !waterRenderer->hasReflectionPass() || !waterRenderer->hasSurfaces()) return;
     if (currentCmd == VK_NULL_HANDLE || !reflPerFrameUBOMapped) return;
 
+    // Reflection pass uses 1x MSAA. Scene pipelines must be render-pass-compatible,
+    // which requires matching sample counts. Only record the reflection pass when
+    // MSAA is off and at least one scene drawer is active: recording an empty 1x
+    // render pass (0 draws) directly after a multisampled off-screen pass such as
+    // CharacterPreview when the shadow pass is skipped hangs the Vulkan graphics
+    // queue on Blackwell drivers. Zeroing reflViewProj ensures water.frag.glsl
+    // skips sampling ReflectionColor (reflClip.w == 0 <= 0.1).
+    const bool hasSceneDrawers = (skySystem != nullptr) ||
+                                 (terrainRenderer != nullptr && terrainEnabled) ||
+                                 (wmoRenderer != nullptr);
+    if (!shouldRunReflectionPass(vkCtx->getMsaaSamples(),
+                                 waterRenderer->hasReflectionPass(),
+                                 waterRenderer->hasSurfaces(),
+                                 hasSceneDrawers)) {
+        if (reflectionPassDirty_) {
+            waterRenderer->updateReflectionUBO(glm::mat4(0.0f));
+            reflectionPassDirty_ = false;
+        }
+        return;
+    }
+
     // Select the current frame's pre-bound reflection descriptor set
     // (each frame's set was bound to its own shadow depth view at init).
     uint32_t frame = vkCtx->getCurrentFrame();
     VkDescriptorSet reflDescSet = reflPerFrameDescSet[frame];
-
-    // Reflection pass uses 1x MSAA. Scene pipelines must be render-pass-compatible,
-    // which requires matching sample counts. Only render scene into reflection when MSAA is off.
-    bool canRenderScene = (vkCtx->getMsaaSamples() == VK_SAMPLE_COUNT_1_BIT);
 
     // Find dominant water height near camera
     const glm::vec3 camPos = camera->getPosition();
@@ -5565,6 +5585,7 @@ void Renderer::renderReflectionPass() {
 
     // Update water renderer's reflection UBO with the reflected viewProj
     waterRenderer->updateReflectionUBO(reflProj * reflView);
+    reflectionPassDirty_ = true;
 
     // Fill the reflection per-frame UBO (same as normal but with reflected matrices)
     GPUPerFrameData reflData = currentFrameData;
@@ -5579,41 +5600,39 @@ void Renderer::renderReflectionPass() {
     reflData.rtParams = glm::vec4(0.0f);
     std::memcpy(reflPerFrameUBOMapped, &reflData, sizeof(GPUPerFrameData));
 
-    // Begin reflection render pass (clears to black; scene rendered if pipeline-compatible)
+    // Begin reflection render pass and draw 1x scene into reflection texture
     if (!waterRenderer->beginReflectionPass(currentCmd)) return;
 
-    if (canRenderScene) {
-        // Render scene into reflection texture (sky + terrain + WMO only for perf)
-        if (skySystem) {
-            rendering::SkyParams skyParams;
-            auto* reflSkybox = skySystem->getSkybox();
-            skyParams.timeOfDay = lightingManager
-                ? lightingManager->getVisualTimeOfDayHours()
-                : (reflSkybox ? reflSkybox->getTimeOfDay() : 12.0f);
-            if (lightingManager) {
-                const auto& lp = lightingManager->getLightingParams();
-                skyParams.directionalDir = lp.directionalDir;
-                skyParams.sunColor = lp.specularColor;
-                skyParams.skyTopColor = lp.skyTopColor;
-                skyParams.skyMiddleColor = lp.skyMiddleColor;
-                skyParams.skyBand1Color = lp.skyBand1Color;
-                skyParams.skyBand2Color = lp.skyBand2Color;
-                skyParams.cloudDensity = lp.cloudDensity;
-                skyParams.fogDensity = lp.fogDensity;
-                skyParams.horizonGlow = lp.horizonGlow;
-            }
-            // weatherIntensity left at default 0 for reflection pass (no game handler in scope)
-            // A flare is an artefact of the lens, so it belongs to the camera
-            // and not to what the water is showing it.
-            skyParams.sunOcclusion = 1.0f;
-            skySystem->render(currentCmd, reflDescSet, *camera, skyParams);
+    // Render scene into reflection texture (sky + terrain + WMO only for perf)
+    if (skySystem) {
+        rendering::SkyParams skyParams;
+        auto* reflSkybox = skySystem->getSkybox();
+        skyParams.timeOfDay = lightingManager
+            ? lightingManager->getVisualTimeOfDayHours()
+            : (reflSkybox ? reflSkybox->getTimeOfDay() : 12.0f);
+        if (lightingManager) {
+            const auto& lp = lightingManager->getLightingParams();
+            skyParams.directionalDir = lp.directionalDir;
+            skyParams.sunColor = lp.specularColor;
+            skyParams.skyTopColor = lp.skyTopColor;
+            skyParams.skyMiddleColor = lp.skyMiddleColor;
+            skyParams.skyBand1Color = lp.skyBand1Color;
+            skyParams.skyBand2Color = lp.skyBand2Color;
+            skyParams.cloudDensity = lp.cloudDensity;
+            skyParams.fogDensity = lp.fogDensity;
+            skyParams.horizonGlow = lp.horizonGlow;
         }
-        if (terrainRenderer && terrainEnabled) {
-            terrainRenderer->render(currentCmd, reflDescSet, *camera);
-        }
-        if (wmoRenderer) {
-            wmoRenderer->render(currentCmd, reflDescSet, *camera, nullptr, /*mirroredView=*/true);
-        }
+        // weatherIntensity left at default 0 for reflection pass (no game handler in scope)
+        // A flare is an artefact of the lens, so it belongs to the camera
+        // and not to what the water is showing it.
+        skyParams.sunOcclusion = 1.0f;
+        skySystem->render(currentCmd, reflDescSet, *camera, skyParams);
+    }
+    if (terrainRenderer && terrainEnabled) {
+        terrainRenderer->render(currentCmd, reflDescSet, *camera);
+    }
+    if (wmoRenderer) {
+        wmoRenderer->render(currentCmd, reflDescSet, *camera, nullptr, /*mirroredView=*/true);
     }
 
     waterRenderer->endReflectionPass(currentCmd);

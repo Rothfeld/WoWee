@@ -20,7 +20,6 @@
 #include "rendering/sky_system.hpp"
 #include "rendering/unit_shadow.hpp"
 #include "core/screen_recorder.hpp"
-#include "core/agent_link.hpp"
 #include "pipeline/custom_zone_discovery.hpp"
 
 #include "pipeline/grass_biomes.hpp"
@@ -30,7 +29,7 @@
 #include "ui/graphics_defaults.hpp"
 
 namespace wowee {
-namespace core { class Window; }
+namespace core { class Window; class AgentLink; }
 namespace rendering { class VkContext; }
 namespace game { class World; class ZoneManager; class GameHandler; }
 namespace audio { class AudioCoordinator; }
@@ -461,6 +460,7 @@ private:
     glm::mat4 lightSpaceMatrix = glm::mat4(1.0f);
     glm::vec3 shadowCenter = glm::vec3(0.0f);
     bool shadowCenterInitialized = false;
+    bool reflectionPassDirty_ = true;
     bool shadowsEnabled = true;
     float shadowDistance_ = 300.0f;  // Shadow frustum half-extent (default: 300 units)
     float viewDistance_ = 1200.0f;
@@ -494,6 +494,22 @@ public:
         return shadowsOn && !skipShadowPass && !passAblated &&
                hasLightSpaceMatrix &&
                shadowLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+
+    /// Whether the 1x planar water reflection pre-pass should record this frame.
+    /// Scene pipelines are only render-pass-compatible with the 1x reflection
+    /// pass when MSAA is off; opening an empty 1x reflection render pass with
+    /// zero draws after a multisampled off-screen pass (such as CharacterPreview)
+    /// when the shadow pass is skipped causes a GPU queue hang on Blackwell.
+    [[nodiscard]] static constexpr bool shouldRunReflectionPass(
+            VkSampleCountFlagBits msaaSamples,
+            bool hasReflectionPass,
+            bool hasWaterSurfaces,
+            bool hasSceneDrawers) noexcept {
+        return msaaSamples == VK_SAMPLE_COUNT_1_BIT &&
+               hasReflectionPass &&
+               hasWaterSurfaces &&
+               hasSceneDrawers;
     }
     void setShadowDistance(float dist) { shadowDistance_ = glm::clamp(dist, 40.0f, 500.0f); }
     float getShadowDistance() const { return shadowDistance_; }
