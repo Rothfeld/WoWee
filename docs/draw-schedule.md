@@ -135,8 +135,7 @@ Unit tests: `tests/test_draw_schedule.cpp`.
 Measured at 640x360 and left running every tick because leaving it out would
 change later drawn frames or gain nothing:
 
-- doodad bone matrices (`M2Renderer::update`): 0.004 ms a tick in Northshire
-  (5 instances in view), 0.06 ms in Shattrath (40);
+- animated GameObject bone matrices (`M2Renderer::update`; decorative doodad bone matrices are deferred on undrawn ticks and caught up in `M2Renderer::prepareRender()` before the next drawn frame);
 - particles, ribbons, weather, water wakes, footprints: their state depends
   on the step pattern (emission per step, random numbers);
 - `WidgetRenderer::draw`'s draw lists (0.2 ms): built together with the

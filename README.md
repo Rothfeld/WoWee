@@ -27,6 +27,7 @@ macOS, Windows and Android.
 [Hear the soundtrack](https://kelsidavis.bandcamp.com/album/wowee-soundtrack)
 
 TBC rendering notes: [meeting stone effects and validation](docs/meeting-stone-effects.md).
+Performance, settings, and multi-client scaling: [performance guide](docs/performance.md).
 Interface textures honor `SetDesaturated` using a separate grayscale texture
 variant; atlas UVs and alpha stay unchanged. `GameTooltip:SetText("")` hides
 the tooltip, while `AddLine("")` remains a valid spacer.

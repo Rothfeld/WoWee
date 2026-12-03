@@ -1,5 +1,7 @@
 # Performance Baseline - WoWee
 
+> For current measured bottlenecks, settings ranking, max-gamespeed configurations, and `1..16` multi-client scaling, see [performance.md](performance.md).
+>
 > Phase 0.3 deliverable. Measurements taken before any optimization work.
 > Re-run after each phase to quantify improvement.
 >
