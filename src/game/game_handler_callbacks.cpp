@@ -2107,6 +2107,14 @@ void GameHandler::onInterfaceReady(uint32_t liveZoneId) {
         addonEventCallback_("MEETINGSTONE_CHANGED", {});
         addonEventCallback_("LFG_UPDATE", {});
     }
+    // resolveUnitGuid suppresses "pet" while FrameXML loads so PetActionBarFrame
+    // stays hidden until ShapeshiftBarFrame exists; PetFrame_OnLoad therefore
+    // sees UnitIsVisible("pet") == false and hides PetFrame. Announce an
+    // already-present pet now so PetFrame and PetCastingBarFrame update.
+    if (petGuid_ != 0 && addonEventCallback_) {
+        addonEventCallback_("UNIT_PET", {"player"});
+        addonEventCallback_("PET_UI_UPDATE", {});
+    }
 }
 
 void GameHandler::onAwayFlags(bool afk, bool dnd, bool announce) {

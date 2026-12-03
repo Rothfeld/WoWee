@@ -10527,3 +10527,85 @@ TEST_CASE("Sweep 3: TBC 2.4.3 FrameXML and all 16 Blizzard_* AddOns load, event,
     CHECK(errors.empty());
     CHECK(layoutAnomalies.empty());
 }
+
+TEST_CASE_METHOD(Integration, "Active pet announces UNIT_PET and PET_UI_UPDATE after interface load", "[pet][petframe]") {
+    using namespace wowee::game;
+    replay::Session session("tbc");
+    auto& handler = session.handler();
+    lua.setGameHandler(&handler);
+
+    constexpr uint64_t playerGuid = 0x55ull;
+    constexpr uint64_t petGuid = 0xf140001e6000009cull;
+    auto player = std::make_shared<Player>(playerGuid);
+    player->setName("Guur");
+    handler.getEntityManager().addEntity(playerGuid, player);
+
+    auto pet = std::make_shared<Unit>(petGuid);
+    pet->setName("Goburi");
+    pet->setHealth(1200);
+    pet->setMaxHealth(1200);
+    pet->setPowerType(0);
+    pet->setPower(800);
+    pet->setMaxPower(800);
+    handler.getEntityManager().addEntity(petGuid, pet);
+    handler.petGuidRef() = petGuid;
+
+    std::vector<std::pair<std::string, std::vector<std::string>>> events;
+    handler.setAddonEventCallback([&](const std::string& ev, const std::vector<std::string>& args) {
+        events.emplace_back(ev, args);
+        lua.fireEvent(ev, args);
+    });
+
+    // Simulate FrameXML load while pet entity and SMSG_PET_SPELLS already arrived:
+    // isInterfaceLoading() suppresses "pet", so PetFrame_OnLoad hides PetFrame.
+    handler.setInterfaceLoading(true);
+    run(R"lua(
+        TestPetFrame = CreateFrame("Button", "TestPetFrame", UIParent)
+        TestPetFrame.events = {}
+        local function updatePetFrame()
+            if UnitIsVisible("pet") then
+                TestPetFrame:Show()
+            else
+                TestPetFrame:Hide()
+            end
+        end
+        TestPetFrame:RegisterEvent("UNIT_PET")
+        TestPetFrame:RegisterEvent("PET_UI_UPDATE")
+        TestPetFrame:SetScript("OnEvent", function(self, event, arg1)
+            table.insert(self.events, event .. ":" .. tostring(arg1 or ""))
+            if (event == "UNIT_PET" and arg1 == "player") or event == "PET_UI_UPDATE" then
+                updatePetFrame()
+            end
+        end)
+        assert(not UnitIsVisible("pet"))
+        updatePetFrame()
+        assert(not TestPetFrame:IsShown())
+    )lua");
+    handler.setInterfaceLoading(false);
+
+    // onInterfaceReady re-announces the active pet once interface loading ends.
+    handler.onInterfaceReady(0u);
+    run(R"lua(
+        assert(UnitIsVisible("pet"))
+        assert(TestPetFrame:IsShown())
+        assert(UnitName("pet") == "Goburi")
+        assert(UnitHealth("pet") == 1200)
+        assert(UnitManaMax("pet") == 800)
+        assert(#TestPetFrame.events == 2)
+        assert(TestPetFrame.events[1] == "UNIT_PET:player")
+        assert(TestPetFrame.events[2] == "PET_UI_UPDATE:")
+    )lua");
+
+    // No pet -> onInterfaceReady must not emit spurious pet events.
+    events.clear();
+    handler.petGuidRef() = 0;
+    handler.onInterfaceReady(0u);
+    bool sawPetEvent = false;
+    for (const auto& [ev, _] : events) {
+        if (ev == "UNIT_PET" || ev == "PET_UI_UPDATE") sawPetEvent = true;
+    }
+    CHECK_FALSE(sawPetEvent);
+
+    handler.setAddonEventCallback(nullptr);
+    lua.setGameHandler(nullptr);
+}
