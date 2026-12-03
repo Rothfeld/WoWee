@@ -196,11 +196,6 @@ size_t scatterChunkGroundClutter(const MapChunk& chunk,
 
         const uint32_t cellSeed = mixGroundClutterSeed((chunkKey | static_cast<uint32_t>(cell)) ^ 0xA511E9B3u);
         const float quadProb = std::clamp(effectiveDensity / 256.0f, 0.0f, 1.0f);
-        const uint32_t quadRoll = mixGroundClutterSeed(cellSeed ^ 0x7F4A7C15u);
-        if (effectiveDensity < 256.0f &&
-            static_cast<float>(quadRoll >> 8) / 16777216.0f >= quadProb) {
-            continue;
-        }
 
         uint32_t candidateSlots = ge->density;
         if (effectiveDensity > 256.0f) {
@@ -215,7 +210,26 @@ size_t scatterChunkGroundClutter(const MapChunk& chunk,
             }
         }
 
+        // Partition each quad's ge->density tufts into up to 4 independent
+        // sub-clumps (~2..3 tufts per sub-clump for density 8..12), each
+        // rolling deterministically against N / 256. Preserves the exact
+        // expected tuft count (ge->density * N / 256) and strict monotonic
+        // supersets across N while raising N=24 quad coverage from 9.4% to
+        // ~32.5% so narrow shorelines (e.g. Mulgore Stonebull Lake) populate
+        // natural multi-tuft reed clusters instead of leaving 91% of quads bare.
+        const uint32_t subClumps = std::min<uint32_t>(candidateSlots, 4u);
+        uint32_t activeSubClumpMask = 0u;
+        for (uint32_t sc = 0; sc < subClumps; ++sc) {
+            const uint32_t scRoll = mixGroundClutterSeed(cellSeed ^ (sc * 0x9E3779B9u + 0x7F4A7C15u));
+            if (effectiveDensity >= 256.0f ||
+                static_cast<float>(scRoll >> 8) / 16777216.0f < quadProb) {
+                activeSubClumpMask |= (1u << sc);
+            }
+        }
+        if (activeSubClumpMask == 0u) continue;
+
         for (uint32_t a = 0; a < candidateSlots; ++a) {
+            if (((activeSubClumpMask >> (a % subClumps)) & 1u) == 0u) continue;
             ++attemptsTotal;
             uint32_t seed = mixGroundClutterSeed(cellSeed ^ (a * 0x85EBCA6Bu + 0xC2B2AE35u));
             auto nextRand = [&seed]() -> uint32_t {

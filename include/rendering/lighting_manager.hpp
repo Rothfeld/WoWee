@@ -225,6 +225,41 @@ inline constexpr SubmergedLiquid classifySubmergedLiquid(uint16_t liquidType) {
 inline constexpr uint32_t kLightParamsSlime = 6;
 inline constexpr uint32_t kLightParamsMagma = 7;
 
+/// Outland (Expansion01, mapId == 530) terrain magma draws green fel magma
+/// (XTextures/lavagreen, matching terrain_manager.cpp's mapName == "Expansion01")
+/// and uses LP 6 (Slime, neon green #00ff00, fogEnd = 50 yd) when submerged.
+/// Azeroth/Kalimdor/Blackrock submerged magma keeps LP 7 (orange #c83400).
+inline constexpr uint32_t kMapIdOutland = 530;
+
+[[nodiscard]] inline constexpr uint32_t submergedLiquidLightParamsId(
+    SubmergedLiquid submerged, uint32_t mapId) noexcept {
+    if (submerged == SubmergedLiquid::Slime) return kLightParamsSlime;
+    if (submerged == SubmergedLiquid::Magma) {
+        return (mapId == kMapIdOutland) ? kLightParamsSlime : kLightParamsMagma;
+    }
+    return 0;
+}
+
+/// Submerged slime (LP 6) and magma (LP 7) author IntBand[2..6] (sky dome
+/// bands) as black (0,0,0) while IntBand[7] carries the dense liquid fog color
+/// (#00ff00 / #c83400). Fill black sky dome bands with fogColor so the sky dome
+/// above a culled underside surface matches Native TBC's solid fog ceiling.
+inline void fillSubmergedLiquidSkyBands(LightingParams& params, uint32_t lightParamsId) noexcept {
+    if (lightParamsId != kLightParamsSlime && lightParamsId != kLightParamsMagma) return;
+    const float skyEnergy =
+        glm::dot(params.skyTopColor, params.skyTopColor) +
+        glm::dot(params.skyMiddleColor, params.skyMiddleColor) +
+        glm::dot(params.skyBand1Color, params.skyBand1Color) +
+        glm::dot(params.skyBand2Color, params.skyBand2Color);
+    if (skyEnergy <= 1e-6f && glm::dot(params.fogColor, params.fogColor) > 1e-6f) {
+        params.skyTopColor = params.fogColor;
+        params.skyMiddleColor = params.fogColor;
+        params.skyBand1Color = params.fogColor;
+        params.skyBand2Color = params.fogColor;
+        params.skySmogColor = params.fogColor;
+    }
+}
+
 /// Weight in [0, 1] indicating whether LightIntBand[12] (CLOUD_LAYER2_COLOR)
 /// authors a genuine neutral overcast cloud deck (e.g. Hinterlands LP 51 /
 /// Jintha'Alor LP 72: (38,41,37)..(155,155,155)) rather than near-black or

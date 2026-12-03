@@ -99,8 +99,9 @@ TEST_CASE("ground clutter density follows TBC 2.4.3 N/256 per-quad clump activat
                 for (int c : counts) {
                     if (c > 0) {
                         ++activeCells;
-                        // Every activated uniform quad spawns a full ge.density (8) meadow clump.
-                        REQUIRE(c == 8);
+                        // Each activated sub-clump of ge.density=8 emits 2 tufts (2, 4, 6, or 8).
+                        REQUIRE(c % 2 == 0);
+                        REQUIRE(c <= 8);
                     }
                 }
             }
@@ -108,7 +109,8 @@ TEST_CASE("ground clutter density follows TBC 2.4.3 N/256 per-quad clump activat
         const double meanPerCell = static_cast<double>(total) / (256.0 * 64.0);
         const double activeFrac = static_cast<double>(activeCells) / (256.0 * 64.0);
         const double expectedMean = 8.0 * lvl.pQuad;
-        REQUIRE(activeFrac == Catch::Approx(lvl.pQuad).margin(0.015));
+        const double expectedActiveFrac = 1.0 - std::pow(1.0 - lvl.pQuad, 4.0);
+        REQUIRE(activeFrac == Catch::Approx(expectedActiveFrac).margin(0.02));
         REQUIRE(meanPerCell == Catch::Approx(expectedMean).margin(0.12));
     }
 

@@ -912,11 +912,9 @@ uint32_t LightingManager::selectLightParamsId(const LightVolume* volume, bool is
     if (!volume) return 0;
     if (isGhost) return volume->lightParamsIdDeath;
 
-    if (submerged == SubmergedLiquid::Slime && lightParamsProfiles_.contains(kLightParamsSlime)) {
-        return kLightParamsSlime;
-    }
-    if (submerged == SubmergedLiquid::Magma && lightParamsProfiles_.contains(kLightParamsMagma)) {
-        return kLightParamsMagma;
+    const uint32_t liquidLp = submergedLiquidLightParamsId(submerged, volume->mapId);
+    if (liquidLp != 0 && lightParamsProfiles_.contains(liquidLp)) {
+        return liquidLp;
     }
 
     const bool isUnderwater = submerged != SubmergedLiquid::None;
@@ -965,6 +963,7 @@ LightingParams LightingManager::sampleLightParams(const LightParamsProfile* prof
     params.skySmogColor = (smogBand.numKeyframes > 0)
         ? sampleColorBand(smogBand, timeHalfMinutes)
         : glm::mix(params.fogColor, params.skyBand2Color, 0.5f);
+    fillSubmergedLiquidSkyBands(params, profile->lightParamsId);
     const auto& cloudBand = profile->colorBands[LightParamsProfile::CLOUD_SUN_COLOR];
     params.cloudColor = (cloudBand.numKeyframes > 0)
         ? sampleColorBand(cloudBand, timeHalfMinutes)

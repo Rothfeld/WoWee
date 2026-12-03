@@ -378,3 +378,54 @@ TEST_CASE("Pass-2 alpha-blended M2 doodad fade skips 4x4 Bayer screen-door disca
     CHECK(m2Frag.find("const bool isBlendedInstanceFade = (vSkyMode & 16) != 0;") != std::string::npos);
     CHECK(m2Frag.find("!isGroundDetailFringe && !isBlendedInstanceFade && blendMode <= 1") != std::string::npos);
 }
+
+TEST_CASE("Outland submerged magma selects LP 6 green fel fog and fills black sky bands",
+          "[lighting][liquid][felpits][tbc]") {
+    // Outland (map 530, Expansion01) magma uses green fel LP 6 (Slime);
+    // Azeroth/Kalimdor/Molten Core/Ragefire magma keeps orange LP 7.
+    CHECK(submergedLiquidLightParamsId(SubmergedLiquid::Magma, kMapIdOutland) == kLightParamsSlime);
+    CHECK(submergedLiquidLightParamsId(SubmergedLiquid::Magma, 0u) == kLightParamsMagma);
+    CHECK(submergedLiquidLightParamsId(SubmergedLiquid::Magma, 1u) == kLightParamsMagma);
+    CHECK(submergedLiquidLightParamsId(SubmergedLiquid::Magma, 409u) == kLightParamsMagma);
+    CHECK(submergedLiquidLightParamsId(SubmergedLiquid::Slime, 0u) == kLightParamsSlime);
+    CHECK(submergedLiquidLightParamsId(SubmergedLiquid::Slime, kMapIdOutland) == kLightParamsSlime);
+    CHECK(submergedLiquidLightParamsId(SubmergedLiquid::Water, kMapIdOutland) == 0u);
+    CHECK(submergedLiquidLightParamsId(SubmergedLiquid::None, kMapIdOutland) == 0u);
+
+    // LP 6 (Slime / Outland Fel Pits) has black sky bands + neon green #00ff00 fogColor.
+    LightingParams felParams{};
+    felParams.fogColor = glm::vec3(0.0f, 1.0f, 0.0f);
+    felParams.skyTopColor = glm::vec3(0.0f);
+    felParams.skyMiddleColor = glm::vec3(0.0f);
+    felParams.skyBand1Color = glm::vec3(0.0f);
+    felParams.skyBand2Color = glm::vec3(0.0f);
+    felParams.skySmogColor = glm::vec3(0.0f);
+    fillSubmergedLiquidSkyBands(felParams, kLightParamsSlime);
+    CHECK(felParams.skyTopColor == felParams.fogColor);
+    CHECK(felParams.skyMiddleColor == felParams.fogColor);
+    CHECK(felParams.skyBand1Color == felParams.fogColor);
+    CHECK(felParams.skyBand2Color == felParams.fogColor);
+    CHECK(felParams.skySmogColor == felParams.fogColor);
+
+    // LP 7 (Azeroth Magma) fills black sky bands with orange #c83400 fogColor.
+    LightingParams magmaParams{};
+    magmaParams.fogColor = glm::vec3(0xc8 / 255.0f, 0x34 / 255.0f, 0.0f);
+    magmaParams.skyTopColor = glm::vec3(0.0f);
+    magmaParams.skyMiddleColor = glm::vec3(0.0f);
+    magmaParams.skyBand1Color = glm::vec3(0.0f);
+    magmaParams.skyBand2Color = glm::vec3(0.0f);
+    magmaParams.skySmogColor = glm::vec3(0.0f);
+    fillSubmergedLiquidSkyBands(magmaParams, kLightParamsMagma);
+    CHECK(magmaParams.skyTopColor == magmaParams.fogColor);
+    CHECK(magmaParams.skySmogColor == magmaParams.fogColor);
+
+    // Regular outdoor LightParams (e.g. LP 12 Elwynn) are untouched.
+    LightingParams outdoorParams{};
+    outdoorParams.fogColor = glm::vec3(0.3f, 0.4f, 0.5f);
+    outdoorParams.skyTopColor = glm::vec3(0.0f);
+    outdoorParams.skyMiddleColor = glm::vec3(0.0f);
+    outdoorParams.skyBand1Color = glm::vec3(0.0f);
+    outdoorParams.skyBand2Color = glm::vec3(0.0f);
+    fillSubmergedLiquidSkyBands(outdoorParams, 12u);
+    CHECK(outdoorParams.skyTopColor == glm::vec3(0.0f));
+}
