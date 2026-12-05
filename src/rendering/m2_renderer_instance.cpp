@@ -230,6 +230,7 @@ void M2Renderer::startInstanceOneShotEffect(uint32_t instanceId) {
             model.particleEmitters, model.globalSequenceDurations);
         if (holdIdx >= 0) {
             inst.stateEffectAnimation = true;
+            ensureInIndexList(clockedInstanceIndices_, idxIt->second);
             inst.currentSequenceIndex = holdIdx;
             inst.idleSequenceIndex = holdIdx;
             inst.playingVariation = false;
@@ -301,6 +302,7 @@ void M2Renderer::setInstanceStateAnimation(uint32_t instanceId, uint32_t transit
     assert(state >= 0);
     // The loop is the instance's idle: playingVariation returns to it.
     inst.idleSequenceIndex = state;
+    ensureInIndexList(clockedInstanceIndices_, idxIt->second);
     const bool playTrans = playTransition && transition >= 0;
     const int first = playTrans ? transition : state;
     inst.currentSequenceIndex = first;
@@ -845,6 +847,7 @@ void M2Renderer::syncCullEntry(size_t idx) {
     e.effectiveMaxDistSqFactor = inst.cachedEffectiveMaxDistSqFactor;
     e.cullCenter = inst.cachedCullCenter;
     e.paddedRadius = inst.cachedPaddedRadius;
+    e.vertexRadius = inst.cachedVertexRadius;
     e.modelId = inst.modelId;
     e.wmoRoomInstance = inst.wmoRoomInstance;
     uint16_t flags = 0;
@@ -860,13 +863,8 @@ void M2Renderer::syncCullEntry(size_t idx) {
                              inst.cachedModel->isSpellEffect ||
                              inst.cachedModel->hasProjectedBatches))
         flags |= M2CullEntry::kHasTransparentOrEffect;
-    if (!inst.serverVisibility() && !inst.cachedIsGroundDetail &&
-        !inst.cachedIsLightBeam && !inst.cachedIsTransportDoodad)
-        flags |= M2CullEntry::kUsesSmallCull;
+    if (inst.wmoDoodadPlaced) flags |= M2CullEntry::kWmoDoodadPlaced;
     if (inst.fade < 0.999f) flags |= M2CullEntry::kFadeBelowOne;
-    if (!inst.isGameObject && !inst.isSpellVisual && !inst.externalPose &&
-        inst.wmoRoomInstance == 0 && !inst.onExteriorRoofAboveInterior)
-        flags |= M2CullEntry::kExteriorCullable;
     e.flags = flags;
 }
 

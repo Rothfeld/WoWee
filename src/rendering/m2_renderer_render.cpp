@@ -1226,13 +1226,24 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
         const glm::mat4 vp = camera.getProjectionMatrix() * camera.getViewMatrix();
         frustum.extractFromMatrix(vp);
     }
-    // Headroom for server objects, which draw to the view distance.
+    // Headroom for server objects and far-edge doodads whose farclip ceiling adds vertexRadius.
+    const float viewWithMargin = viewDistanceAbsolute_ + 64.0f;
     const float maxPossibleDistSq = std::max(
         maxRenderDistanceSq * 4.0f,
-        viewDistanceAbsolute_ * viewDistanceAbsolute_);
+        viewWithMargin * viewWithMargin);
 
     const uint32_t totalInstances = static_cast<uint32_t>(instances.size());
     assert(cullEntries_.size() == instances.size());
+
+    // Snapshot per-frame view/CVar scalars once so classifyRange computes exact
+    // maxDistSqOf / doodadOpaqueDistanceOf solely from compact 48-byte `cullEntries_`.
+    const bool cullSkyMode = skyMode_;
+    const float cullViewAbs = viewDistanceAbsolute_;
+    const float cullCappedView = cappedViewDistance();
+    const float cullGroundMax = groundDetailMaxDistance_;
+    const float cullSmallCull = smallCull_;
+    const float cullDistCull = distCull_;
+    const bool cullObjectFade = objectFade_;
 
     // Visibility classification is independent per instance. Stream the compact
     // 48-byte `cullEntries_` array (~0.6 MB vs ~6.5 MB of full M2Instance structs)
@@ -1255,28 +1266,29 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
             if (checkRegion && outsideVisibleRegion(ce.position)) continue;
             if (cullExterior && exteriorCulled(instances[i])) continue;
             float distSq;
-            float effectiveMaxDistSq;
-
-            const float instanceMaxDistSq = (ce.flags & M2CullEntry::kServerVisibility)
-                ? (viewDistanceAbsolute_ * viewDistanceAbsolute_)
-                : (maxRenderDistanceSq * ce.effectiveMaxDistSqFactor);
+            M2CullDistances dists{};
 
             if (noCull) {
                 if (!(ce.flags & M2CullEntry::kValid)) continue;
                 glm::vec3 toCam = ce.position - camPos;
                 distSq = glm::dot(toCam, toCam);
-                effectiveMaxDistSq = instanceMaxDistSq;
+                dists = computeCullDistances(
+                    ce, maxRenderDistanceSq, cullSkyMode, cullViewAbs, cullCappedView,
+                    cullGroundMax, cullSmallCull, cullDistCull, cullObjectFade);
             } else {
                 if ((ce.flags & (M2CullEntry::kValid | M2CullEntry::kInvisibleTrap | M2CullEntry::kRetiring))
                     != M2CullEntry::kValid) continue;
                 glm::vec3 toCam = ce.position - camPos;
                 distSq = glm::dot(toCam, toCam);
                 if (distSq > maxPossibleDistSq) continue;
-                effectiveMaxDistSq = instanceMaxDistSq;
-                if (distSq > effectiveMaxDistSq) continue;
+                dists = computeCullDistances(
+                    ce, maxRenderDistanceSq, cullSkyMode, cullViewAbs, cullCappedView,
+                    cullGroundMax, cullSmallCull, cullDistCull, cullObjectFade);
+                if (distSq > dists.effectiveMaxDistSq) continue;
                 if (ce.paddedRadius > 0.0f && !frustum.intersectsSphere(ce.cullCenter, ce.paddedRadius)) continue;
             }
 
+            float effectiveMaxDistSq = dists.effectiveMaxDistSq;
             if (ce.flags & M2CullEntry::kSkyBirdAnimated) {
                 constexpr float kBirdMaxDistSq =
                     rendering::M2_SKY_BIRD_MAX_RENDER_DISTANCE *
@@ -1292,11 +1304,9 @@ void M2Renderer::render(VkCommandBuffer cmd, VkDescriptorSet perFrameSet, const 
                                  .effectiveMaxDistSq = effectiveMaxDistSq,
                                  .groundDetail = (ce.flags & M2CullEntry::kGroundDetail) != 0};
             bool faded = (ce.flags & M2CullEntry::kFadeBelowOne) != 0;
-            if (!faded && (ce.flags & M2CullEntry::kUsesSmallCull)) {
-                const auto& instance = instances[i];
-                const float opaqueDist = doodadOpaqueDistanceOf(instance);
-                const float fadeBand = doodadMaxDistanceOf(instance) - opaqueDist;
-                faded = tbcDoodadDistanceAlpha(distSq, opaqueDist, fadeBand) < 0.999f;
+            if (!faded && dists.usesSmallCull) {
+                const float fadeBand = dists.doodadMaxDist - dists.doodadOpaqueDist;
+                faded = tbcDoodadDistanceAlpha(distSq, dists.doodadOpaqueDist, fadeBand) < 0.999f;
             }
             // A faded instance (sky crossfade or TBC objectFade band) is drawn
             // blended across all its layers so opaque batches smoothly fade out.

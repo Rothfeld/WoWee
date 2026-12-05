@@ -1537,19 +1537,62 @@ public:
         static constexpr uint16_t kServerVisibility       = 1u << 5;
         static constexpr uint16_t kExternalPose           = 1u << 6;
         static constexpr uint16_t kHasTransparentOrEffect = 1u << 7;
-        static constexpr uint16_t kUsesSmallCull          = 1u << 8;
+        static constexpr uint16_t kWmoDoodadPlaced        = 1u << 8;
         static constexpr uint16_t kFadeBelowOne           = 1u << 9;
-        static constexpr uint16_t kExteriorCullable       = 1u << 10;
 
         glm::vec3 position{0.0f};
         float effectiveMaxDistSqFactor = 1.0f;
         glm::vec3 cullCenter{0.0f};
         float paddedRadius = 0.0f;
+        float vertexRadius = 0.0f;
         uint32_t modelId = 0;
         uint32_t wmoRoomInstance = 0;
         uint16_t flags = 0;
         uint16_t pad = 0;
     };
+    static_assert(sizeof(M2CullEntry) == 48, "M2CullEntry must remain 48 bytes (single cache line)");
+
+    struct M2CullDistances {
+        float effectiveMaxDistSq = 0.0f;
+        float doodadOpaqueDist = 0.0f;
+        float doodadMaxDist = 0.0f;
+        bool usesSmallCull = false;
+    };
+
+    /// Exact float equivalent of `maxDistSqOf(inst, baseMaxDistSq)` and
+    /// `doodadOpaqueDistanceOf(inst)` / `doodadMaxDistanceOf(inst)`, computed
+    /// solely from compact `M2CullEntry` + current renderer view/CVar settings.
+    [[nodiscard]] static M2CullDistances computeCullDistances(
+        const M2CullEntry& ce,
+        float baseMaxDistSq,
+        bool skyMode,
+        float viewDistanceAbsolute,
+        float cappedViewDist,
+        float groundDetailMaxDist,
+        float smallCull,
+        float distCull,
+        bool objectFade) noexcept {
+        const bool serverVis = (ce.flags & M2CullEntry::kServerVisibility) != 0;
+        const bool isGround = (ce.flags & M2CullEntry::kGroundDetail) != 0;
+        const bool wmoPlaced = (ce.flags & M2CullEntry::kWmoDoodadPlaced) != 0;
+        const bool smallCullActive = !skyMode && !serverVis && !isGround && smallCull > 0.0f;
+        M2CullDistances out{};
+        out.usesSmallCull = smallCullActive;
+        if (smallCullActive) {
+            const float rawOpaque = tbcDoodadOpaqueMaxDistance(
+                ce.vertexRadius, smallCull, distCull, wmoPlaced);
+            const float rawFade = tbcDoodadFadeBand(rawOpaque, objectFade);
+            const float ceiling = tbcDoodadFarclipCeiling(
+                cappedViewDist, ce.vertexRadius, wmoPlaced);
+            out.doodadMaxDist = std::min(rawOpaque + rawFade, ceiling);
+            out.doodadOpaqueDist = std::min(rawOpaque, std::max(0.0f, out.doodadMaxDist - rawFade));
+        }
+        out.effectiveMaxDistSq = m2InstanceMaxDistSq(
+            baseMaxDistSq, ce.effectiveMaxDistSqFactor, serverVis,
+            serverVis ? viewDistanceAbsolute : cappedViewDist,
+            isGround, groundDetailMaxDist, out.doodadMaxDist);
+        return out;
+    }
 private:
     std::vector<M2CullEntry> cullEntries_;
     std::vector<VisibleChunk> cullChunks_;

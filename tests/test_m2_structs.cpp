@@ -703,3 +703,126 @@ TEST_CASE("M2 compact cull entry and instance clock classification invariants", 
     // Compact cull entry size stays <= 48 bytes (1 cache line) for dense-zone culling.
     CHECK(sizeof(wowee::rendering::M2Renderer::M2CullEntry) <= 48);
 }
+
+TEST_CASE("M2CullEntry::computeCullDistances matches m2InstanceMaxDistSq after smoothedRenderDist decay",
+          "[m2][perf][cull]") {
+    using wowee::rendering::M2Renderer;
+    using wowee::rendering::m2InstanceMaxDistSq;
+    using wowee::rendering::tbcDoodadDistanceAlpha;
+    using wowee::rendering::tbcDoodadFadeBand;
+    using wowee::rendering::tbcDoodadFarclipCeiling;
+    using wowee::rendering::tbcDoodadOpaqueMaxDistance;
+    using wowee::rendering::tbcSmallCullForEnvironmentDetail;
+
+    // Steady-state STV parameters: view_distance=477, >2000 instances -> smoothedRenderDist_ = 119.25 yd.
+    constexpr float kBaseDist = 119.25f;
+    constexpr float kBaseDistSq = kBaseDist * kBaseDist;
+    constexpr float kViewDist = 477.0f;
+    constexpr float kGroundDetailDist = 70.0f;
+    const float kSmallCull = tbcSmallCullForEnvironmentDetail(1.0f);
+    constexpr float kDistCull = 500.0f;
+
+    auto verifyMatchesReference = [&](const M2Renderer::M2CullEntry& ce, bool skyMode,
+                                      float cappedViewDist, bool objectFade) {
+        const auto got = M2Renderer::computeCullDistances(
+            ce, kBaseDistSq, skyMode, kViewDist, cappedViewDist,
+            kGroundDetailDist, kSmallCull, kDistCull, objectFade);
+
+        const bool serverVis = (ce.flags & M2Renderer::M2CullEntry::kServerVisibility) != 0;
+        const bool isGround = (ce.flags & M2Renderer::M2CullEntry::kGroundDetail) != 0;
+        const bool wmoPlaced = (ce.flags & M2Renderer::M2CullEntry::kWmoDoodadPlaced) != 0;
+        const bool expectSmallCull = !skyMode && !serverVis && !isGround && kSmallCull > 0.0f;
+        CHECK(got.usesSmallCull == expectSmallCull);
+
+        float expectMaxDist = 0.0f;
+        float expectOpaqueDist = 0.0f;
+        if (expectSmallCull) {
+            const float rawOpaque = tbcDoodadOpaqueMaxDistance(
+                ce.vertexRadius, kSmallCull, kDistCull, wmoPlaced);
+            const float rawFade = tbcDoodadFadeBand(rawOpaque, objectFade);
+            const float ceiling = tbcDoodadFarclipCeiling(
+                cappedViewDist, ce.vertexRadius, wmoPlaced);
+            expectMaxDist = std::min(rawOpaque + rawFade, ceiling);
+            expectOpaqueDist = std::min(rawOpaque, std::max(0.0f, expectMaxDist - rawFade));
+        }
+        const float expectMaxDistSq = m2InstanceMaxDistSq(
+            kBaseDistSq, ce.effectiveMaxDistSqFactor, serverVis,
+            serverVis ? kViewDist : cappedViewDist,
+            isGround, kGroundDetailDist, expectMaxDist);
+
+        CHECK(got.doodadMaxDist == expectMaxDist);
+        CHECK(got.doodadOpaqueDist == expectOpaqueDist);
+        CHECK(got.effectiveMaxDistSq == expectMaxDistSq);
+        return got;
+    };
+
+    // 1. Tiny prop (0.4 yd): culled well before 119.25 yd (~30 yd).
+    {
+        M2Renderer::M2CullEntry ce{};
+        ce.flags = M2Renderer::M2CullEntry::kValid;
+        ce.vertexRadius = 0.4f;
+        const auto d = verifyMatchesReference(ce, false, kViewDist, true);
+        CHECK(d.doodadMaxDist < 40.0f);
+        CHECK(d.effectiveMaxDistSq < 40.0f * 40.0f);
+    }
+
+    // 2. Medium and large trees (3 yd, 6 yd, 10 yd): draw past 119.25 yd with smooth 20% fade band.
+    for (float radius : {3.0f, 6.0f, 10.0f}) {
+        M2Renderer::M2CullEntry ce{};
+        ce.flags = M2Renderer::M2CullEntry::kValid;
+        ce.vertexRadius = radius;
+        const auto d = verifyMatchesReference(ce, false, kViewDist, true);
+        CHECK(d.doodadMaxDist > 200.0f);
+        CHECK(d.effectiveMaxDistSq > 200.0f * 200.0f);
+        CHECK(d.doodadOpaqueDist < d.doodadMaxDist);
+        const float midFadeDist = 0.5f * (d.doodadOpaqueDist + d.doodadMaxDist);
+        const float alpha = tbcDoodadDistanceAlpha(
+            midFadeDist * midFadeDist, d.doodadOpaqueDist, d.doodadMaxDist - d.doodadOpaqueDist);
+        CHECK(alpha > 0.1f);
+        CHECK(alpha < 0.9f);
+        // Also verify objectFade = false keeps opaque == max.
+        const auto noFade = verifyMatchesReference(ce, false, kViewDist, false);
+        CHECK(noFade.doodadOpaqueDist == noFade.doodadMaxDist);
+    }
+
+    // 3. Ground detail: capped at groundDetailMaxDistance_ (70 yd), not 119.25 yd.
+    {
+        M2Renderer::M2CullEntry ce{};
+        ce.flags = M2Renderer::M2CullEntry::kValid | M2Renderer::M2CullEntry::kGroundDetail;
+        ce.vertexRadius = 1.0f;
+        const auto d = verifyMatchesReference(ce, false, kViewDist, true);
+        CHECK(d.effectiveMaxDistSq == Catch::Approx(kGroundDetailDist * kGroundDetailDist));
+    }
+
+    // 4. WMO-placed doodad: uses WMO small-cull formula.
+    {
+        M2Renderer::M2CullEntry ce{};
+        ce.flags = M2Renderer::M2CullEntry::kValid | M2Renderer::M2CullEntry::kWmoDoodadPlaced;
+        ce.vertexRadius = 2.0f;
+        verifyMatchesReference(ce, false, kViewDist, true);
+    }
+
+    // 5. doodadDistanceCapYards_ (200 yd): caps ambient doodads but NOT server-visibility objects.
+    {
+        M2Renderer::M2CullEntry tree{};
+        tree.flags = M2Renderer::M2CullEntry::kValid;
+        tree.vertexRadius = 10.0f;
+        const auto dTree = verifyMatchesReference(tree, false, 200.0f, true);
+        CHECK(dTree.doodadMaxDist <= 200.0f + 10.0f + 1e-3f);
+
+        M2Renderer::M2CullEntry serverObj{};
+        serverObj.flags = M2Renderer::M2CullEntry::kValid | M2Renderer::M2CullEntry::kServerVisibility;
+        serverObj.vertexRadius = 1.0f;
+        const auto dSrv = verifyMatchesReference(serverObj, false, 200.0f, true);
+        CHECK(dSrv.effectiveMaxDistSq == Catch::Approx(kViewDist * kViewDist));
+    }
+
+    // 6. Sky mode: smallCull disabled.
+    {
+        M2Renderer::M2CullEntry sky{};
+        sky.flags = M2Renderer::M2CullEntry::kValid;
+        sky.vertexRadius = 10.0f;
+        const auto dSky = verifyMatchesReference(sky, true, kViewDist, true);
+        CHECK_FALSE(dSky.usesSmallCull);
+    }
+}
