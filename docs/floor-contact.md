@@ -120,3 +120,20 @@ loaded" as "still arriving" there disabled gravity and jumps, and left a
 lifted body in the air (ledger #70). The pair probe in
 `_experiments/20261117T171500Z.table_collision_data_rule/brd_probe.py`
 teleports by console because view sync rejects instance maps.
+
+## Grounding after model upload
+
+Entity floor grounding (`arbitrateEntityFloor` in `include/rendering/entity_floor_arbitration.hpp`, `M2Renderer::getFloorHeight`, `WMORenderer::getFloorHeight`): point floor queries filter M2 doodad and WMO candidates by `(x, y, z)` world AABB rather than the local player's 20-yard camera `collisionFocus`, consult WMO/M2 surfaces whenever `|terrainZ - serverZ| > 0.08` yd, and snap stationary non-spline units onto authored M2/WMO floors matching `serverZ` (such as `Webbed Creature` on `SpiderEggsGround_Yellow.m2`) even if `previousRenderPos` sat on terrain before async upload completed, while preserving horizontal spline continuity for `MoveCharge` and `kEntityFloorMaxDrop = 3.0` yd grounding under uncollidable canopies (`nastyspiderweb_yellow.m2`). Evidence: `_experiments/20261121T085530Z.webbed_cocoon_height_parity/` in the workspace.
+
+## Online spawn floor
+
+Camera reset preserves the server spawn elevation. Floor searches above outdoor
+terrain can select an interior ceiling or roof; they must not relocate an online
+spawn. Reset invalidates cached floor contact, then normal movement resolves
+contact using streamed collision meshes.
+
+## Tilted doodad floors
+
+M2 floor rays query both local floor and wall triangle grids. A barrel placed
+on its side can support a player on triangles classified as walls before
+placement. Walkability is evaluated using transformed world-space normals.

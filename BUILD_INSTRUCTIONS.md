@@ -436,7 +436,7 @@ Pass these to the configure step as `-D<option>=ON|OFF`.
 | `WOWEE_BUILD_TESTS` | `ON` | Builds the Catch2 unit tests (see [TESTING.md](TESTING.md)) |
 | `WOWEE_WARNINGS_AS_ERRORS` | `ON` | Treats compiler warnings as errors in the client |
 | `WOWEE_ENABLE_ASAN` | `OFF` | AddressSanitizer + UBSan on the client and the tests |
-| `WOWEE_SHADER_DEBUG_INFO` | `OFF` | Compiles shaders unoptimised with debug info, so GPU validation can name a line. Rewrites the tracked `.spv` files in place |
+| `WOWEE_SHADER_DEBUG_INFO` | `OFF` | Compiles shaders unoptimised with debug info, so GPU validation can name a line. Writes generated `.spv` files under the build directory |
 | `WOWEE_BUILD_EDITOR` | `OFF` | Adds the standalone world editor to the default build. Without it, `cmake --build build --target wowee_editor` still builds it on demand |
 | `WOWEE_BUILD_FRAMEXML_RUN` | `OFF` | Builds `framexml_run`, the headless FrameXML runner (see [TESTING.md](TESTING.md)). Compiles the client a second time |
 | `WOWEE_ENABLE_AMD_FSR2` | `OFF` | AMD FidelityFX FSR2 SDK backend, when the SDK is under `extern/` |
@@ -468,3 +468,7 @@ Pass these to the configure step as `-D<option>=ON|OFF`.
   - `third_party/fsr2_vk_permutations`
 - With `WOWEE_ENABLE_AMD_FSR2=ON` and no SDK headers, CMake warns and the
   build uses the internal FSR2 fallback path.
+
+## Incremental builds
+
+Repeated rebuilds of unchanged objects: see [incremental build cache repair](docs/incremental-builds.md).

@@ -19,3 +19,9 @@ uses those original bytes and checks merged and individual coverage agreement.
 
 If an ocean hole appears, inspect the original mask, axis conversion and vertex
 ownership. Do not fill omitted cells to conceal an unrelated projection defect.
+
+## Wet vertices at chunk boundaries
+
+MCLQ water height checks use vertices belonging to visible cells. Dry vertices
+can contain `FLT_MAX`; they must not flatten a wet chunk or overwrite a wet
+neighbor's shared edge during merging.

@@ -81,7 +81,7 @@ pacman -S --needed mingw-w64-x86_64-clang-tools-extra
 
 ## Test Suite Layout
 
-There are about two hundred ctest entries, almost all of them one executable per `tests/test_<name>.cpp`, plus a few Python checks. `ctest -N` in a configured build directory lists them all. A sample by area:
+There are more than three hundred ctest entries, almost all of them one executable per `tests/test_<name>.cpp`, plus a few Python checks. `ctest -N` in a configured build directory lists them all. A sample by area:
 
 ```
 tests/
@@ -247,6 +247,21 @@ CMake will print: `Test targets: ASAN + UBSan ENABLED` when configured correctly
 | Any test failed | `1` |
 | Any lint diagnostic | `1` |
 | Both test failure and lint issues | `1` |
+
+### Extracted TBC test fixtures
+
+Set `WOWEE_TBC_DATA_DIR` to the extracted expansion directory containing
+`manifest.json`, `dbfilesclient/`, `interface/` and `world/` to run the
+build 8606 asset checks. Some tests also accept `WOWEE_TBC_GLOBALSTRINGS`
+for the individual `interface/framexml/globalstrings.lua` file. The FrameXML
+addon sweep writes its API inventories and report in the test working directory.
+
+For extracted TBC data outside the checkout, set the CMake cache path
+`WOWEE_TEST_INTERFACE_DIR` to the directory containing `framexml/` and
+`addons/`. Both XML compile checks then run on that interface. The sweep guard also runs
+WotLK-specific runtime probes when `framexml_run` is built and
+`Data/expansions/wotlk/interface` exists. Set `WOWEE_WOTLK_DATA_DIR` to use
+an extracted WotLK expansion directory elsewhere.
 
 ### Running directly with ctest
 

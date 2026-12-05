@@ -232,3 +232,124 @@ track 1/0) and fades #1's dark rings out and back in over each 4 s Hold
 coming and going; looping Stand drew a steady burst of black spikes.
 Still different: WoWee's #1 rings (tail emitter, `Shockwave_Invert.blp`)
 read as sharp radial spikes where the original shows soft ring arcs.
+
+## Emitter birth pose
+
+Spline particle trails retain their animated emitter's birth pose in model
+space. Reapplying the current bone to every live particle collapses Draenei
+holographic rune trails into bright bulbs.
+
+## Placement and emitter-only models
+
+Matrix-created WMO doodad particles use authored placement scale for sprite
+width.
+An M2 with emitters and no vertices is a whole model (`M2Model::hasRenderableContent`);
+`isValid()` (triangles) is only for collision and picking. 463 TBC models are
+emitters only, 62 of them placed by ADTs, WMOs or game objects: Blaze 181832
+(`StratholmeFireSmokeEmberM.m2`, Magtheridon's floor fires), Roaring Flame
+182260 (`LowPolyFire.m2`, 110 burning houses at Hyjal's Alliance Base),
+`Hellfire_FireWall_01.m2`, `blacksmith_smoke.m2`. Game objects, ADT and WMO
+doodads and transport doodads all take them; they were dropped as invalid.
+Evidence: `_experiments/20261118T213500Z.mag_fires/` in the workspace.
+
+## Spell attachment scale
+
+Spell-visual M2 particle emitters (`particleScalesWithPlacement`, `isSpellVisual`)
+scale detached particle velocity and gravity by the instance's placement/attachment
+scale even when flag `0x8` is set, matching map doodads; game objects and units keep
+yards for `0x8`. Warlock `Hellfire` (`1949`/`5857`, `Spells\HellFire_Impact_Caster_Base.m2`
+#0 `0x8009`) therefore scales both its projected lava ground decal and its expanding
+fire ring together by the caster's `Base` (19) attachment scale (`0.5x` Gnome, `1.0x`
+Human, `2.0x` at scale 2). Evidence:
+`_experiments/20261120T130700Z.hellfire_ground_decal/` in the workspace.
+
+## Particle tails at birth
+
+Newborn M2 particles apply `drag` over their initial age, and `particleTailVector`
+clamps tail span to `min(tailLength, age)` so high-drag tail emitters such as
+`Purge_Impact_Chest.m2` #1 (`drag=30`, `tailLength=4.75`) do not draw multi-yard
+spikes on birth frames. Evidence: `_experiments/20261120T115300Z.ghost_wolf_visuals/`
+and `_experiments/20261120T233700Z.druid_death_revert_fx_parity/` in the workspace.
+
+## Legacy particle rendering
+
+TBC particle headers store the emitter type at byte 0x2a; Wrath stores it at
+0x29. Plane emitters use their authored area, angular ranges and speed variation.
+Particle textures supply their silhouette, and SRC_ALPHA blending consumes
+unpremultiplied shader color. The upload buffer grows to fit visible particles;
+a fixed global cap can hide newly created loot and spell effects behind scenery.
+Set `WOWEE_PARTICLE_TRACE=LootFX` to log emitter colors, sizes and submitted bounds.
+Emitter int16 `+0x2E` is a priority plane (TBC values -100..17). Negative
+emitters draw between the opaque and transparent mesh passes, the rest after
+them: `BFD_WispSmall.m2` #1 is a black alpha underlay (-100) that shows as a
+dark cloud when drawn over the wisp glow. Pre-264 emitter `+0x194` is drag,
+speed times `exp(-drag * t)`; `BFD_WallLight03.m2` #0 (drag 5.5, 4 s life)
+otherwise rises as a column to the ceiling.
+Particles of a doodad in an interior WMO group take its MODD placement colour,
+as its mesh does, unless the emitter has flag 0x1: `BFD_WaterFalls01.m2` splash
+(0x420, authored 190,218,220) is blue under placement (84,125,223) and
+`BFD_WaterFalls10.m2` teal under (43,91,100), while `Torch.m2` (0x21) and
+`Candle01.m2` (0x39) flames keep their authored yellow-white. Outdoor emitters
+without flag 0x1 take the zone's outdoor ambient plus spherical-average sun
+diffuse (`outdoorParticleLight`: `ambient + 0.35 * diffuse * max(-lightDir.z, 0)`),
+so waterfall mist (`elwynntallwaterfall01.m2`, `newwaterfall.m2`, flags 0x2)
+matches TBC 2.4.3 twilight/outdoor shading rather than over-brightening in warm
+sunlight. Pre-WotLK legacy water draws in the scene pass between opaque and
+blended world models (`waterDrawsInContinuePass() == false`) so waterfalls,
+fountains, translucent M2s, and particles composite over water surfaces at full
+MSAA; when WotLK water uses the non-MSAA refraction continuation pass, `SEC_M2`
+and `SEC_POST` execute in a follow-up continuation pass after water. Plane emitters (type 1) span `emissionAreaLength` along Y and
+`emissionAreaWidth` along X (`planeParticleOffset`): `elwynntallwaterfall01.m2`
+(18.0 x 1.37 on bone 1, rotated 66.5 degrees about Y) lays its mist along the
+horizontal waterfall lip rather than standing vertically into the sky (54 of 72
+anisotropic TBC plane emitters align `areaLength` with the mesh's Y span).
+
+## Emitter and ribbon timing
+
+Continuous (non-Squirt) particle emitters advance their accumulator by
+`rate * dt * random01` (`particleContinuousEmissionIncrement`, mean `0.5 * rate`
+independent of frame rate), matching TBC 2.4.3's wispy plume density and
+stochastic puff spacing on `d_smoke.m2` (crashed Exodar escape pod in Ammen Vale
+and Bloodmyst Isle), `ashtreesmoke01.m2`, and `blacksmith_smoke.m2` while
+leaving discrete Squirt (`0x8000`) bursts untouched. `M2Renderer::renderM2Particles`
+emits per-instance particles in authored emitter-index order so multi-emitter
+models keep later additive flames over earlier alpha smoke and form one
+contiguous `ParticleRun` per emitter. Evidence:
+`_experiments/20261120T113500Z.exodar_smoke_parity/` and
+`_experiments/20261120T100500Z.m2_smoke_density/` in the workspace.
+Flag 0x1000 (XYQuad) sprites lie in the XY plane of their emitter bone as
+placed in the world (`particleQuadAxes`): `WaterElemental.m2` #16/#21 sit on
+unrotated bones and are the ground rings under an Aqua Guardian; Time Rift
+(display 18877, `time_rift1.m2`) hangs its rings (#0-#2) on bones turned 90
+degrees about Y under a Z-cylindrical billboard (bone 3, 0x40), so they face
+the camera in the original. In the model's XY plane they lay flat like a
+halo. 145 of 363 TBC XYQuad emitters sit under a rotated or billboard bone
+(Blink, Arcane/Fire/Frost Ward, Ashbringer, Ethereal storm lightning).
+Evidence: `_experiments/20261119T082500Z.orient_shadow/` in the workspace
+(scan_xyquad.txt, sweep_fix/cases/18877).
+Flag 0x400 pins a tail to its birth point: the tail runs back along
+`-velocity * tailLength` but never past where the particle was born. 2204 of
+3522 TBC tail emitters carry it, many with tailLength 10 s; without the limit
+Bloodlust/Summon hand rings and the fire precast hand sparks drew 3-9 yd
+spokes absent in the original, while acid breath drops (0.1 s) keep their
+short tail. Whether unpinned tails also stop at birth is unverified (about
+ten TBC emitters would differ). Evidence:
+`_experiments/20261117T233000Z.flag400_spokes` in the workspace.
+The particle layout regression runs in `test_m2_ribbon_tracks`.
+Ribbons step in the emitter pass, which every instance with particle or ribbon
+emitters joins (`cachedHasEmitters`). 58 of the 259 pre-264 TBC models with
+ribbons have no particle emitter; when only particle emitters counted, they
+never laid an edge. `Holy_Precast_Low_Hand.m2` (Holy Smite precast and cast,
+kits 184/119, a Scarlet Adept's casts) is a hand glow plus three ribbons on
+bones spun by global sequences; native draws those as the swirling bands around
+the glow. `Lightning_PreCast_Low_Hand.m2` (Lightning Bolt 9532, Mosshide Mystic)
+is likewise ribbons only. Evidence:
+`_experiments/20261119T1325Z.holy_precast_swirl/` in the workspace
+(`ribbon_only.txt` lists the models).
+A ribbon edge is the emitter point moved heightAbove along its bone's +Z and
+heightBelow along -Z, through bone and model matrix, so a creature's display
+scale widens its trails: Al'ar (display 18945, scale 5) drew 0.28 yd camera-facing
+lines where native shows 1.4 yd bands. Colour, alpha, heights and visibility
+follow the current sequence; every edge of edgesPerSecond x edgeLifetime is kept
+(Al'ar's tail: 100/s for 2 s). Open: Al'ar's wing loops are still narrower than
+native's; on phoenix.m2 the trail moves mostly along the bones' Z axes.

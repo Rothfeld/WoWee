@@ -516,3 +516,13 @@ std::map<uint32_t, SkyProfile> skyProfiles = {
 - **Lore Sources**:
   - White Lady / Blue Child: https://wowpedia.fandom.com/wiki/Moon
   - Elune connection: https://wowpedia.fandom.com/wiki/Elune
+
+## Default light for maps without light rows
+
+A map with no Light.dbc light at the player and no default row of its own is
+lit by Light 1, map 0's default row, on the world clock. Hyjal (534) has no
+Light row at all; native shows it at night at 21:47, with Light 1's sky top
+and green river water (params 12), while Kalimdor's default (params 192, via
+Map.dbc's continent column) has navy river water. Other maps without rows are
+WMO interiors (Gruul, Magtheridon, Coilfang, MC, BRD, ...) and the Outland
+arenas. Evidence: `_experiments/20261118T214906Z.hyjal_sky/` in the workspace.

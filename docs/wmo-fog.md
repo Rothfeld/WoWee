@@ -68,3 +68,12 @@ native boundary captures; parser tests alone cannot establish visual parity.
 Format references:
 - https://github.com/wowemulation-dev/warcraft-rs/blob/main/docs/src/formats/graphics/wmo.md
 - https://skarndev.github.io/wowlib/python/wmo/root-chunks/
+
+## Interior fog and far doodads
+
+A WMO's authored fog (MFOG) fogs only what is lit as that interior: its
+interior groups, their doodads, units and liquids in them. Terrain, outdoor
+doodads and exterior groups seen from inside keep the outdoor Light.dbc fog, and
+no outdoor M2 is drawn past the outdoor fog's end. Native: from Black Temple's
+stairs to Illidan's door 2.4.3 shows sky where the floating rocks had drawn as
+flat teal shapes. Details, evidence and gotchas: [docs/wmo-fog.md](wmo-fog.md).

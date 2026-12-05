@@ -36,3 +36,26 @@ the dedicated two-player group during live validation.
 Portraits retain appearance after a previously visible member moves out of range.
 A cold session which has never received that member's appearance still has no
 portrait data; roster names and party-stat packets do not carry character looks.
+
+## Raid roster order and dragging members
+
+`build/bin/test_input_integration '[anchor]'`
+
+GetRaidRosterInfo lists the others in SMSG_GROUP_LIST order and the player
+last, so two clients of one raid show their members in different orders:
+Graulberto's client lists Graulberon first and Graulberon's lists Graulberto
+first. Compare one character on both clients, not the two halves of a pair.
+
+Dragging a member (leader or assistant) puts the button under the cursor with
+`SetPoint("CENTER", nil, "BOTTOMLEFT", cursor * GetScreenWidthScale())`; on
+16:9 that is right of the cursor on native too. Gotchas:
+
+- SetPoint with an explicit nil relative frame is the screen; leaving the
+  frame out is the parent. The FrameXML emitter must never write nil for an
+  XML anchor without relativeTo.
+- ClearAllPoints keeps the frame's last rect until it is anchored again
+  (RaidPulloutStopMoving reads GetCenter right after it).
+- OnDragStart needs 16 pixels of travel in any direction.
+
+Evidence and probe addon: `_experiments/20261119T0935Z.raidinfo_clip/` in the
+workspace.

@@ -96,3 +96,68 @@ the active character separately, and roster leader changes must emit
 `PARTY_LEADER_CHANGED`: stock party crowns do not refresh on roster events alone.
 Joining or reconnecting to a group requests the authoritative raid target list
 with MSG_RAID_TARGET_UPDATE payload 0xff; the roster itself contains no marks.
+
+## World text size and visibility
+
+Names over units (build 8606) are world text: their size follows perspective
+(projected 0.2 yd line, larger only over name attachments above 4 yd), with no
+distance fade and no distance cut of their own; a human's name is a few
+pixels at 120 yd and gone at 190 yd. A corpse keeps its name, grey, at the height it had
+standing, so corpses at the camera's feet print large grey names across the
+upper screen in both clients (Sun's Reach Harbor). Which units are named:
+`ui::tbcUnitNameCVar`. 2.4.3 has eleven name CVars and none of Wrath's totem,
+guardian or critter ones: a player's totems and guardians follow
+UnitName*CreationName, critters and every NPC's summons UnitNameNPC, whose
+default is 0. Evidence: `_experiments/20261119T093137Z.far_unit_names/` in the
+workspace.
+
+## Names, markers and speech bubbles
+
+World names use per-pixel scene depth. A whole-label anchor test can erase a
+visible name when a beam covers only its anchor. Unit picking tests the current
+skinned body after the broad sphere test, so a nearby player's sphere does not
+steal a vendor hover. Crafting spell-focus objects, including anvils, are not
+click targets. Repair takes precedence over vendor when both flags are set.
+
+Unavailable quest status 1 uses the grey world exclamation model and no minimap
+dot. Local speech creates its bubble before the duplicated server echo is
+suppressed; bubbles use the client tooltip backdrop and tail assets.
+
+## Quest marker rendering and hover
+
+World quest markers use the client M2 materials, including each batch's authored opacity. `TalkToMeGrey.m2` has an opaque gradient base and a 40% alpha-additive highlight. Marker instances skip collision without being classified as spell effects; that classification overrides material blending.
+
+Cursor selection receives quest status separately from the overhead symbol
+(`questGiverCursor` in `include/game/quest_giver_status.hpp`, units and quest
+giver objects alike). Build 8606: NONE and UNAVAILABLE (grey !) keep the
+giver's ordinary cursor (Felix Whindlebolt the plain gauntlet); available,
+taken-but-unfinished (grey ?), daily and out-levelled quests show `Quest`;
+ready to hand in `QuestTurnIn`, a repeatable ready again (REWARD_REP)
+`QuestRepeatable`. Out-levelled is TBC `DIALOG_STATUS_CHAT` (wire 2: every
+offered quest more than `Quests.LowLevelHideDiff` levels below): no mark, yet
+the Quest cursor - Haughty Modiste, Yeh'kinya and Wanted Poster 142122 to a
+level 70 character. Gotcha: `QuestGiverStatus::CHAT` (11) is this client's own
+value for it; reading it as NONE gave the vendor/gossip/gear cursor and let
+gossip-derived status overwrite it. Evidence:
+`_experiments/20261118T181000Z.pair16_quest_cursor/README.md`.
+
+Status refresh: build 8606 sends `CMSG_QUESTGIVER_STATUS_QUERY` for a giver
+only as it comes into view, and `CMSG_QUESTGIVER_STATUS_MULTIPLE_QUERY` (every
+giver in view) whenever its quest log changes: any `PLAYER_QUEST_LOG_*` slot
+field (accept, hand-in, removal, a kill counter, `.quest add/complete/remove`)
+or the carried count of an objective item (0->9, 9->10, 10->11, 11->9 Cactus
+Apples each sent one, Linen Cloth none). Entering the world with quests sends
+one; with an empty log none. WoWee does the same (`queryAllQuestGiverStatuses`
+in `quest_handler.cpp`). Gotcha: asking only the giver a quest came from left
+Gornek with the ! of Cutting Teeth after Your Place In The World (Kaltunk,
+complete on accept) instead of the ? of the turn-in. The server itself sends
+the multiple status only after a reward and on level-up. Native wire captured
+with a logging proxy (header decrypt from the realm's session key):
+`_experiments/20261119T102200Z.questmarker_status_refresh/README.md`.
+
+Gossip and greeting lists mark a quest more than 5 levels below the player as
+trivial (grey icon, "(low level)"; `questIsTrivial` in
+`include/game/level_difficulty.hpp`): measured at levels 17/18, 43-46, 55/56
+and 63/64, below 17 unmeasured. Gotcha: this is not `GetQuestGreenRange`,
+which build 8606 answers as 4 below level 10, one more every ten levels and 8
+from 40 (quest log colours).

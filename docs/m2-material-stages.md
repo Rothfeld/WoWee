@@ -48,3 +48,54 @@ multiplies the halo into the red ball; in skin order it lay on top as a white
 ring. Whether native ranks priority plane above this order is not observed.
 Paired captures (pair 23):
 `_experiments/20261119T1400Z.red_orb/` in the workspace.
+
+## Draw order, particle headers and billboard bones
+
+World M2 and character opaque/alpha-key batches complete before blending.
+Their blended meshes share one camera-depth-ordered stream, far to near:
+crystal surface layers and moth wings must sort across renderer boundaries.
+One worker records both streams; inline recording uses the same merge.
+Particles follow the mesh passes. Particle headers use model version, not
+expansion: `BubblingBowl01.m2`
+(260) has 16-bit blend/emitter fields, while `DR_Cookpot_01.m2` (263) packs
+them into bytes. Both ship in TBC. Pre-264 head/tail (0 head, 1 tail, 2 both)
+is byte `0x2c`; `0x2d` is zero in every TBC emitter. Wrath uses `0x2d`.
+Billboard bones require per-frame updates
+even without animation tracks, and cannot reuse another instance's camera-facing
+pose. Silvermyst crystal glow cards are an example. Character models
+and the items attached to them (helms, shoulders, weapons) turn their
+billboard bones toward the camera too, in the frame the wearer places them
+in, and a billboard bone's children ride the turned frame
+(`rendering::billboardBoneMatrix`, shared with M2 doodads). The raid warlock
+helm on High Astromancer Solarian (18805,
+`Helm_Robe_RaidWarlock_D_01_BEF.m2`) hangs its black smoke 0.43 yd along -X
+of billboard bone 1: native keeps it behind her torso seen from front and side; left
+in the helm's authored frame it trailed behind her back, out beside her when
+seen from the side or while casting
+(`_experiments/20261118T124000Z.astromancer_glow/` in the workspace). Visible
+character and M2 bones update every frame; distance/frustum culling still
+limits work. Units are drawn and animated out to the view distance.
+
+## Sampler identity
+
+M2 texture caching: GPU entries include WrapS/WrapT flags as well as normalized
+asset path, because each `VkTexture` owns its sampler. `barrel01.m2` clamps
+`barrel04dark2.blp`, while `barrellowpoly.m2` repeats that same texture with U
+coordinates reaching 2.915. Sharing their sampler stretches edge pixels across
+the repeated barrel faces. File decoding remains keyed by asset path.
+
+## Small props
+
+Small solid M2 props keep their geometry even when they contain multiple
+emitters. Spherical emitters use their authored area and radial velocity;
+flag 0x100 selects vertical velocity. Ordinary particle colors retain their
+authored values. `build/bin/test_m2_classifier_foliage` and
+`build/bin/test_m2_ribbon_tracks '[m2][particle]'` cover these rules.
+
+## Alpha-key threshold
+
+M2 alpha-key materials use a fixed 224/255 alpha threshold, as in Noggit's
+`ModelRenderPass` alpha-key state. Surviving fragments are opaque. Do not boost
+alpha with mip level or replace edge RGB with a blurred mip: these change the
+authored silhouette and expose dark backing around DXT1 leaves. Reference:
+https://github.com/wowdev/noggit3/blob/master/src/noggit/Model.cpp

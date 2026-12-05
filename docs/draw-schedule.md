@@ -140,3 +140,48 @@ change later drawn frames or gain nothing:
   on the step pattern (emission per step, random numbers);
 - `WidgetRenderer::draw`'s draw lists (0.2 ms): built together with the
   interface state listed above.
+
+## Frame pacing (maxFPS, maxFPSBk)
+
+A tick of the main loop draws a picture unless `core::DrawSchedule` says
+otherwise (`WOWEE_DRAW_EVERY=N`, or a host deciding per tick); input, game
+state and the interface run on every tick either way: docs/draw-schedule.md.
+
+The main loop applies build 8606's maxFPS and maxFPSBk CVars (both default 0)
+through `core::nativeFrameLimit`. Measured on the original under Wine with a
+frame-counting OnUpdate script and another program in front:
+
+| maxFPS | maxFPSBk | in front | behind | minimised |
+|---|---|---|---|---|
+| 0 | 0 | vsync | vsync | one frame every ~255 ms |
+| 0 | 10 | vsync | vsync | vsync |
+| 30 | 0 | 30 | 30 | one frame every ~255 ms |
+| 30 | 10 | 30 | 10 | 10 |
+| 30 | 50 | 30 | 30 | - |
+
+"Behind" means no window of this client has the keyboard. This client's own
+frame limit setting still applies; the stricter cap wins. `Frame pacing:`
+lines in the log record each change of state and cap. The 2.4.3 cap waits are
+sleeps: at maxFPS 10 the original used a tenth of its 60 fps CPU.
+
+Gotchas:
+
+- Native clients on the pairs are pinned to CPUs 0-1 by `processAffinityMask
+  "3"` in Config.wtf, and Wow.exe re-pins threads to it itself. With 15-20
+  pairs up they share two cores, run 10-25 fps and show about 0.1 core each.
+  That is starvation, not pacing. Unpinned, the original costs about 1.1
+  cores at 60 fps, focused or not.
+- Under Wine 11, losing X focus alone (an override-redirect window) does not
+  put the original in the background; only a WM activation of another window
+  (`_NET_ACTIVE_WINDOW`) or a minimise does. Wine's `+win` trace shows
+  `set_foreground_window` when it happens.
+- On an X server that draws in main memory (Xvfb, Xvnc), `vkQueuePresentKHR`
+  makes the NVIDIA driver read the frame back and write every pixel into the
+  X socket: 13 ms of the main thread per frame at 1280x720, 4 ms at 640x360,
+  FIFO and IMMEDIATE alike. The client presents through MIT-SHM there instead
+  (`src/rendering/x11_shm_presenter.cpp`; 0.9 ms and 0.4 ms) and logs
+  "Frames are presented through shared memory". `WOWEE_X11_SHM_PRESENT=0`
+  keeps the driver's present, `=1` fails start-up when the shared-memory path
+  is not available. `WOWEE_FRAME_PROFILE=1` reports either as
+  `endFrame/present`. A second window (the map window) is still presented by
+  the driver.

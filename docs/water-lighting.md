@@ -46,3 +46,53 @@ water RGB (61.04,60.70,60.80), close to native (60.82,60.60,60.60). Dry terrain
 also becomes brighter. Brightness differences in screenshot averages alone
 cannot justify water shader compensation; establish matching runtime settings,
 camera, time and weather first.
+
+## Viewing angle and optical depth
+
+Legacy TBC water (`water.frag.glsl` `legacyWmoMode`) scales optical depth by
+`1 / max(|viewDir.z|, 0.05)` (and MCLQ `depth_byte = floor(9 * depth_yards)`
+by `255 / 90` for a 10-yard optical depth ramp), obscuring submerged geometry
+at grazing viewing angles while keeping shorelines smooth where `LiquidDepth`
+is zero. Evidence: `_experiments/20261120T100100Z.waterfall_and_water_fresnel/`
+in the workspace.
+
+## Underwater lighting
+
+Underwater lighting uses water height at the camera, independently of swimming.
+Terrain water and WMO pools both receive underwater fog. Surface swimmers keep
+the orbit camera above water; diving below surface float depth keeps it below.
+Both limits shorten the pivot-to-eye ray and preserve the requested zoom.
+Swimming disables the artificial camera floor at player feet, so underwater
+upward views can place the eye below the player. Real geometry still obstructs
+the camera. Validate with live pitch sweeps in both swimming states and
+camera-only above/below captures while leaving the swimmer submerged.
+
+## Terrain water, magma and slime
+
+TBC MCLQ freshwater preserves per-vertex depth and authored surface height
+through both individual and merged terrain meshes. Liquid IDs use the same
+1=water, 2=ocean, 3=magma, 4=slime convention as the renderer. Legacy terrain
+freshwater uses the animated lake texture and outdoor zone lighting shared
+with exterior WMO pools. Terrain ocean rendering remains a separate material.
+Terrain freshwater repeats its texture every four liquid cells (16.67 yards),
+including merged tile meshes; WMO pools repeat once per liquid cell.
+`build/bin/test_adt_truncation '[adt][water]'` checks MCLQ depth, liquid IDs
+and magma s,t.
+
+TBC magma and slime follow `psLiquidMagma.bls`/`vsLiquidMagma.bls`: opaque
+vertex colour times one animated texture (`XTextures/lava/lava.N.blp`,
+`slime/slime.N.blp`, 30 frames per 1.25 s), unlit and fogged. Texture
+coordinates are the authored vertex s,t. Fits of native 2.4.3 captures give:
+MCLQ (ADT) texture repeats every 256/3 s,t units and drifts +0.025/s along s;
+MLIQ (WMO) repeats every 256 units and drifts +0.1/s along t. Vertex colour is
+white on terrain and MOMT color2 for interior WMO groups (0x959595: Blackrock
+Mountain lava measured 0.585 of its texels). Outland terrain magma (all of it in
+Shadowmoon Valley) draws `XTextures/lavagreen`. No TBC data selects that set:
+LiquidType.dbc has four fields (ID, name, type, spell) and no textures, and
+AreaTable.dbc's LiquidType overrides (fields 29-32: water, ocean, magma, slime)
+are used only by Naxxramas slime 21, Hyjal Summit water 61 and Serpentshrine
+water 41; the magma override is 0 in all 1643 rows. So the map selects it. Native's extra red brightness on lava is full-screen glow
+(`ffxGlow`); with it off native lava equals its texels. Gotcha: magma s,t wrap
+by multiples of 256 inside visible quads, which is seamless only at the 256/3
+repeat. Evidence and fitting scripts (`uvfit.py`, `wmofit.py`, `burst.py`):
+`_experiments/20261118T180500Z.lava_rendering/` in the workspace.

@@ -8,4 +8,4 @@ Built standalone (`_STANDALONE_`, `ft_grays_raster` renamed to
 `wowee_ft2110_grays_raster`) into `wowee_ft2110_grays`; `src/ui/ft2110_grays.c`
 feeds it outlines loaded by the system FreeType. The 2.4.3 client's interface
 glyphs match this rasterizer's coverage, not current FreeType's (curves are
-flattened differently). See README.md, "Interface glyph raster".
+flattened differently). See [Interface glyph raster](../../docs/tbc-widget-layout.md#interface-glyph-raster).
