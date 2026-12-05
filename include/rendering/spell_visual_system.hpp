@@ -151,9 +151,6 @@ public:
     uint32_t channelAnimation(uint32_t visualId);
     /// True when the visual's ChannelKit carries CharProc 10 (Fishing Line).
     [[nodiscard]] bool hasFishingLine(uint32_t visualId);
-    [[nodiscard]] bool hasPrecastSound(uint32_t visualId);
-    [[nodiscard]] bool hasCastSound(uint32_t visualId);
-    [[nodiscard]] bool hasImpactSound(uint32_t visualId);
     [[nodiscard]] uint32_t missileSoundId(uint32_t visualId);
     [[nodiscard]] uint32_t animEventSoundId(uint32_t visualId);
     [[nodiscard]] uint32_t playMissileSound(uint32_t visualId, const glm::vec3& worldPosition);
@@ -289,13 +286,6 @@ public:
     /// before (the interrupt's SMSG_SPELL_FAILURE comes ahead of the death).
     void removeCasterStages(uint32_t attachInstanceId);
 
-    /// Clear any active SpellVisualKit CharProc 13 light tint on attachInstanceId.
-    void clearUnitKitLight(uint32_t attachInstanceId);
-
-    /// Clear attachInstanceId's CharProc 13 kit light and re-apply kit lights from
-    /// any surviving aura visuals (e.g. death-persistent auras such as Stolen Soul
-    /// Visual 32395 / kit 6374 after unit death clears caster/non-persistent lights).
-    void reapplyAuraKitLights(uint32_t attachInstanceId);
 
     /// True if a precast tagged with `precastSpellId` should be retired by a
     /// cancellation request for `cancelSpellId` (0 = cancel all precasts on unit).

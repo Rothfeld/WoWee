@@ -100,7 +100,6 @@ public:
     /// WorldStateZoneSounds.dbc changed value.
     bool setWorldStates(const std::unordered_map<uint32_t, uint32_t>& states);
     bool setWorldState(uint32_t worldStateId, uint32_t value);
-    void clearWorldStates();
     [[nodiscard]] uint32_t getWorldStateValue(uint32_t worldStateId) const;
     [[nodiscard]] const std::vector<WorldStateZoneSoundOverride>& getWorldStateZoneSounds() const {
         return worldStateZoneSounds_;

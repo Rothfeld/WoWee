@@ -1,4 +1,5 @@
 #include <catch_amalgamated.hpp>
+#include "test_support.hpp"
 #include "pipeline/m2_loader.hpp"
 #include "rendering/missile_homing.hpp"
 #include "rendering/quest_marker_renderer.hpp"
@@ -32,16 +33,7 @@ M2Model makeModelWithReleaseEvent(uint32_t animId, uint32_t timeMs, uint16_t bon
     return model;
 }
 
-std::vector<uint8_t> readFileBytes(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) return {};
-    const auto sz = in.tellg();
-    if (sz <= 0) return {};
-    std::vector<uint8_t> buf(static_cast<size_t>(sz));
-    in.seekg(0);
-    in.read(reinterpret_cast<char*>(buf.data()), sz);
-    return buf;
-}
+
 
 }  // namespace
 
@@ -198,7 +190,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
     const std::filesystem::path dataDir(dataEnv);
 
     auto loadAndResolve = [&](const char* relPath, uint32_t animId) -> std::pair<M2Model, SpellLaunchOrigin> {
-        const auto bytes = readFileBytes(dataDir / relPath);
+        const auto bytes = wowee::test::readFile(dataDir / relPath);
         REQUIRE(!bytes.empty());
         M2Model model = M2Loader::load(bytes);
         auto origin = resolveSpellLaunchOrigin(&model, animId, -1, false);
@@ -253,7 +245,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
     }
 
     SECTION("BloodElfMale.m2 and HumanMale.m2 bow release samples raised HandLeft (2) at AttackBow (46, t=0), never behind-back HandRight (1)") {
-        const auto beBytes = readFileBytes(dataDir / "character/bloodelf/male/bloodelfmale.m2");
+        const auto beBytes = wowee::test::readFile(dataDir / "character/bloodelf/male/bloodelfmale.m2");
         REQUIRE(!beBytes.empty());
         const M2Model bloodElf = M2Loader::load(beBytes);
 
@@ -275,7 +267,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
         CHECK(attackBowLeft[3].z > 1.35f);
         CHECK(attackBowLeft[3].z < 1.65f);
 
-        const auto hmBytes = readFileBytes(dataDir / "character/human/male/humanmale.m2");
+        const auto hmBytes = wowee::test::readFile(dataDir / "character/human/male/humanmale.m2");
         REQUIRE(!hmBytes.empty());
         const M2Model human = M2Loader::load(hmBytes);
         glm::mat4 humanBowLeft(1.0f);
@@ -287,7 +279,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
     SECTION("Cast/channel beam origin resolves $CSL/$CSR on sequence, $CST on TitanFemale chest and EyeStalkOfKathune eyeball") {
         // TitanFemale (Maiden of Virtue, displayId 16198) lacks SpellCastDirected (53);
         // authors $CST at centered chest (bone 77, z=4.44), not HandLeft (2, y=+1.47, z=3.64).
-        const auto tfBytes = readFileBytes(dataDir / "creature/titanfemale/titanfemale.m2");
+        const auto tfBytes = wowee::test::readFile(dataDir / "creature/titanfemale/titanfemale.m2");
         REQUIRE(!tfBytes.empty());
         const M2Model titanFemale = M2Loader::load(tfBytes);
         const auto tfBeam = resolveBeamStartOrigin(&titanFemale, 53, -1);
@@ -299,7 +291,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
         // EyeStalkOfKathune (Naxxramas Eye Stalk, displayId 15788) lacks ChannelCastDirected (124);
         // Mind Flay (29407, SV 277, MissileAttachment=-1) originates from its eyeball $CST
         // (bone 18, z=5.87), not Chest attachment 34 at the trunk base (z=1.89).
-        const auto stalkBytes = readFileBytes(dataDir / "creature/eyestalkofkathune/eyestalkofkathune.m2");
+        const auto stalkBytes = wowee::test::readFile(dataDir / "creature/eyestalkofkathune/eyestalkofkathune.m2");
         REQUIRE(!stalkBytes.empty());
         const M2Model eyeStalk = M2Loader::load(stalkBytes);
         const auto stalkBeam = resolveBeamStartOrigin(&eyeStalk, 124, -1);
@@ -309,7 +301,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
         CHECK(stalkBeam.localOffset.z == Catch::Approx(5.87f).margin(0.05f));
 
         // ScourgeMale authors $CSR (right hand, -Y) on SpellCastDirected (53).
-        const auto smBytes = readFileBytes(dataDir / "character/scourge/male/scourgemale.m2");
+        const auto smBytes = wowee::test::readFile(dataDir / "character/scourge/male/scourgemale.m2");
         REQUIRE(!smBytes.empty());
         const M2Model scourgeMale = M2Loader::load(smBytes);
         const auto smBeam = resolveBeamStartOrigin(&scourgeMale, 53, -1);
@@ -317,7 +309,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
         CHECK(smBeam.localOffset.y < -0.1f);
 
         // HumanFemale authors $CSL (left hand, +Y) on SpellCastDirected (53).
-        const auto hfBytes = readFileBytes(dataDir / "character/human/female/humanfemale.m2");
+        const auto hfBytes = wowee::test::readFile(dataDir / "character/human/female/humanfemale.m2");
         REQUIRE(!hfBytes.empty());
         const M2Model humanFemale = M2Loader::load(hfBytes);
         const auto hfBeam = resolveBeamStartOrigin(&humanFemale, 53, -1);
@@ -326,7 +318,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
     }
 
     SECTION("Netherspite (taerar.m2) Base (19) sits at ground origin while Chest (34) sits +5.96m up; InvisibleStalker.m2 Chest (34) sits at +1.883m") {
-        const auto taerarBytes = readFileBytes(dataDir / "creature/dragon/taerar.m2");
+        const auto taerarBytes = wowee::test::readFile(dataDir / "creature/dragon/taerar.m2");
         REQUIRE(!taerarBytes.empty());
         const M2Model taerar = M2Loader::load(taerarBytes);
 
@@ -348,7 +340,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
 
         // Portal stalker (InvisibleStalker.m2, displayId 16946, displayScale 2.0):
         // att 34 sits at z = +1.8825m in model space -> +3.765m at displayScale 2.0.
-        const auto stalkerBytes = readFileBytes(dataDir / "creature/invisiblestalker/invisiblestalker.m2");
+        const auto stalkerBytes = wowee::test::readFile(dataDir / "creature/invisiblestalker/invisiblestalker.m2");
         REQUIRE(!stalkerBytes.empty());
         const M2Model stalker = M2Loader::load(stalkerBytes);
         const M2Attachment* stalkerChest = nullptr;
@@ -360,7 +352,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
     }
 
     SECTION("Quagmirran (FungalGiant.m2) Acid Spray MissileAttachment=5 resolves to centered mouth Breath (17), not side HandLeft (2)") {
-        const auto fgBytes = readFileBytes(dataDir / "creature/fungalgiant/fungalgiant.m2");
+        const auto fgBytes = wowee::test::readFile(dataDir / "creature/fungalgiant/fungalgiant.m2");
         REQUIRE(!fgBytes.empty());
         const M2Model fungalGiant = M2Loader::load(fgBytes);
 
@@ -397,7 +389,7 @@ TEST_CASE("M2Loader parses TBC 2.4.3 $CSL/$CSR/$CST release events across races 
                  "character/human/male/humanmale.m2",
                  "character/tauren/male/taurenmale.m2",
              }) {
-            const auto bytes = readFileBytes(dataDir / relPath);
+            const auto bytes = wowee::test::readFile(dataDir / relPath);
             REQUIRE(!bytes.empty());
             const M2Model m = M2Loader::load(bytes);
 
@@ -517,7 +509,7 @@ TEST_CASE("CastKit breath release-event gating and CastKit-to-StateKit same-mode
     const char* envTbc = std::getenv("WOWEE_TBC_DATA_DIR");
     const std::filesystem::path tbcRoot = envTbc && *envTbc
         ? std::filesystem::path(envTbc)
-        : std::filesystem::path("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+        : std::filesystem::path("Data/expansions/tbc");
     if (std::filesystem::exists(tbcRoot / "creature/drake/orcdrakerider.m2")) {
         // UBRS Gyth (OrcDrakeRider.m2, displayId 9723) and Drake.m2 (9806):
         // 53:SpellCastDirected cocks the neck right during [0..200 ms] and fires $CSR at 234 ms.
@@ -525,7 +517,7 @@ TEST_CASE("CastKit breath release-event gating and CastKit-to-StateKit same-mode
                  "creature/drake/orcdrakerider.m2",
                  "creature/drake/drake.m2",
              }) {
-            const auto bytes = readFileBytes(tbcRoot / rel);
+            const auto bytes = wowee::test::readFile(tbcRoot / rel);
             REQUIRE(!bytes.empty());
             const M2Model drake = M2Loader::load(bytes);
             const auto* ev = findSequenceSpellReleaseEvent(&drake, 53u);
@@ -533,7 +525,7 @@ TEST_CASE("CastKit breath release-event gating and CastKit-to-StateKit same-mode
             CHECK(ev->timeMs == 234u);
         }
         // Dragon.m2 (Onyxia / Nefarian / Chromaggus): 53:SpellCastDirected fires $CST at 500 ms.
-        const auto dragonBytes = readFileBytes(tbcRoot / "creature/dragon/dragon.m2");
+        const auto dragonBytes = wowee::test::readFile(tbcRoot / "creature/dragon/dragon.m2");
         REQUIRE(!dragonBytes.empty());
         const M2Model dragon = M2Loader::load(dragonBytes);
         const auto* dragonEv = findSequenceSpellReleaseEvent(&dragon, 53u);
@@ -549,7 +541,7 @@ TEST_CASE("CastKit breath release-event gating and CastKit-to-StateKit same-mode
                  "interface/buttons/talktomeblue.m2",
                  "interface/buttons/talktomequestion_ltblue.m2",
              }) {
-            const auto qBytes = readFileBytes(tbcRoot / rel);
+            const auto qBytes = wowee::test::readFile(tbcRoot / rel);
             REQUIRE(!qBytes.empty());
             const M2Model qm = M2Loader::load(qBytes);
             REQUIRE(qm.sequences.size() >= 2);

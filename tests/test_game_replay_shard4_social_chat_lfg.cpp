@@ -80,21 +80,6 @@ std::string evalLua(lua_State* L, const std::string& expr) {
     return out;
 }
 
-void writePackedGuid(Packet& p, uint64_t guid) {
-    uint8_t mask = 0;
-    uint8_t bytes[8];
-    int count = 0;
-    for (int i = 0; i < 8; ++i) {
-        uint8_t b = static_cast<uint8_t>((guid >> (i * 8)) & 0xFFu);
-        if (b != 0) {
-            mask |= static_cast<uint8_t>(1u << i);
-            bytes[count++] = b;
-        }
-    }
-    p.writeUInt8(mask);
-    for (int i = 0; i < count; ++i) p.writeUInt8(bytes[i]);
-}
-
 }  // namespace
 
 TEST_CASE("TBC GM tickets: SMSG_GMTICKET_GETTICKET, CMSG_GMTICKET_CREATE, SMSG_GM_TICKET_STATUS_UPDATE, CMSG_GMSURVEY_SUBMIT",
@@ -366,7 +351,7 @@ TEST_CASE("TBC Groups: MSG_PARTY_ASSIGNMENT, SMSG_GROUP_LIST battleGroup/guid, S
     });
     {
         Packet stats(wireOpcode(Opcode::SMSG_PARTY_MEMBER_STATS_FULL));
-        writePackedGuid(stats, kMateGuid);
+        stats.writePackedGuid(kMateGuid);
         constexpr uint32_t kPetFlags = 0x0001u | 0x0400u | 0x0800u | 0x1000u | 0x2000u |
                                        0x4000u | 0x8000u | 0x10000u | 0x20000u | 0x40000u;
         stats.writeUInt32(kPetFlags);

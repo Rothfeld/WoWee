@@ -529,7 +529,7 @@ TEST_CASE("Shipped TBC pillar-of-light, Lightwell, portal, campfire, and chest M
     if (const char* env = std::getenv("WOWEE_TBC_DATA_DIR"); env && *env) {
         tbcRoot = env;
     } else {
-        tbcRoot = "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+        tbcRoot = "Data/expansions/tbc";
     }
     if (!fs::is_directory(tbcRoot)) return;
 
@@ -925,7 +925,7 @@ TEST_CASE("Shipped TBC doodads occlude unit picks by collision mesh while bushes
     if (const char* env = std::getenv("WOWEE_TBC_DATA_DIR"); env && *env) {
         tbcRoot = env;
     } else {
-        tbcRoot = "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+        tbcRoot = "Data/expansions/tbc";
     }
     if (!fs::is_directory(tbcRoot)) return;
 

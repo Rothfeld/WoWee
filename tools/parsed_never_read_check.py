@@ -68,6 +68,10 @@ PARSER = re.compile(r"world_packets.*\.cpp$")
 #: rather than a count: a ceiling of twelve cannot tell a field being answered
 #: from a new one arriving to replace it.
 EXPECTED = {
+    # CMaNGOS PlayerMenu::SendQuestGiverOfferReward gets true at every call
+    # site. QuestFrame.lua confirms the reward on the player's button press.
+    # Preserve the wire flag in parser fixtures; there is no second TBC path.
+    ("QuestOfferRewardData", "enableNext"): "TBC server always sets the offer flag; UI confirms the chosen reward",
     # 3.3.5's GetLootSlotInfo returns five values and none of them is this one;
     # the quest border on a loot square arrives in a later expansion. The bag
     # and bank frames do draw one, from GetContainerItemQuestInfo, which is a
@@ -166,12 +170,12 @@ def structs_and_accessors():
     return fields, accessors
 
 
-def mentions(skip=None):
+def mentions(skip=()):
     """(parser counts, everywhere-else counts) - the header is neither."""
     parser, other = collections.Counter(), collections.Counter()
     sources = list((ROOT / "src").rglob("*.cpp")) + list((ROOT / "include").rglob("*.hpp"))
     for p in sources:
-        if p.name == skip or p.resolve() == HDR.resolve():
+        if p.name in skip or p.resolve() == HDR.resolve():
             continue
         # A name that appears only in a comment is not a read.
         s = re.sub(r"//[^\n]*|/\*.*?\*/", "", p.read_text(errors="ignore"), flags=re.S)
@@ -181,7 +185,7 @@ def mentions(skip=None):
     return parser, other
 
 
-def unread(fields, accessors, skip=None):
+def unread(fields, accessors, skip=()):
     parser, other = mentions(skip)
     plain, via = [], []
     for sname, fs in fields.items():
@@ -198,13 +202,13 @@ def unread(fields, accessors, skip=None):
 def main():
     fields, accessors = structs_and_accessors()
 
-    # The canary. GetLootSlotInfo is the one reader of LootItem.lootSlotType,
-    # so hiding its file must bring that field back. If it does not, the
+    # The inventory API reads lootSlotType for locked slots, and auto-loot
+    # checks it before taking a slot. Hiding both must reveal it. Otherwise the
     # comparison is broken and the empty report below means nothing - which is
     # precisely how the first version of this passed while seeing nothing.
-    hidden, _ = unread(fields, accessors, skip="lua_inventory_api.cpp")
+    hidden, _ = unread(fields, accessors, skip=("lua_inventory_api.cpp", "inventory_handler.cpp"))
     if not any(f == "lootSlotType" for _, f, _ in hidden):
-        print("  CANARY FAILED: hiding the one reader did not surface the field.")
+        print("  CANARY FAILED: hiding the readers did not surface the field.")
         print("  Every count below is meaningless. Do not believe the zero.\n")
         return 1
 

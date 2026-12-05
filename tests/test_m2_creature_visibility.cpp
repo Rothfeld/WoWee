@@ -27,7 +27,7 @@ std::filesystem::path resolveTbcDataDir() {
         if (std::filesystem::exists(p)) return p;
     }
     const std::filesystem::path workspaceDefault(
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc");
+        "Data/expansions/tbc");
     if (std::filesystem::exists(workspaceDefault)) return workspaceDefault;
     return {};
 }

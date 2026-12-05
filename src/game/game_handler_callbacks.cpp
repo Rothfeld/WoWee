@@ -265,7 +265,8 @@ void GameHandler::handleAuthResponse(network::Packet& packet) {
     if (response.isQueued()) {
         authQueued_ = true;
         authQueuePosition_ = response.queuePosition;
-        LOG_INFO("AUTH_WAIT_QUEUE - position in queue: ", authQueuePosition_);
+        LOG_INFO("AUTH_WAIT_QUEUE - position in queue: ", authQueuePosition_,
+                 ", free character migration offered: ", response.realmHasFreeCharMigration);
         fireAddonEvent("AUTH_WAIT_QUEUE", {std::to_string(authQueuePosition_)});
         return;
     }
@@ -505,11 +506,7 @@ const Character* GameHandler::getActiveCharacter() const {
     }
     return nullptr;
 }
-void GameHandler::playErrorSpeech(audio::PlayerErrorSpeech type) {
-    auto* ac = services_.audioCoordinator;
-    if (!ac) return;
-    auto* voice = ac->getPlayerVoiceManager();
-    if (!voice) return;
+std::pair<uint8_t, uint8_t> GameHandler::playerVoiceIdentity() const {
     uint8_t raceId = static_cast<uint8_t>(playerRace_);
     uint8_t gender = 0;
     if (const Character* ch = getActiveCharacter()) {
@@ -520,6 +517,15 @@ void GameHandler::playErrorSpeech(audio::PlayerErrorSpeech type) {
         if (raceId == 0) raceId = static_cast<uint8_t>(bytes0 & 0xFFu);
         gender = static_cast<uint8_t>((bytes0 >> 16u) & 0xFFu);
     }
+    return {raceId, gender};
+}
+
+void GameHandler::playErrorSpeech(audio::PlayerErrorSpeech type) {
+    auto* ac = services_.audioCoordinator;
+    if (!ac) return;
+    auto* voice = ac->getPlayerVoiceManager();
+    if (!voice) return;
+    const auto [raceId, gender] = playerVoiceIdentity();
     if (raceId == 0) return;
     voice->playError(type, raceId, gender);
 }
@@ -530,16 +536,7 @@ void GameHandler::playGameErrorSpeech(std::string_view gameErrorName) {
     if (!ac) return;
     auto* voice = ac->getPlayerVoiceManager();
     if (!voice) return;
-    uint8_t raceId = static_cast<uint8_t>(playerRace_);
-    uint8_t gender = 0;
-    if (const Character* ch = getActiveCharacter()) {
-        raceId = static_cast<uint8_t>(ch->race);
-        gender = static_cast<uint8_t>(toServerGender(ch->gender));
-    } else if (const auto self = entityController_ ? entityController_->getEntityManager().getEntity(playerGuid) : nullptr) {
-        const uint32_t bytes0 = self->getField(fieldIndex(UF::UNIT_FIELD_BYTES_0));
-        if (raceId == 0) raceId = static_cast<uint8_t>(bytes0 & 0xFFu);
-        gender = static_cast<uint8_t>((bytes0 >> 16u) & 0xFFu);
-    }
+    const auto [raceId, gender] = playerVoiceIdentity();
     if (raceId == 0) return;
     (void)voice->playGameError(gameErrorName, raceId, gender);
 }
@@ -1277,30 +1274,35 @@ const std::string& GameHandler::getTradePeerName() const {
     if (inventoryHandler_) return inventoryHandler_->getTradePeerName();
     return tradePeerName_;
 }
+namespace {
+void copyTradeSlots(const std::array<InventoryHandler::TradeSlot, GameHandler::TRADE_SLOT_COUNT>& src,
+                    std::array<GameHandler::TradeSlot, GameHandler::TRADE_SLOT_COUNT>& converted) {
+    for (size_t i = 0; i < src.size(); i++) {
+        converted[i].itemId = src[i].itemId;
+        converted[i].displayId = src[i].displayId;
+        converted[i].stackCount = src[i].stackCount;
+        converted[i].itemGuid = src[i].itemGuid;
+        converted[i].occupied = (src[i].itemId != 0);
+        converted[i].wrapped = src[i].wrapped;
+        converted[i].giftCreatorGuid = src[i].giftCreatorGuid;
+        converted[i].permEnchantId = src[i].permEnchantId;
+        converted[i].socketEnchantIds = src[i].socketEnchantIds;
+        converted[i].creatorGuid = src[i].creatorGuid;
+        converted[i].spellCharges = src[i].spellCharges;
+        converted[i].suffixFactor = src[i].suffixFactor;
+        converted[i].randomPropertyId = src[i].randomPropertyId;
+        converted[i].lockId = src[i].lockId;
+        converted[i].maxDurability = src[i].maxDurability;
+        converted[i].durability = src[i].durability;
+        converted[i].appliedSpellId = src[i].appliedSpellId;
+    }
+}
+} // namespace
+
 const std::array<GameHandler::TradeSlot, GameHandler::TRADE_SLOT_COUNT>& GameHandler::getMyTradeSlots() const {
     if (inventoryHandler_) {
-        // Convert InventoryHandler::TradeSlot → GameHandler::TradeSlot (different struct layouts)
         static std::array<TradeSlot, TRADE_SLOT_COUNT> converted{};
-        const auto& src = inventoryHandler_->getMyTradeSlots();
-        for (size_t i = 0; i < TRADE_SLOT_COUNT; i++) {
-            converted[i].itemId = src[i].itemId;
-            converted[i].displayId = src[i].displayId;
-            converted[i].stackCount = src[i].stackCount;
-            converted[i].itemGuid = src[i].itemGuid;
-            converted[i].occupied = (src[i].itemId != 0);
-            converted[i].wrapped = src[i].wrapped;
-            converted[i].giftCreatorGuid = src[i].giftCreatorGuid;
-            converted[i].permEnchantId = src[i].permEnchantId;
-            converted[i].socketEnchantIds = src[i].socketEnchantIds;
-            converted[i].creatorGuid = src[i].creatorGuid;
-            converted[i].spellCharges = src[i].spellCharges;
-            converted[i].suffixFactor = src[i].suffixFactor;
-            converted[i].randomPropertyId = src[i].randomPropertyId;
-            converted[i].lockId = src[i].lockId;
-            converted[i].maxDurability = src[i].maxDurability;
-            converted[i].durability = src[i].durability;
-            converted[i].appliedSpellId = src[i].appliedSpellId;
-        }
+        copyTradeSlots(inventoryHandler_->getMyTradeSlots(), converted);
         return converted;
     }
     return myTradeSlots_;
@@ -1308,26 +1310,7 @@ const std::array<GameHandler::TradeSlot, GameHandler::TRADE_SLOT_COUNT>& GameHan
 const std::array<GameHandler::TradeSlot, GameHandler::TRADE_SLOT_COUNT>& GameHandler::getPeerTradeSlots() const {
     if (inventoryHandler_) {
         static std::array<TradeSlot, TRADE_SLOT_COUNT> converted{};
-        const auto& src = inventoryHandler_->getPeerTradeSlots();
-        for (size_t i = 0; i < TRADE_SLOT_COUNT; i++) {
-            converted[i].itemId = src[i].itemId;
-            converted[i].displayId = src[i].displayId;
-            converted[i].stackCount = src[i].stackCount;
-            converted[i].itemGuid = src[i].itemGuid;
-            converted[i].occupied = (src[i].itemId != 0);
-            converted[i].wrapped = src[i].wrapped;
-            converted[i].giftCreatorGuid = src[i].giftCreatorGuid;
-            converted[i].permEnchantId = src[i].permEnchantId;
-            converted[i].socketEnchantIds = src[i].socketEnchantIds;
-            converted[i].creatorGuid = src[i].creatorGuid;
-            converted[i].spellCharges = src[i].spellCharges;
-            converted[i].suffixFactor = src[i].suffixFactor;
-            converted[i].randomPropertyId = src[i].randomPropertyId;
-            converted[i].lockId = src[i].lockId;
-            converted[i].maxDurability = src[i].maxDurability;
-            converted[i].durability = src[i].durability;
-            converted[i].appliedSpellId = src[i].appliedSpellId;
-        }
+        copyTradeSlots(inventoryHandler_->getPeerTradeSlots(), converted);
         return converted;
     }
     return peerTradeSlots_;

@@ -25,6 +25,8 @@ endif()
 
 # Options
 option(BUILD_SHARED_LIBS "Build shared libraries" OFF)
+option(WOWEE_BUILD_FRAMEXML_RUN
+       "Build the headless FrameXML runner (tools/framexml_run.cpp)" OFF)
 option(WOWEE_BUILD_TESTS "Build tests" ON)
 option(WOWEE_ENABLE_ASAN "Enable AddressSanitizer + UBSan (applied to all build configs; pairs well with Debug)" OFF)
 option(WOWEE_ENABLE_TRACY "Enable Tracy profiler instrumentation" OFF)
@@ -482,10 +484,7 @@ endif()
 #
 #   cmake -B build -DWOWEE_SHADER_DEBUG_INFO=ON && cmake --build build
 #
-# Off by default and worth keeping that way: it disables optimisation as well,
-# since an optimised shader has no line numbers left to report. The .spv files
-# are tracked, so a debug build rewrites them in place - check them out again
-# before committing anything else.
+# Generated SPIR-V stays in the build tree in both configurations.
 option(WOWEE_SHADER_DEBUG_INFO
        "Compile shaders unoptimised and with debug info, so GPU validation can name a line" OFF)
 
@@ -509,6 +508,11 @@ function(compile_shaders TARGET_NAME)
     # left alone, since their .spv are tracked and a rebuild rewrites them.
     file(GLOB GLSL_INCLUDES CONFIGURE_DEPENDS "${SHADER_DIR}/*.glsli")
     set(SPV_OUTPUTS)
+    if(WOWEE_SHADER_DEBUG_INFO)
+        set(SHADER_FLAGS -O0 -g)
+    else()
+        set(SHADER_FLAGS -O)
+    endif()
 
     foreach(GLSL_FILE ${GLSL_SOURCES})
         get_filename_component(FILE_NAME ${GLSL_FILE} NAME)
@@ -537,7 +541,7 @@ function(compile_shaders TARGET_NAME)
         endif()
         add_custom_command(
             OUTPUT ${SPV_FILE}
-            COMMAND ${GLSLC} -fshader-stage=${SHADER_STAGE} -O ${GLSL_FILE} -o ${SPV_FILE}
+            COMMAND ${GLSLC} -fshader-stage=${SHADER_STAGE} ${SHADER_FLAGS} ${GLSL_FILE} -o ${SPV_FILE}
             DEPENDS ${SHADER_DEPS}
             COMMENT "Compiling SPIR-V: ${FILE_NAME} -> ${SPV_NAME}"
             VERBATIM
@@ -560,7 +564,7 @@ function(compile_shaders TARGET_NAME)
         separate_arguments(VARIANT_ARGS UNIX_COMMAND "${VARIANT_ARGS}")
         add_custom_command(
             OUTPUT ${SPV_DIR}/${VARIANT_OUT}
-            COMMAND ${GLSLC} -fshader-stage=compute ${VARIANT_ARGS} -O
+            COMMAND ${GLSLC} -fshader-stage=compute ${VARIANT_ARGS} ${SHADER_FLAGS}
                     ${SHADER_DIR}/${VARIANT_SRC} -o ${SPV_DIR}/${VARIANT_OUT}
             DEPENDS ${SHADER_DIR}/${VARIANT_SRC} ${GLSL_INCLUDES}
             COMMENT "Compiling SPIR-V: ${VARIANT_SRC} -> ${VARIANT_OUT}"
@@ -817,6 +821,7 @@ set(WOWEE_SOURCES
     src/rendering/bone_slots.cpp
     src/rendering/normal_map.cpp
     src/rendering/m2_renderer.cpp
+    src/rendering/m2_renderer_events.cpp
     src/rendering/m2_renderer_render.cpp
     src/rendering/m2_renderer_particles.cpp
     src/rendering/m2_renderer_instance.cpp
@@ -1780,8 +1785,6 @@ endif()
 #
 # The expansion's directory, not the Data root: given the root it finds no
 # FrameXML, loads nothing, and reports no errors.
-option(WOWEE_BUILD_FRAMEXML_RUN
-       "Build the headless FrameXML runner (tools/framexml_run.cpp)" OFF)
 if(WOWEE_BUILD_FRAMEXML_RUN)
     set(WOWEE_HEADLESS_SOURCES ${WOWEE_SOURCES})
     list(REMOVE_ITEM WOWEE_HEADLESS_SOURCES src/main.cpp)
@@ -1860,7 +1863,10 @@ if(WOWEE_BUILD_RT_PROBE)
     target_include_directories(rt_probe SYSTEM PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/extern
         ${CMAKE_CURRENT_SOURCE_DIR}/extern/vk-bootstrap/src)
-    add_dependencies(rt_probe wowee_version wowee_shaders)
+    add_dependencies(rt_probe wowee_version)
+    if(TARGET wowee_shaders)
+        add_dependencies(rt_probe wowee_shaders)
+    endif()
     if(TARGET opcodes-generate)
         add_dependencies(rt_probe opcodes-generate)
     endif()

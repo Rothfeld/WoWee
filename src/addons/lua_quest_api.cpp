@@ -69,11 +69,6 @@ std::string serverText(lua_State* L, const std::string& text) {
     return game::resolveTextTokens(text, subject);
 }
 
-// Declared in lua_api_helpers.hpp.
-int questLogRowForQuest(game::GameHandler* gh, uint32_t questId) {
-    return gh ? gh->questLogIndexOf(questId) : 0;
-}
-
 namespace {
 
 /// The quest at an index, or null when that row is a header or the index is off

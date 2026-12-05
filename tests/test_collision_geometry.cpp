@@ -495,7 +495,7 @@ std::filesystem::path findTbcDataDir() {
         std::filesystem::path p(env);
         if (std::filesystem::exists(p / "world/wmo/dungeon/qt_sunwell/sunwell.wmo")) return p;
     }
-    const std::filesystem::path fallback("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+    const std::filesystem::path fallback("Data/expansions/tbc");
     if (std::filesystem::exists(fallback / "world/wmo/dungeon/qt_sunwell/sunwell.wmo")) return fallback;
     return {};
 }

@@ -84,6 +84,10 @@ AllocatedImage createImage(VkDevice device, VmaAllocator allocator,
                       reinterpret_cast<uint64_t>(result.image), name);
     }
 
+    // Transfer-only images have no legal view and are used directly by blit commands.
+    constexpr VkImageUsageFlags transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if ((usage & ~transfer) == 0) return result;
+
     // Create image view
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -105,6 +109,7 @@ AllocatedImage createImage(VkDevice device, VmaAllocator allocator,
 
     if (vkCreateImageView(device, &viewInfo, nullptr, &result.imageView) != VK_SUCCESS) {
         LOG_ERROR("Failed to create image view");
+        destroyImage(device, allocator, result);
     }
 
     return result;

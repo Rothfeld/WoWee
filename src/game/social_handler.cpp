@@ -3316,12 +3316,12 @@ void SocialHandler::handleGuildEvent(network::Packet& packet) {
             // suppressed - the roster's idea of who is online is not the
             // player's idea of what is worth reading.
             if (data.numStrings >= 1 && guildMemberOnlineTransition(data.strings[0], true) &&
-                addons::storedCVarValue("guildMemberNotify", "1") != "0")
+                addons::storedCVarValue("guildMemberNotify", addons::guildMemberNotifyDefault(isActiveExpansion("tbc"))) != "0")
                 msg = "|Hplayer:" + data.strings[0] + "|h[" + data.strings[0] + "]|h has come online.";
             break;
         case GuildEvent::SIGNED_OFF:
             if (data.numStrings >= 1 && guildMemberOnlineTransition(data.strings[0], false) &&
-                addons::storedCVarValue("guildMemberNotify", "1") != "0")
+                addons::storedCVarValue("guildMemberNotify", addons::guildMemberNotifyDefault(isActiveExpansion("tbc"))) != "0")
                 msg = data.strings[0] + " has gone offline.";
             break;
         // The bank's half of the event list. The server broadcasts these to
@@ -4327,6 +4327,7 @@ void SocialHandler::handleBattlefieldStatus(network::Packet& packet) {
         }
         // Only TBC's status carries the two times (see BattlefieldStatusData).
         if (statusId == 3 && isPreWotlk() && !isClassicLikeExpansion()) {
+            if (arenaType != 0) owner_.playerArenaFactionRef() = status.arenaTeam;
             bgQueues_[effectiveSlot].autoLeaveMs = status.autoLeaveMs;
             bgQueues_[effectiveSlot].runTimeMs = status.runTimeMs;
             bgQueues_[effectiveSlot].inProgressReceivedAt = std::chrono::steady_clock::now();

@@ -1,3 +1,4 @@
+#include "rendering/model_pinning.hpp"
 #include "rendering/collision_geometry.hpp"
 #include "rendering/body_collision.hpp"
 #include "rendering/movement_limits.hpp"
@@ -1182,12 +1183,7 @@ void WMORenderer::unloadModel(uint32_t id) {
 }
 
 void WMORenderer::setModelPinned(uint32_t modelId, bool pinned) {
-    if (pinned) {
-        pinnedModelIds_.insert(modelId);
-        modelUnusedSince_.erase(modelId);
-    } else {
-        pinnedModelIds_.erase(modelId);
-    }
+    updateModelPin(pinnedModelIds_, modelUnusedSince_, modelId, pinned);
 }
 
 void WMORenderer::cleanupUnusedModels(bool ignoreGracePeriod) {

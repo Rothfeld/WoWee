@@ -2,7 +2,9 @@
 // including Gothik the Harvester's soul-drain missile (spells/zig_missile.m2, visual 114)
 // and the rest of the TBC 2.4.3 ribbon-only spell corpus.
 
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
+#include "test_support.hpp"
 
 #include "pipeline/m2_loader.hpp"
 
@@ -11,21 +13,6 @@
 #include <fstream>
 #include <string>
 #include <vector>
-
-namespace {
-
-std::vector<uint8_t> readFileBytes(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) return {};
-    const auto sz = in.tellg();
-    if (sz <= 0) return {};
-    std::vector<uint8_t> buf(static_cast<size_t>(sz));
-    in.seekg(0);
-    in.read(reinterpret_cast<char*>(buf.data()), sz);
-    return buf;
-}
-
-} // namespace
 
 TEST_CASE("M2Model::hasRenderableContent accepts ribbon-only spell models and rejects empty models", "[m2][spell_visual][ribbons]") {
     wowee::pipeline::M2Model empty;
@@ -41,7 +28,7 @@ TEST_CASE("M2Model::hasRenderableContent accepts ribbon-only spell models and re
 }
 
 TEST_CASE("TBC 2.4.3 ribbon-only spell M2 corpus parses with renderable ribbons", "[m2][spell_visual][ribbons][tbc]") {
-    const std::filesystem::path spellsDir = "/workspace/azerothcore/client/wowee-data/expansions/tbc/spells";
+    const std::filesystem::path spellsDir = wowee::test::tbcAssetPath("spells");
     if (!std::filesystem::exists(spellsDir)) {
         SKIP("Extracted TBC spell assets not present at " + spellsDir.string());
     }
@@ -59,7 +46,7 @@ TEST_CASE("TBC 2.4.3 ribbon-only spell M2 corpus parses with renderable ribbons"
 
     for (const auto& c : cases) {
         CAPTURE(c.filename);
-        const auto bytes = readFileBytes(spellsDir / c.filename);
+        const auto bytes = wowee::test::readFile(spellsDir / c.filename);
         REQUIRE_FALSE(bytes.empty());
 
         const auto model = wowee::pipeline::M2Loader::load(bytes);

@@ -29,14 +29,8 @@
 
 namespace wowee::addons {
 
-/// The row FrameXML's quest log shows this quest at, or 0 for none.
-///
-/// Not the quest's index in the log: the displayed list carries a header per
-/// zone, and a collapsed group hides its quests entirely, so quest three of
-/// the log can be row five of the display or absent from it. Everything that
-/// takes a quest log index goes through the same row list this does, which is
-/// the only reason the number means anything on the other side.
-int questLogRowForQuest(game::GameHandler* gh, uint32_t questId);
+void playHeldOrSlotItemSound(game::GameHandler* gh, uint32_t itemId, bool pickup);
+
 
 /// Whether the player could use or equip an item: level, class, race, weapon
 /// and armour proficiency, skill and reputation. The merchant and the quest
@@ -1244,9 +1238,6 @@ void recordCombatLogEvent(const std::vector<std::string>& args);
 int combatLogEntryCount();
 /// Point at an entry by age, clamped to the history. 0 is the newest.
 void combatLogSetCursor(int age);
-/// Move the cursor by a count, negative toward older entries. False when that
-/// runs off the end of the history, where the cursor stays on the last entry.
-bool combatLogAdvanceCursor(int count);
 /// Push the arguments of the entry the cursor is on. Returns how many were
 /// pushed, zero when there is no entry.
 int pushCombatLogCurrent(lua_State* L);

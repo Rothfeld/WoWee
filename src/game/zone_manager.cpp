@@ -188,10 +188,6 @@ bool ZoneManager::setWorldState(uint32_t worldStateId, uint32_t value) {
     return before != value && watchedWorldStateIds_.count(worldStateId) > 0;
 }
 
-void ZoneManager::clearWorldStates() {
-    worldStates_.clear();
-}
-
 uint32_t ZoneManager::getWorldStateValue(uint32_t worldStateId) const {
     const auto it = worldStates_.find(worldStateId);
     return it == worldStates_.end() ? 0u : it->second;

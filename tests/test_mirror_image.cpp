@@ -185,7 +185,7 @@ TEST_CASE("Unit mirror image flag constant matches UNIT_FLAG2_CLONED (0x10)", "[
     REQUIRE_FALSE(unit.isMirrorImage());
 }
 
-TEST_CASE("inferRaceSexFromCharacterModelPath resolves all playable Character\\* bare racial models", "[mirror_image]") {
+TEST_CASE("inferRaceSexFromCharacterModelPath resolves playable and NPC Character\\* bare racial models", "[mirror_image]") {
     struct Case {
         const char* path;
         Race race;
@@ -212,6 +212,8 @@ TEST_CASE("inferRaceSexFromCharacterModelPath resolves all playable Character\\*
         {"Character\\BloodElf\\Female\\BloodElfFemale.m2", Race::BLOOD_ELF, 1},
         {"Character\\Draenei\\Male\\DraeneiMale.m2", Race::DRAENEI, 0},
         {"Character\\Draenei\\Female\\DraeneiFemale.m2", Race::DRAENEI, 1},
+        {"Character\\Broken\\Male\\BrokenMale.m2", Race::BROKEN, 0},
+        {"Character\\Naga_\\Male\\Naga_Male.m2", Race::NAGA, 0},
         {"character/tauren/male/taurenmale.m2", Race::TAUREN, 0},
     };
     for (const auto& c : cases) {
@@ -223,7 +225,5 @@ TEST_CASE("inferRaceSexFromCharacterModelPath resolves all playable Character\\*
 
     uint8_t race = 0, sex = 0;
     REQUIRE_FALSE(inferRaceSexFromCharacterModelPath("Creature\\Wolf\\Wolf.m2", race, sex));
-    REQUIRE_FALSE(inferRaceSexFromCharacterModelPath("Character\\Broken\\Male\\BrokenMale.m2", race, sex));
-    REQUIRE_FALSE(inferRaceSexFromCharacterModelPath("Character\\Naga_\\Male\\Naga_Male.m2", race, sex));
     REQUIRE_FALSE(inferRaceSexFromCharacterModelPath("", race, sex));
 }

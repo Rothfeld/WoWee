@@ -254,7 +254,7 @@ TEST_CASE("mod2xNeutralize128 maps BLP neutral grey byte 128 to exact 0.5", "[we
 
 TEST_CASE("shipped TBC RainDrop01.blp stores 8 authored DXT3 mip levels keeping distance contrast", "[weather_mist][weather][tbc]") {
     const char* envDir = std::getenv("WOWEE_TBC_DATA_DIR");
-    const std::string base = envDir ? envDir : "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+    const std::string base = envDir ? envDir : "Data/expansions/tbc";
     FILE* f = std::fopen((base + "/textures/weather/raindrop01.blp").c_str(), "rb");
     if (!f) {
         SKIP("TBC RainDrop01.blp not present");
@@ -374,7 +374,7 @@ TEST_CASE("TBC 2.4.3 ffxGlow target extents, resolution-scaled Gaussian kernel, 
 
 TEST_CASE("Shipped TBC LightParams.dbc col 4 authors zone glow values used by ffxGlow", "[ffxglow][dbc][tbc]") {
     const char* envDir = std::getenv("WOWEE_TBC_DATA_DIR");
-    const std::string base = envDir ? envDir : "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+    const std::string base = envDir ? envDir : "Data/expansions/tbc";
     FILE* f = std::fopen((base + "/dbfilesclient/lightparams.dbc").c_str(), "rb");
     if (!f) {
         SKIP("TBC LightParams.dbc not present");

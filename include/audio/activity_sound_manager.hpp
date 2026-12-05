@@ -60,7 +60,6 @@ public:
     void playAttackGrunt();
     bool playExertion(bool isCrit = false);
     void playWound(bool isCrit = false);
-    bool playCrushingWound();
     void playDeath();
 
     // 3D positional vocals for remote players, shapeshifted units, and creatures.

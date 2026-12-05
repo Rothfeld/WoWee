@@ -35,16 +35,12 @@ std::filesystem::path resolveTbcDataDir() {
     if (const char* env = std::getenv("WOWEE_TBC_DATA_DIR"); env && *env) {
         return std::filesystem::path(env);
     }
-    const std::filesystem::path fallback("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+    const std::filesystem::path fallback("Data/expansions/tbc");
     if (std::filesystem::exists(fallback)) return fallback;
     return {};
 }
 
 std::filesystem::path resolveTbcDbcFile(const std::string& filename) {
-    const std::filesystem::path serverPath =
-        std::filesystem::path("/workspace/azerothcore/server/data/dbc") / filename;
-    if (std::filesystem::exists(serverPath)) return serverPath;
-
     const auto dataDir = resolveTbcDataDir();
     if (!dataDir.empty()) {
         const auto dbcDir = dataDir / "dbfilesclient";

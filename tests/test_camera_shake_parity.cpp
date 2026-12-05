@@ -71,7 +71,7 @@ std::optional<fs::path> resolveTbcDataDir() {
         std::error_code ec;
         if (fs::is_directory(p, ec)) return p;
     }
-    const fs::path defaultDir("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+    const fs::path defaultDir("Data/expansions/tbc");
     std::error_code ec;
     if (fs::is_directory(defaultDir, ec)) return defaultDir;
     return std::nullopt;
@@ -79,9 +79,6 @@ std::optional<fs::path> resolveTbcDataDir() {
 
 wowee::pipeline::DBCFile loadTbcDbc(const fs::path& tbcRoot, const char* dbcName) {
     std::optional<fs::path> found = findCaseInsensitive(tbcRoot, fs::path("DBFilesClient") / dbcName);
-    if (!found) {
-        found = findCaseInsensitive(fs::path("/workspace/azerothcore/server/data/dbc"), fs::path(dbcName));
-    }
     REQUIRE(found.has_value());
     const auto bytes = readBytes(*found);
     REQUIRE_FALSE(bytes.empty());

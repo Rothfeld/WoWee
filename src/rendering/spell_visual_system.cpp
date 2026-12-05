@@ -1121,35 +1121,6 @@ uint32_t SpellVisualSystem::precastAnimation(uint32_t visualId) { return kitAnim
 uint32_t SpellVisualSystem::castAnimation(uint32_t visualId) { return kitAnimation(castKits_, visualId); }
 uint32_t SpellVisualSystem::channelAnimation(uint32_t visualId) { return kitAnimation(channelKits_, visualId); }
 
-bool SpellVisualSystem::hasPrecastSound(uint32_t visualId) {
-    if (visualId == 0) return false;
-    if (!spellVisualDbcLoaded_) loadSpellVisualDbc();
-    if (animEventSounds_.count(visualId) != 0) return true;
-    const auto it = precastKits_.find(visualId);
-    return it != precastKits_.end() && it->second != 0 && kitSounds_.count(it->second) != 0;
-}
-
-bool SpellVisualSystem::hasCastSound(uint32_t visualId) {
-    if (visualId == 0) return false;
-    if (!spellVisualDbcLoaded_) loadSpellVisualDbc();
-    if (animEventSounds_.count(visualId) != 0) return true;
-    auto check = [&](const std::unordered_map<uint32_t, uint32_t>& kits) {
-        const auto it = kits.find(visualId);
-        return it != kits.end() && it->second != 0 && kitSounds_.count(it->second) != 0;
-    };
-    return check(castKits_) || check(casterImpactKits_) || check(instantAreaKits_) || check(channelKits_);
-}
-
-bool SpellVisualSystem::hasImpactSound(uint32_t visualId) {
-    if (visualId == 0) return false;
-    if (!spellVisualDbcLoaded_) loadSpellVisualDbc();
-    auto check = [&](const std::unordered_map<uint32_t, uint32_t>& kits) {
-        const auto it = kits.find(visualId);
-        return it != kits.end() && it->second != 0 && kitSounds_.count(it->second) != 0;
-    };
-    return check(impactKits_) || check(targetImpactKits_) || check(impactAreaKits_);
-}
-
 uint32_t SpellVisualSystem::missileSoundId(uint32_t visualId) {
     if (visualId == 0) return 0;
     if (!spellVisualDbcLoaded_) loadSpellVisualDbc();
@@ -3663,26 +3634,6 @@ void SpellVisualSystem::removeCasterStages(uint32_t attachInstanceId) {
     });
     if (erasedTrails > 0 && activeWeaponTrails_.empty()) {
         m2Renderer_->setWeaponTrailStrips({});
-    }
-}
-
-void SpellVisualSystem::clearUnitKitLight(uint32_t attachInstanceId) {
-    if (!attachInstanceId) return;
-    if (auto* characters = renderer_ ? renderer_->getCharacterRenderer() : nullptr) {
-        characters->clearInstanceKitLight(attachInstanceId);
-    }
-}
-
-void SpellVisualSystem::reapplyAuraKitLights(uint32_t attachInstanceId) {
-    if (!attachInstanceId) return;
-    clearUnitKitLight(attachInstanceId);
-    const auto auras = unitAuraVisuals_.find(attachInstanceId);
-    if (auras == unitAuraVisuals_.end()) return;
-    for (uint32_t visual : auras->second.applied) {
-        if (isAuraVisualSuppressed(attachInstanceId, visual)) continue;
-        if (const auto kit = stateKits_.find(visual); kit != stateKits_.end() && kit->second) {
-            startKitLight(kit->second, attachInstanceId);
-        }
     }
 }
 

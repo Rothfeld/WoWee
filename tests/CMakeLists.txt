@@ -494,15 +494,17 @@ target_include_directories(framexml_compile_check PRIVATE ${TEST_INCLUDE_DIRS})
 target_include_directories(framexml_compile_check SYSTEM PRIVATE
     ${TEST_SYSTEM_INCLUDE_DIRS} ${CMAKE_SOURCE_DIR}/extern/lua-5.1.5/src)
 target_link_libraries(framexml_compile_check PRIVATE lua51)
+set(WOWEE_TEST_INTERFACE_DIR "${CMAKE_SOURCE_DIR}/Data/interface" CACHE PATH
+    "Extracted interface directory containing framexml and addons for XML compile checks")
 add_test(NAME framexml_compiles COMMAND framexml_compile_check
-         ${CMAKE_SOURCE_DIR}/Data/interface/framexml)
+         "${WOWEE_TEST_INTERFACE_DIR}/framexml")
 set_tests_properties(framexml_compiles PROPERTIES SKIP_RETURN_CODE 77)
 
 # The Blizzard addons go through the same emitter and were never checked by it.
 # Their XML is where the load-on-demand panels come from - a file that will not
 # compile takes its whole panel with it, and only when someone opens it.
 add_test(NAME addon_xml_compiles COMMAND framexml_compile_check
-         ${CMAKE_SOURCE_DIR}/Data/interface/addons)
+         "${WOWEE_TEST_INTERFACE_DIR}/addons")
 set_tests_properties(addon_xml_compiles PROPERTIES SKIP_RETURN_CODE 77)
 
 # ── test_taxi_map_projection ────────────────────────────────
@@ -622,6 +624,10 @@ register_test_target(test_warden_check_grader)
 if(Python3_Interpreter_FOUND)
     add_test(NAME sweep_guard
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/sweep_guard.py)
+    if(WOWEE_BUILD_FRAMEXML_RUN)
+        set_property(TEST sweep_guard APPEND PROPERTY ENVIRONMENT
+            "WOWEE_FRAMEXML_RUN=$<TARGET_FILE:framexml_run>")
+    endif()
 endif()
 
 if(Python3_Interpreter_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -752,6 +758,7 @@ target_include_directories(test_autocast_shine SYSTEM PRIVATE ${TEST_SYSTEM_INCL
 target_link_libraries(test_autocast_shine PRIVATE catch2_main)
 wowee_test_link_glm(test_autocast_shine)
 add_test(NAME autocast_shine COMMAND test_autocast_shine)
+set_tests_properties(autocast_shine PROPERTIES SKIP_RETURN_CODE 4)
 register_test_target(test_autocast_shine)
 
 # ── test_text_edit ──────────────────────────────────────────
@@ -952,6 +959,7 @@ wowee_add_test(test_chunk_surface
             ${CMAKE_SOURCE_DIR}/src/pipeline/terrain_mesh.cpp
             ${CMAKE_SOURCE_DIR}/src/pipeline/adt_alpha.cpp
             ${CMAKE_SOURCE_DIR}/src/pipeline/adt_loader.cpp)
+target_compile_definitions(test_chunk_surface PRIVATE WOWEE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 # ── test_spline_body ─────────────────────────────────────────
 # The body of SMSG_MONSTER_MOVE, whose head two parsers shared and neither
@@ -1131,6 +1139,7 @@ wowee_add_test(test_macro_text
 wowee_add_test(test_water_surface_grid
     SOURCES test_water_surface_grid.cpp
             ${TEST_COMMON_SOURCES})
+target_compile_definitions(test_water_surface_grid PRIVATE WOWEE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 # ── test_dxt_block ───────────────────────────────────────────
 # The colour half of a DXT block, decoded three times in blp_loader.cpp and
@@ -1280,6 +1289,7 @@ wowee_add_test(test_m2_structs
 
 wowee_add_test(test_character_material_policy
     SOURCES test_character_material_policy.cpp)
+target_compile_definitions(test_character_material_policy PRIVATE WOWEE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 # Optional regression using locally extracted Bloodsurge assets.
 wowee_add_test(test_weapon_material_assets
@@ -1584,6 +1594,7 @@ target_include_directories(test_animation_ids PRIVATE ${TEST_INCLUDE_DIRS})
 target_include_directories(test_animation_ids SYSTEM PRIVATE ${TEST_SYSTEM_INCLUDE_DIRS})
 target_link_libraries(test_animation_ids PRIVATE catch2_main)
 add_test(NAME animation_ids COMMAND test_animation_ids)
+wowee_test_link_glm(test_animation_ids)
 register_test_target(test_animation_ids)
 
 # ── test_locomotion_fsm ──────────────────────────────────────
@@ -1697,6 +1708,7 @@ target_include_directories(test_combat_fsm PRIVATE ${TEST_INCLUDE_DIRS})
 target_include_directories(test_combat_fsm SYSTEM PRIVATE ${TEST_SYSTEM_INCLUDE_DIRS})
 target_link_libraries(test_combat_fsm PRIVATE catch2_main)
 add_test(NAME combat_fsm COMMAND test_combat_fsm)
+wowee_test_link_glm(test_combat_fsm)
 register_test_target(test_combat_fsm)
 
 # ── test_spell_cast_anim_policy ──────────────────────────────
@@ -1707,6 +1719,7 @@ target_include_directories(test_spell_cast_anim_policy PRIVATE ${TEST_INCLUDE_DI
 target_include_directories(test_spell_cast_anim_policy SYSTEM PRIVATE ${TEST_SYSTEM_INCLUDE_DIRS})
 target_link_libraries(test_spell_cast_anim_policy PRIVATE catch2_main)
 add_test(NAME spell_cast_anim_policy COMMAND test_spell_cast_anim_policy)
+wowee_test_link_glm(test_spell_cast_anim_policy)
 register_test_target(test_spell_cast_anim_policy)
 
 # ── test_auto_repeat_stun_policy ─────────────────────────────

@@ -1,3 +1,4 @@
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "core/player_illusion.hpp"
@@ -187,7 +188,7 @@ TEST_CASE("DBC layouts expose CreatureDisplayInfoExtra.CanEquip on 21-field expa
 }
 
 TEST_CASE("TBC 2.4.3 CreatureDisplayInfoExtra.dbc marks Old Hillsbrad Human Illusion as CanEquip", "[illusion][dbc]") {
-    const std::filesystem::path dbcPath = "/workspace/azerothcore/server/data/dbc/CreatureDisplayInfoExtra.dbc";
+    const std::filesystem::path dbcPath = wowee::test::tbcAssetPath("dbfilesclient/creaturedisplayinfoextra.dbc");
     if (!std::filesystem::exists(dbcPath)) {
         SKIP("TBC server DBC directory not present");
     }

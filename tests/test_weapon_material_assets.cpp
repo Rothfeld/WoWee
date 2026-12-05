@@ -1,3 +1,4 @@
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "pipeline/blp_loader.hpp"
@@ -97,7 +98,7 @@ TEST_CASE("Bloodsurge's opaque sword geometry ignores the texture alpha", "[m2][
 }
 
 TEST_CASE("Warglaive of Azzinoth TBC M2 batches, stage combiners, and Soulfrost enchant blend mode", "[m2][weapon][assets][sidedisc4]") {
-    const std::filesystem::path tbcRoot("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+    const std::filesystem::path tbcRoot(wowee::test::tbcAssetPath());
     const auto glavePath = tbcRoot / "item/objectcomponents/weapon/glave_1h_dualblade_d_02.m2";
     const auto glaveLeftPath = tbcRoot / "item/objectcomponents/weapon/glave_1h_dualblade_d_02left.m2";
     const auto glaveBlpPath = tbcRoot / "item/objectcomponents/weapon/glave_1h_dualblade_d_02.blp";

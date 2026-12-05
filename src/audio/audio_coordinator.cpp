@@ -121,21 +121,6 @@ void AudioCoordinator::setBackgroundSoundEnabled(bool enabled) {
     AudioEngine::instance().setBackgroundSoundEnabled(enabled);
 }
 
-void AudioCoordinator::setReverbEnabled(bool enabled) {
-    if (reverbEnabled_ == enabled && envStateApplied_) return;
-    reverbEnabled_ = enabled;
-    if (!enabled) {
-        const SoundProviderPrefRecord* cur = (environmentReverbTable_ && activeEnvPresetId_ != 0u)
-            ? environmentReverbTable_->findProviderPref(activeEnvPresetId_)
-            : nullptr;
-        AudioEngine::instance().setEnvironmentPreset(cur, false);
-        activeEnvPresetId_ = 0u;
-        envStateApplied_ = true;
-    } else {
-        envStateApplied_ = false;
-    }
-}
-
 void AudioCoordinator::updateEnvironmentAcoustics(const EnvironmentQuery& query) {
     if (!audioAvailable_) return;
     reverbEnabled_ = query.reverbEnabled;

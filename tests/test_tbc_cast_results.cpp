@@ -1,3 +1,4 @@
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 #include "game/tbc_cast_results.hpp"
 #include "game/cast_result_text.hpp"
@@ -77,8 +78,8 @@ TEST_CASE("Every TBC cast, inventory, mail, and power GlobalStrings key exists i
     fs::path gsPath;
     if (const char* env = std::getenv("WOWEE_TBC_GLOBALSTRINGS"); env && *env) {
         gsPath = env;
-    } else if (fs::exists("/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml/globalstrings.lua")) {
-        gsPath = "/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml/globalstrings.lua";
+    } else if (fs::exists(wowee::test::tbcAssetPath("interface/framexml/globalstrings.lua"))) {
+        gsPath = wowee::test::tbcAssetPath("interface/framexml/globalstrings.lua");
     } else {
         SKIP("TBC globalstrings.lua not available (set WOWEE_TBC_GLOBALSTRINGS)");
     }

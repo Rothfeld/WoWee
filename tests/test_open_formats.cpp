@@ -1187,7 +1187,7 @@ TEST_CASE("WMO fog clamps dry MFOG end distance to active farclip while preservi
     const char* envTbc = std::getenv("WOWEE_TBC_DATA_DIR");
     const std::filesystem::path tbcRoot = envTbc
         ? std::filesystem::path(envTbc)
-        : std::filesystem::path("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+        : std::filesystem::path("Data/expansions/tbc");
     const auto mcPath = tbcRoot / "world/wmo/dungeon/az_blackrock/blackrock_lower_guild.wmo";
     if (std::filesystem::exists(mcPath)) {
         std::ifstream f(mcPath, std::ios::binary | std::ios::ate);

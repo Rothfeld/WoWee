@@ -2,6 +2,7 @@
 // parity tests: loads the real shipped TBC Blizzard_CombatText.xml + .lua, enables
 // all optional FCT checkboxes, drives real server packets through replay::Session,
 // and asserts every floater's text, RGB color, crit flag, and scroll trajectory.
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "addons/lua_engine.hpp"
@@ -42,12 +43,8 @@ uint32_t packUnitBytes0(uint8_t race, uint8_t cls, uint8_t gender, uint8_t power
 }
 
 std::string findTbcInterfaceDir() {
-    for (const char* candidate : {
-             "/workspace/azerothcore/wowee/Data/expansions/tbc/interface",
-             "/workspace/azerothcore/client/wowee-data/expansions/tbc/interface",
-         }) {
-        if (std::filesystem::is_directory(candidate)) return candidate;
-    }
+    const auto candidate = wowee::test::tbcAssetPath("interface");
+    if (std::filesystem::is_directory(candidate)) return candidate.string();
     return {};
 }
 
@@ -106,7 +103,7 @@ struct FctHarness {
 
         // Provide TBC GlobalStrings needed by Blizzard_CombatText.lua and load the real addon
         const std::string iface = findTbcInterfaceDir();
-        REQUIRE_FALSE(iface.empty());
+        if (iface.empty()) SKIP("Set WOWEE_TBC_DATA_DIR to load Blizzard_CombatText.lua");
 
         REQUIRE(lua.executeString(R"lua(
             function __WoweeXmlStep() end

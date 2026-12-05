@@ -1789,28 +1789,23 @@ bool WaterRenderer::hasTranslucentSurfaces() const {
 }
 
 std::optional<float> WaterRenderer::getWaterHeightAt(float glX, float glY) const {
-    std::optional<float> best;
-
-    for (const auto& surface : surfaces) {
-        const auto grid = wateredGridPosition(surface, glX, glY);
-        if (!grid) continue;
-
-        const auto sampled = sampleGridHeight(surface.heights, surface.width,
-                                              surface.height, grid->x, grid->y);
-        if (!sampled) continue;
-        const float h = *sampled;
-
-        if (!best || h > *best) best = h;
-    }
-
-    return best;
+    return highestWaterAt(glX, glY, std::nullopt, false);
 }
 
 std::optional<float> WaterRenderer::getWaterHeightAt(float glX, float glY, float maxZ) const {
+    return highestWaterAt(glX, glY, maxZ, false);
+}
+
+std::optional<float> WaterRenderer::getTranslucentWaterHeightAt(float glX, float glY) const {
+    return highestWaterAt(glX, glY, std::nullopt, true);
+}
+
+std::optional<float> WaterRenderer::highestWaterAt(float glX, float glY, std::optional<float> maxZ, bool translucentOnly) const {
     std::optional<float> best;
 
     for (const auto& surface : surfaces) {
-        if (surface.wmoId != 0 && wmoGroupDrawn_ &&
+        if (translucentOnly && liquidIsOpaque(classifyLiquidBasicType(surface.liquidType))) continue;
+        if (maxZ && surface.wmoId != 0 && wmoGroupDrawn_ &&
             !wmoGroupDrawn_(surface.wmoId, {surface.wmoGroup})) {
             continue;
         }
@@ -1821,27 +1816,7 @@ std::optional<float> WaterRenderer::getWaterHeightAt(float glX, float glY, float
                                               surface.height, grid->x, grid->y);
         if (!sampled) continue;
         const float h = *sampled;
-        if (h > maxZ) continue;
-
-        if (!best || h > *best) best = h;
-    }
-
-    return best;
-}
-
-std::optional<float> WaterRenderer::getTranslucentWaterHeightAt(float glX, float glY) const {
-    std::optional<float> best;
-
-    for (const auto& surface : surfaces) {
-        const uint8_t basicType = classifyLiquidBasicType(surface.liquidType);
-        if (liquidIsOpaque(basicType)) continue;
-        const auto grid = wateredGridPosition(surface, glX, glY);
-        if (!grid) continue;
-
-        const auto sampled = sampleGridHeight(surface.heights, surface.width,
-                                              surface.height, grid->x, grid->y);
-        if (!sampled) continue;
-        const float h = *sampled;
+        if (maxZ && h > *maxZ) continue;
 
         if (!best || h > *best) best = h;
     }

@@ -845,7 +845,7 @@ TEST_CASE("TBC auto-complete quest (Method 0, icon 4) routes via CMSG_QUESTGIVER
     }
 
     // Server replies with SMSG_QUESTGIVER_REQUEST_ITEMS (incomplete first: flags1=0)
-    auto buildRequestItems = [&](bool completable) {
+    auto buildRequestItems = [&](bool completable, bool closeOnCancel = false) {
         Packet ri(wireOpcode(Opcode::SMSG_QUESTGIVER_REQUEST_ITEMS));
         ri.writeUInt64(kAuriusGuid);
         ri.writeUInt32(kMedallionQuestId);
@@ -853,7 +853,7 @@ TEST_CASE("TBC auto-complete quest (Method 0, icon 4) routes via CMSG_QUESTGIVER
         ri.writeString("The power of this chapel gives me the strength to resist the corruption in my heart.");
         ri.writeUInt32(0); // emoteDelay
         ri.writeUInt32(1); // emote
-        ri.writeUInt32(0); // closeOnCancel
+        ri.writeUInt32(closeOnCancel ? 1u : 0u);
         ri.writeUInt32(0); // suggestedPlayers
         ri.writeUInt32(0); // requiredMoney
         ri.writeUInt32(1); // reqItemsCount
@@ -873,64 +873,86 @@ TEST_CASE("TBC auto-complete quest (Method 0, icon 4) routes via CMSG_QUESTGIVER
     CHECK_FALSE(s.handler().isQuestDetailsOpen());
     CHECK(std::find(events.begin(), events.end(), "QUEST_PROGRESS") != events.end());
 
-    // Populate item query response for Medallion of Faith so GetQuestItemInfo & GetQuestItemLink("required", 1) resolve
-    {
-        Packet iq(wireOpcode(Opcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE));
-        iq.writeUInt32(kMedallionItemId);
-        iq.writeUInt32(12);          // Quest item class
-        iq.writeUInt32(0);
-        iq.writeUInt32(0xFFFFFFFFu); // sound override subclass
-        iq.writeString("Medallion of Faith");
-        iq.writeString("");
-        iq.writeString("");
-        iq.writeString("");
-        iq.writeUInt32(22829); // displayInfoId
-        iq.writeUInt32(1);     // quality
-        for (int i = 0; i < 120; ++i) iq.writeUInt32(0);
-        s.receive(iq);
+    SECTION("cancel returns to the selected gossip menu") {
+        events.clear();
+        REQUIRE(luaL_dostring(lua.L, "DeclineQuest()") == 0);
+        CHECK_FALSE(s.handler().isQuestRequestItemsOpen());
+        CHECK(s.handler().isGossipWindowOpen());
+        REQUIRE_FALSE(events.empty());
+        CHECK(events.back() == "GOSSIP_SHOW");
+        return;
+    }
+    SECTION("closeOnCancel dismisses both panels") {
+        s.receive(buildRequestItems(false, true));
+        events.clear();
+        REQUIRE(luaL_dostring(lua.L, "DeclineQuest()") == 0);
+        CHECK_FALSE(s.handler().isQuestRequestItemsOpen());
+        CHECK_FALSE(s.handler().isGossipWindowOpen());
+        REQUIRE_FALSE(events.empty());
+        CHECK(events.back() == "QUEST_FINISHED");
+        return;
     }
 
-    REQUIRE(luaL_dostring(lua.L,
-        "progTitle = GetTitleText(); "
-        "progText = GetProgressText(); "
-        "progDone = IsQuestCompletable(); "
-        "reqN = GetNumQuestItems(); "
-        "reqName, _, reqCount = GetQuestItemInfo('required', 1); "
-        "reqLink = GetQuestItemLink('required', 1)") == 0);
-    lua_getglobal(lua.L, "progTitle");
-    CHECK(std::string(lua_tostring(lua.L, -1)) == "The Medallion of Faith");
-    lua_pop(lua.L, 1);
-    lua_getglobal(lua.L, "progText");
-    CHECK(std::string(lua_tostring(lua.L, -1)).find("The power of this chapel") != std::string::npos);
-    lua_pop(lua.L, 1);
-    lua_getglobal(lua.L, "progDone");
-    CHECK(lua_toboolean(lua.L, -1) == 0);
-    lua_pop(lua.L, 1);
-    lua_getglobal(lua.L, "reqN");
-    CHECK(lua_tonumber(lua.L, -1) == 1);
-    lua_pop(lua.L, 1);
-    lua_getglobal(lua.L, "reqName");
-    CHECK(std::string(lua_tostring(lua.L, -1)) == "Medallion of Faith");
-    lua_pop(lua.L, 1);
-    lua_getglobal(lua.L, "reqCount");
-    CHECK(lua_tonumber(lua.L, -1) == 1);
-    lua_pop(lua.L, 1);
-    lua_getglobal(lua.L, "reqLink");
-    REQUIRE(lua_isstring(lua.L, -1));
-    CHECK(std::string(lua_tostring(lua.L, -1)).find("Hitem:12845") != std::string::npos);
-    lua_pop(lua.L, 1);
+    SECTION("required item and completion flow") {
+        // Populate item query response for Medallion of Faith so GetQuestItemInfo & GetQuestItemLink("required", 1) resolve
+        {
+            Packet iq(wireOpcode(Opcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE));
+            iq.writeUInt32(kMedallionItemId);
+            iq.writeUInt32(12);          // Quest item class
+            iq.writeUInt32(0);
+            iq.writeUInt32(0xFFFFFFFFu); // sound override subclass
+            iq.writeString("Medallion of Faith");
+            iq.writeString("");
+            iq.writeString("");
+            iq.writeString("");
+            iq.writeUInt32(22829); // displayInfoId
+            iq.writeUInt32(1);     // quality
+            for (int i = 0; i < 120; ++i) iq.writeUInt32(0);
+            s.receive(iq);
+        }
 
-    // Now test completable turn-in: CompleteQuest() sends CMSG_QUESTGIVER_REQUEST_REWARD directly
-    s.receive(buildRequestItems(true));
-    REQUIRE(s.handler().isQuestRequestItemsOpen());
-    CHECK(s.sent().of(Opcode::CMSG_QUESTGIVER_REQUEST_REWARD).empty());
-    s.handler().completeQuest();
-    const auto reqRewardPkts = s.sent().of(Opcode::CMSG_QUESTGIVER_REQUEST_REWARD);
-    REQUIRE(reqRewardPkts.size() == 1);
-    {
-        Packet p = reqRewardPkts[0];
-        CHECK(p.readUInt64() == kAuriusGuid);
-        CHECK(p.readUInt32() == kMedallionQuestId);
+        REQUIRE(luaL_dostring(lua.L,
+            "progTitle = GetTitleText(); "
+            "progText = GetProgressText(); "
+            "progDone = IsQuestCompletable(); "
+            "reqN = GetNumQuestItems(); "
+            "reqName, _, reqCount = GetQuestItemInfo('required', 1); "
+            "reqLink = GetQuestItemLink('required', 1)") == 0);
+        lua_getglobal(lua.L, "progTitle");
+        CHECK(std::string(lua_tostring(lua.L, -1)) == "The Medallion of Faith");
+        lua_pop(lua.L, 1);
+        lua_getglobal(lua.L, "progText");
+        CHECK(std::string(lua_tostring(lua.L, -1)).find("The power of this chapel") != std::string::npos);
+        lua_pop(lua.L, 1);
+        lua_getglobal(lua.L, "progDone");
+        CHECK(lua_toboolean(lua.L, -1) == 0);
+        lua_pop(lua.L, 1);
+        lua_getglobal(lua.L, "reqN");
+        CHECK(lua_tonumber(lua.L, -1) == 1);
+        lua_pop(lua.L, 1);
+        lua_getglobal(lua.L, "reqName");
+        CHECK(std::string(lua_tostring(lua.L, -1)) == "Medallion of Faith");
+        lua_pop(lua.L, 1);
+        lua_getglobal(lua.L, "reqCount");
+        CHECK(lua_tonumber(lua.L, -1) == 1);
+        lua_pop(lua.L, 1);
+        lua_getglobal(lua.L, "reqLink");
+        REQUIRE(lua_isstring(lua.L, -1));
+        CHECK(std::string(lua_tostring(lua.L, -1)).find("Hitem:12845") != std::string::npos);
+        lua_pop(lua.L, 1);
+
+        // Now test completable turn-in: CompleteQuest() sends CMSG_QUESTGIVER_REQUEST_REWARD directly
+        s.receive(buildRequestItems(true));
+        REQUIRE(s.handler().isQuestRequestItemsOpen());
+        CHECK(s.sent().of(Opcode::CMSG_QUESTGIVER_REQUEST_REWARD).empty());
+        s.handler().completeQuest();
+        const auto reqRewardPkts = s.sent().of(Opcode::CMSG_QUESTGIVER_REQUEST_REWARD);
+        REQUIRE(reqRewardPkts.size() == 1);
+        {
+            Packet p = reqRewardPkts[0];
+            CHECK(p.readUInt64() == kAuriusGuid);
+            CHECK(p.readUInt32() == kMedallionQuestId);
+        }
     }
 }
 

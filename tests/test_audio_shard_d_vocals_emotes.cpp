@@ -7,8 +7,9 @@
 //             20 playable race-gender profiles + Druid/Shaman forms, with zero *MainJump.wav.
 //
 // Run with:
-//   WOWEE_TBC_DATA_DIR=/workspace/azerothcore/client/wowee-data/expansions/tbc ./build/bin/test_audio_shard_d_vocals_emotes
+//   WOWEE_TBC_DATA_DIR=/path/to/extracted/tbc ./build/bin/test_audio_shard_d_vocals_emotes
 
+#include "audio_test_support.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "game_replay.hpp"
@@ -78,32 +79,9 @@ ShardDAudioEnv& env() {
     return instance;
 }
 
-struct MixRms {
-    double left = 0.0;
-    double right = 0.0;
-    double total = 0.0;
-};
+using wowee::test::ChannelRms;
 
-MixRms mixFramesRms(uint32_t frames) {
-    std::vector<float> pcm(static_cast<size_t>(frames) * 2u, 0.0f);
-    const uint32_t got = audio::AudioEngine::instance().renderMixFrames(pcm.data(), frames);
-    REQUIRE(got == frames);
-    double sumL = 0.0;
-    double sumR = 0.0;
-    for (uint32_t i = 0; i < frames; ++i) {
-        const double l = pcm[static_cast<size_t>(i) * 2u];
-        const double r = pcm[static_cast<size_t>(i) * 2u + 1u];
-        REQUIRE(std::isfinite(l));
-        REQUIRE(std::isfinite(r));
-        sumL += l * l;
-        sumR += r * r;
-    }
-    MixRms out;
-    out.left = std::sqrt(sumL / std::max<uint32_t>(1u, frames));
-    out.right = std::sqrt(sumR / std::max<uint32_t>(1u, frames));
-    out.total = std::sqrt((sumL + sumR) / std::max<uint32_t>(1u, frames * 2u));
-    return out;
-}
+using wowee::test::renderRms;
 
 void drainHeadlessMixer() {
     auto& engine = audio::AudioEngine::instance();
@@ -271,7 +249,7 @@ TEST_CASE("GAP-06: VocalUISounds.dbc loads 641 rows, maps all 58 vocal GameError
                     REQUIRE(events.size() == 1u);
                     CHECK(events.back().started);
                     CHECK(events.back().decodedFrames > 500u);
-                    CHECK(mixFramesRms(8192).total > 1e-5);
+                    CHECK(renderRms(8192).total > 1e-5);
                 }
             }
         }
@@ -297,14 +275,14 @@ TEST_CASE("GAP-06: VocalUISounds.dbc loads 641 rows, maps all 58 vocal GameError
         CHECK(events.size() == 1u);
 
         // Mix 4096 frames (~85ms, still mid-clip) -> still active and blocked
-        CHECK(mixFramesRms(4096).total > 1e-4);
+        CHECK(renderRms(4096).total > 1e-4);
         CHECK(pvm.isErrorSpeechPlaying());
         CHECK_FALSE(pvm.playGameError("ERR_OUT_OF_MANA", 1, 0));
         CHECK(events.size() == 1u);
 
         // Mix remaining resampled output frames past clip end -> immediately unblocks with zero wall-clock sleep!
         const uint32_t remain = outFramesForClip + 4096u;
-        (void)mixFramesRms(remain);
+        (void)renderRms(remain);
         CHECK_FALSE(pvm.isErrorSpeechPlaying());
 
         REQUIRE(pvm.playGameError("ERR_OUT_OF_MANA", 1, 0));
@@ -393,7 +371,7 @@ TEST_CASE("GAP-07: EmotesTextSound.dbc 522 rows, local self-emote playback/dedup
                 const auto* srec = audio::SoundEntryTable::instance().findById(&tbc.assets, sid);
                 REQUIRE(srec != nullptr);
                 CHECK(events.back().volume == Catch::Approx(srec->volume * 0.65f).margin(0.16f));
-                CHECK(mixFramesRms(8192).total > 1e-5);
+                CHECK(renderRms(8192).total > 1e-5);
             }
         }
 
@@ -428,7 +406,7 @@ TEST_CASE("GAP-07: EmotesTextSound.dbc 522 rows, local self-emote playback/dedup
                 events.clear();
                 CHECK(pvm.playEmote(mooIt->second, 6, g));
                 REQUIRE(events.size() == 1u);
-                CHECK(mixFramesRms(8192).total > 1e-5);
+                CHECK(renderRms(8192).total > 1e-5);
             }
             CHECK_FALSE(pvm.playEmote(mooIt->second, 1, 0));
         }
@@ -452,7 +430,7 @@ TEST_CASE("GAP-07: EmotesTextSound.dbc 522 rows, local self-emote playback/dedup
             CHECK(pvm.playEmoteAnimSound(emoteId));
             REQUIRE(events.size() == 1u);
             CHECK_FALSE(events.back().spatial);
-            CHECK(mixFramesRms(1024).total > 1e-5);
+            CHECK(renderRms(1024).total > 1e-5);
         }
 
         // 3D positional $ESD pans left
@@ -463,7 +441,7 @@ TEST_CASE("GAP-07: EmotesTextSound.dbc 522 rows, local self-emote playback/dedup
         CHECK(pvm.playEmoteAnimSound3D(233u, glm::vec3(-8.0f, 0.0f, 0.0f)));
         REQUIRE(events.size() == 1u);
         CHECK(events.back().spatial);
-        const auto pan = mixFramesRms(2048);
+        const auto pan = renderRms(2048);
         CHECK(pan.left > pan.right * 1.2);
 
         pvm.shutdown();
@@ -522,7 +500,7 @@ TEST_CASE("GAP-08: ActivitySoundManager resolves CreatureSoundData.dbc for all 2
                 events.clear();
                 CHECK(act.playExertion(/*isCrit=*/false));
                 REQUIRE(events.size() == 1u);
-                CHECK(mixFramesRms(8192).total > 1e-5);
+                CHECK(renderRms(8192).total > 1e-5);
 
                 drainHeadlessMixer();
                 events.clear();
@@ -586,7 +564,7 @@ TEST_CASE("GAP-08: ActivitySoundManager resolves CreatureSoundData.dbc for all 2
             events.clear();
             CHECK(act.playExertion(false));
             REQUIRE(events.size() == 1u);
-            CHECK(mixFramesRms(8192).total > 1e-5);
+            CHECK(renderRms(8192).total > 1e-5);
 
             drainHeadlessMixer();
             events.clear();
@@ -639,7 +617,7 @@ TEST_CASE("GAP-08: ActivitySoundManager resolves CreatureSoundData.dbc for all 2
                                       glm::vec3(-10.0f, 0.0f, 0.0f)));
         REQUIRE(events.size() == 1u);
         CHECK(events.back().spatial);
-        const auto leftPan = mixFramesRms(2048);
+        const auto leftPan = renderRms(2048);
         CHECK(leftPan.left > leftPan.right * 1.2);
 
         // Remote Bear-shifted Druid (display 2281) at +X (right)
@@ -648,7 +626,7 @@ TEST_CASE("GAP-08: ActivitySoundManager resolves CreatureSoundData.dbc for all 2
         REQUIRE(act.playPlayerDeath3D(4, 0, /*activeDisplayId=*/2281u, glm::vec3(10.0f, 0.0f, 0.0f)));
         REQUIRE(events.size() == 1u);
         CHECK(events.back().spatial);
-        const auto rightPan = mixFramesRms(2048);
+        const auto rightPan = renderRms(2048);
         CHECK(rightPan.right > rightPan.left * 1.2);
     }
 

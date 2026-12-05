@@ -10,9 +10,10 @@
 //   - 3D local + remote combat outcome queue ($CSS / $CAH keyframe triggers + headless timed fallback)
 //
 // Run with:
-//   WOWEE_TBC_DATA_DIR=/workspace/azerothcore/client/wowee-data/expansions/tbc ./build/bin/test_audio_shard_c_combat
+//   WOWEE_TBC_DATA_DIR=/path/to/extracted/tbc ./build/bin/test_audio_shard_c_combat
 
 #define STB_IMAGE_IMPLEMENTATION
+#include "audio_test_support.hpp"
 #include "stb_image.h"
 
 #include <catch_amalgamated.hpp>
@@ -79,51 +80,18 @@ ShardCTestEnv& env() {
     return instance;
 }
 
-struct ChannelRms {
-    double left = 0.0;
-    double right = 0.0;
-    double total = 0.0;
-};
+using wowee::test::ChannelRms;
 
-ChannelRms renderRms(uint32_t frames) {
-    std::vector<float> pcm(static_cast<size_t>(frames) * 2u, 0.0f);
-    const uint32_t got = audio::AudioEngine::instance().renderMixFrames(pcm.data(), frames);
-    REQUIRE(got == frames);
-    double sumL = 0.0;
-    double sumR = 0.0;
-    for (uint32_t i = 0; i < frames; ++i) {
-        const double l = pcm[static_cast<size_t>(i) * 2u];
-        const double r = pcm[static_cast<size_t>(i) * 2u + 1u];
-        REQUIRE(std::isfinite(l));
-        REQUIRE(std::isfinite(r));
-        sumL += l * l;
-        sumR += r * r;
-    }
-    ChannelRms out;
-    out.left = std::sqrt(sumL / std::max<uint32_t>(1u, frames));
-    out.right = std::sqrt(sumR / std::max<uint32_t>(1u, frames));
-    out.total = std::sqrt((sumL + sumR) / std::max<uint32_t>(1u, frames * 2u));
-    return out;
-}
+using wowee::test::renderRms;
 
-void resetHeadlessEngine(pipeline::AssetManager* assets) {
-    auto& engine = audio::AudioEngine::instance();
-    engine.setPlaybackObserver({});
-    engine.shutdown();
-    REQUIRE(engine.initializeHeadless(48000, 2));
-    engine.setAssetManager(assets);
-    engine.setMasterVolume(1.0f);
-    engine.setSuspended(false);
-    engine.setListenerPosition(glm::vec3(0.0f));
-    engine.setListenerOrientation(glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-}
+using wowee::test::resetHeadlessEngine;
 
 } // namespace
 
 TEST_CASE("WeaponSwingSounds2.dbc, ItemSubClass col 9, and underwater 0.5f pitch match TBC 2.4.3",
           "[audio][shard_c][swing]") {
     auto& tbc = env();
-    resetHeadlessEngine(&tbc.assets);
+    resetHeadlessEngine(tbc.assets);
 
     audio::CombatSoundManager csm;
     REQUIRE(csm.initialize(&tbc.assets));
@@ -166,7 +134,7 @@ TEST_CASE("WeaponSwingSounds2.dbc, ItemSubClass col 9, and underwater 0.5f pitch
     CHECK(renderRms(2048).total > 1e-4);
 
     // Underwater swing (Wow.exe 0x467000 / float 0.5f at 0x88d620): pitch == 0.5f in 3D
-    resetHeadlessEngine(&tbc.assets);
+    resetHeadlessEngine(tbc.assets);
     audio::AudioEngine::instance().setPlaybackObserver(
         [&](const audio::AudioEngine::PlaybackEvent& ev) { events.push_back(ev); });
     events.clear();
@@ -179,7 +147,7 @@ TEST_CASE("WeaponSwingSounds2.dbc, ItemSubClass col 9, and underwater 0.5f pitch
     const auto underwaterLeft = renderRms(4096);
     CHECK(underwaterLeft.total > 1e-4);
 
-    resetHeadlessEngine(&tbc.assets);
+    resetHeadlessEngine(tbc.assets);
     REQUIRE(csm.onUnitSwingEvent(0x1003ull, glm::vec3(12.0f, 0.0f, 0.0f), /*isLocalPlayer=*/false,
                                  /*offHand=*/false, /*underwater=*/true, /*subClass=*/15u));
     const auto underwaterRight = renderRms(4096);
@@ -193,7 +161,7 @@ TEST_CASE("WeaponSwingSounds2.dbc, ItemSubClass col 9, and underwater 0.5f pitch
 TEST_CASE("All 20 WeaponImpactSounds.dbc columns, CreatureImpactType, and Armor Material match TBC 2.4.3",
           "[audio][shard_c][impact]") {
     auto& tbc = env();
-    resetHeadlessEngine(&tbc.assets);
+    resetHeadlessEngine(tbc.assets);
 
     audio::CombatSoundManager csm;
     REQUIRE(csm.initialize(&tbc.assets));
@@ -284,7 +252,7 @@ TEST_CASE("All 20 WeaponImpactSounds.dbc columns, CreatureImpactType, and Armor 
             INFO("ImpactType=" << int(cat) << " crit=" << crit);
             // Reset headless mixer each iteration so Shard A's TBC 2.4.3 kCombatImpact
             // concurrency cap (4 active channels, 0x897018) does not throttle rapid test probes.
-            resetHeadlessEngine(&tbc.assets);
+            resetHeadlessEngine(tbc.assets);
             audio::AudioEngine::instance().setPlaybackObserver(
                 [&](const audio::AudioEngine::PlaybackEvent& ev) { events.push_back(ev); });
             events.clear();
@@ -302,7 +270,7 @@ TEST_CASE("All 20 WeaponImpactSounds.dbc columns, CreatureImpactType, and Armor 
 TEST_CASE("SheatheSoundLookups.dbc, Material.dbc Tome 11597/11598, and $BWP/$BWR ranged events",
           "[audio][shard_c][sheathe][ranged]") {
     auto& tbc = env();
-    resetHeadlessEngine(&tbc.assets);
+    resetHeadlessEngine(tbc.assets);
 
     audio::CombatSoundManager csm;
     REQUIRE(csm.initialize(&tbc.assets));
@@ -372,7 +340,7 @@ TEST_CASE("SheatheSoundLookups.dbc, Material.dbc Tome 11597/11598, and $BWP/$BWR
 TEST_CASE("3D local and remote combat queue dispatches on $CSS/$CAH keyframes and timed fallback",
           "[audio][shard_c][queue]") {
     auto& tbc = env();
-    resetHeadlessEngine(&tbc.assets);
+    resetHeadlessEngine(tbc.assets);
 
     audio::CombatSoundManager csm;
     REQUIRE(csm.initialize(&tbc.assets));
@@ -445,7 +413,7 @@ TEST_CASE("3D local and remote combat queue dispatches on $CSS/$CAH keyframes an
         CHECK(swingPan.left > swingPan.right * 1.2);
 
         // Reset headless mixer so $CAH right-channel pan is measured in isolation
-        resetHeadlessEngine(&tbc.assets);
+        resetHeadlessEngine(tbc.assets);
         audio::AudioEngine::instance().setPlaybackObserver(
             [&](const audio::AudioEngine::PlaybackEvent& pev) { events.push_back(pev); });
         events.clear();
@@ -467,7 +435,7 @@ TEST_CASE("3D local and remote combat queue dispatches on $CSS/$CAH keyframes an
 
         for (CO outcome : {CO::MISS, CO::DODGE, CO::PARRY, CO::BLOCK, CO::EVADE_DEFLECT}) {
             INFO("Testing outcome=" << int(outcome));
-            resetHeadlessEngine(&tbc.assets);
+            resetHeadlessEngine(tbc.assets);
             audio::AudioEngine::instance().setPlaybackObserver(
                 [&](const audio::AudioEngine::PlaybackEvent& ev) { events.push_back(ev); });
             audio::CombatSoundManager::QueuedCombatEvent q;
@@ -537,7 +505,7 @@ TEST_CASE("3D local and remote combat queue dispatches on $CSS/$CAH keyframes an
 TEST_CASE("M2 audio bridge dispatches HumanMale.m2 combat ($CSS/$CAH/$BWP/$BWR/$SHL/$SHR) and $ESD emote keyframes",
           "[audio][shard_c][m2_bridge]") {
     auto& tbc = env();
-    resetHeadlessEngine(&tbc.assets);
+    resetHeadlessEngine(tbc.assets);
 
     audio::FootstepManager fm;
     audio::CombatSoundManager csm;
@@ -567,7 +535,7 @@ TEST_CASE("M2 audio bridge dispatches HumanMale.m2 combat ($CSS/$CAH/$BWP/$BWR/$
 
     std::vector<audio::AudioEngine::PlaybackEvent> events;
     auto rebindObserver = [&]() {
-        resetHeadlessEngine(&tbc.assets);
+        resetHeadlessEngine(tbc.assets);
         audio::AudioEngine::instance().setPlaybackObserver(
             [&](const audio::AudioEngine::PlaybackEvent& ev) { events.push_back(ev); });
         events.clear();
@@ -697,6 +665,17 @@ TEST_CASE("M2 audio bridge dispatches HumanMale.m2 combat ($CSS/$CAH/$BWP/$BWR/$
     CHECK(events.back().volume == Catch::Approx(1.0f).margin(0.02f));
 
     rebindObserver();
+    csm.playWeaponSwing(audio::CombatSoundManager::WeaponSize::MEDIUM, false, false);
+    REQUIRE_FALSE(events.empty());
+    CHECK_FALSE(events.back().spatial);
+    CHECK(events.back().volume == Catch::Approx(1.0f).margin(0.02f));
+
+    rebindObserver();
+    csm.playWeaponMiss(false);
+    REQUIRE_FALSE(events.empty());
+    CHECK_FALSE(events.back().spatial);
+
+    rebindObserver();
     uint32_t helloEmoteTextId = 0u;
     for (uint32_t eid = 1u; eid < 512u; ++eid) {
         if (pvm.getEmoteTextSoundId(eid, 1u, 0u) == 6162u) {
@@ -719,7 +698,7 @@ TEST_CASE("M2 audio bridge dispatches HumanMale.m2 combat ($CSS/$CAH/$BWP/$BWR/$
 TEST_CASE("High-density rapid overlapping combat and AoE audio bounds active voices and clears backlog on death",
           "[audio][shard_c][rapid_overlap][stress]") {
     auto& tbc = env();
-    resetHeadlessEngine(&tbc.assets);
+    resetHeadlessEngine(tbc.assets);
     auto& engine = audio::AudioEngine::instance();
     engine.setMaxChannels(24u);
     REQUIRE(engine.getMaxChannels() == 24u);

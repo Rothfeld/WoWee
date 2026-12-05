@@ -836,6 +836,7 @@ private:
     glm::mat4 getBoneTransform(const pipeline::M2Bone& bone, float animTime, float globalSeqTime,
                                int sequenceIndex, const std::vector<uint32_t>& globalSeqDurations,
                                int blendSequence = -1, float blendTime = 0.0f, float blendWeight = 0.0f);
+    bool instanceAnimationResolves(uint32_t instanceId, uint32_t animationId, bool allowStand);
     [[nodiscard]] glm::mat4 getModelMatrix(const CharacterInstance& instance) const;
     void destroyModelGPU(M2ModelGPU& gpuModel, bool defer = false);
     void destroyInstanceBones(CharacterInstance& inst, bool defer = false);

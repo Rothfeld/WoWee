@@ -322,11 +322,11 @@ std::vector<const game::ContactEntry*> friendsView(game::GameHandler* gh) {
 }
 
 /// The ignore list by name (pair 11: Gearoqqtr before Gearugsy).
-std::vector<const game::ContactEntry*> ignoresView(game::GameHandler* gh) {
+std::vector<const game::ContactEntry*> contactsWithFlag(game::GameHandler* gh, uint32_t flag) {
     std::vector<const game::ContactEntry*> view;
     if (!gh) return view;
     for (const auto& c : gh->getContacts())
-        if (c.isIgnored()) view.push_back(&c);
+        if ((c.flags & flag) != 0) view.push_back(&c);
     std::stable_sort(view.begin(), view.end(), [](const auto* a, const auto* b) {
         if (a->name.empty() != b->name.empty()) return b->name.empty();
         return a->name < b->name;
@@ -334,16 +334,12 @@ std::vector<const game::ContactEntry*> ignoresView(game::GameHandler* gh) {
     return view;
 }
 
+std::vector<const game::ContactEntry*> ignoresView(game::GameHandler* gh) {
+    return contactsWithFlag(gh, 0x2u);
+}
+
 std::vector<const game::ContactEntry*> mutesView(game::GameHandler* gh) {
-    std::vector<const game::ContactEntry*> view;
-    if (!gh) return view;
-    for (const auto& c : gh->getContacts())
-        if ((c.flags & 0x4u) != 0) view.push_back(&c);
-    std::stable_sort(view.begin(), view.end(), [](const auto* a, const auto* b) {
-        if (a->name.empty() != b->name.empty()) return b->name.empty();
-        return a->name < b->name;
-    });
-    return view;
+    return contactsWithFlag(gh, 0x4u);
 }
 
 /// The selected friend and ignored player, held by guid: the selection stays

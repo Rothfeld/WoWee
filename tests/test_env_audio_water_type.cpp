@@ -29,7 +29,7 @@ std::filesystem::path findTbcDataPath() {
             return p;
         }
     }
-    const std::filesystem::path repoDefault = "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+    const std::filesystem::path repoDefault = "Data/expansions/tbc";
     if (std::filesystem::exists(repoDefault / "dbfilesclient" / "soundwatertype.dbc") ||
         std::filesystem::exists(repoDefault / "DBFilesClient" / "SoundWaterType.dbc")) {
         return repoDefault;

@@ -26,21 +26,6 @@ using wowee::network::Packet;
 
 namespace {
 
-void writePackedGuid(Packet& p, uint64_t guid) {
-    uint8_t mask = 0;
-    uint8_t bytes[8];
-    int count = 0;
-    for (int i = 0; i < 8; ++i) {
-        const uint8_t b = static_cast<uint8_t>((guid >> (i * 8)) & 0xFFu);
-        if (b != 0) {
-            mask |= static_cast<uint8_t>(1u << i);
-            bytes[count++] = b;
-        }
-    }
-    p.writeUInt8(mask);
-    for (int i = 0; i < count; ++i) p.writeUInt8(bytes[i]);
-}
-
 // Build a TBC 2.4.3 SMSG_MONSTER_MOVE packet (no WotLK unk byte after GUID).
 Packet buildTbcMonsterMove(uint64_t guid, glm::vec3 start, uint32_t splineId,
                            uint8_t moveType, uint32_t splineFlags, uint32_t durationMs,
@@ -48,7 +33,7 @@ Packet buildTbcMonsterMove(uint64_t guid, glm::vec3 start, uint32_t splineId,
                            glm::vec3 facingSpot = glm::vec3(0.0f),
                            uint64_t facingTarget = 0) {
     Packet p(0xDD);
-    writePackedGuid(p, guid);
+    p.writePackedGuid(guid);
     p.writeFloat(start.x);
     p.writeFloat(start.y);
     p.writeFloat(start.z);
@@ -341,7 +326,7 @@ TEST_CASE("TBC SMSG_MONSTER_MOVE Flying+Cyclic+Enter_Cycle (0x300300) parses unc
     };
 
     Packet p(0xDD);
-    writePackedGuid(p, kFelmystGuid);
+    p.writePackedGuid(kFelmystGuid);
     p.writeFloat(startServer.x);
     p.writeFloat(startServer.y);
     p.writeFloat(startServer.z);
@@ -380,7 +365,7 @@ TEST_CASE("TBC SMSG_MONSTER_MOVE linear non-flying path still decodes packed del
     const glm::vec3 destServer(120.0f, 100.0f, 10.0f);
     // Midpoint is (110, 100, 10). Packed delta 0 decodes to midpoint itself.
     Packet p(0xDD);
-    writePackedGuid(p, kNpcGuid);
+    p.writePackedGuid(kNpcGuid);
     p.writeFloat(startServer.x);
     p.writeFloat(startServer.y);
     p.writeFloat(startServer.z);

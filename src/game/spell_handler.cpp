@@ -1803,7 +1803,7 @@ void SpellHandler::castSpell(uint32_t spellId, uint64_t targetGuid, std::optiona
             constexpr long kToggleGuardMs = 500;
             if (autoAttackToggledAt_.time_since_epoch().count() != 0 &&
                 since < kToggleGuardMs &&
-                addons::storedCVarValue("secureAbilityToggle", "0") != "0") {
+                addons::storedCVarValue("secureAbilityToggle", "1") != "0") {
                 return;
             }
             owner_.stopAutoAttack();
@@ -1828,7 +1828,7 @@ void SpellHandler::castSpell(uint32_t spellId, uint64_t targetGuid, std::optiona
         constexpr long kToggleGuardMs = 500;
         if (autoRepeatToggledAt_.time_since_epoch().count() != 0 &&
             since < kToggleGuardMs &&
-            addons::storedCVarValue("secureAbilityToggle", "0") != "0") {
+            addons::storedCVarValue("secureAbilityToggle", "1") != "0") {
             return;
         }
         cancelAutoRepeatSpell();

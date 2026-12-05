@@ -1,3 +1,4 @@
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "pipeline/m2_loader.hpp"
@@ -147,7 +148,7 @@ TEST_CASE("Scene-wide particle emitters sort by priorityPlane then far-to-near e
 TEST_CASE("Real TBC Creature_SpellPortalLarge_Purple.m2 Hold emitters order prio 0 -> 1 -> 2 -> 4",
           "[m2][particles][priority_plane]") {
     const std::filesystem::path m2Path =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/spells/creature_spellportallarge_purple.m2";
+        wowee::test::tbcAssetPath("spells/creature_spellportallarge_purple.m2");
     if (!std::filesystem::exists(m2Path)) {
         SKIP("Extracted TBC Creature_SpellPortalLarge_Purple.m2 not present");
     }

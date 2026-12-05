@@ -188,7 +188,7 @@ TEST_CASE("Inner LightParams with lightSkyboxId == 0 inherit enclosing zone skyb
     }
 
     // Inner volume with its own skybox (Blade's Edge Forest sb=14 inside
-    // Blade's Edge sb=11) crossfades smoothly across its falloff.
+    // Blade's Edge sb=11) fades in over the enclosing zone's full backdrop.
     {
         const std::vector<SkyVolumeCandidate> forestEdge = {
             {.falloff = 0.4f, .clearSkyboxId = 14, .stormSkyboxId = 14},
@@ -199,7 +199,7 @@ TEST_CASE("Inner LightParams with lightSkyboxId == 0 inherit enclosing zone skyb
         CHECK(shares[0].skyboxId == 14);
         CHECK(shares[0].weight == Catch::Approx(0.4f));
         CHECK(shares[1].skyboxId == 11);
-        CHECK(shares[1].weight == Catch::Approx(0.6f));
+        CHECK(shares[1].weight == Catch::Approx(1.0f));
     }
 
     // Zangarmarsh (Light 523, sb=0, falloff=1.0) overlapping the outer 8 yd of
@@ -229,7 +229,9 @@ TEST_CASE("Inner LightParams with lightSkyboxId == 0 inherit enclosing zone skyb
         CHECK(clearShares[0].weight == Catch::Approx(1.0f));
 
         const auto stormShares = layerLightSkyboxWeights(netherweb, 1.0f, 0, 0, true);
-        REQUIRE(stormShares.size() == 1);
+        REQUIRE(stormShares.size() == 2);
+        CHECK(stormShares[1].skyboxId == 8);
+        CHECK(stormShares[1].weight == Catch::Approx(1.0f));
         CHECK(stormShares[0].skyboxId == 15);
         CHECK(stormShares[0].weight == Catch::Approx(1.0f));
 
@@ -238,7 +240,7 @@ TEST_CASE("Inner LightParams with lightSkyboxId == 0 inherit enclosing zone skyb
         CHECK(midShares[0].skyboxId == 15);
         CHECK(midShares[0].weight == Catch::Approx(0.35f));
         CHECK(midShares[1].skyboxId == 8);
-        CHECK(midShares[1].weight == Catch::Approx(0.65f));
+        CHECK(midShares[1].weight == Catch::Approx(1.0f));
     }
 
     // Map default with a skybox (e.g. Tempest Keep / Black Temple) shines

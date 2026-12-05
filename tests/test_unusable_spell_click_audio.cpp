@@ -17,6 +17,7 @@
 //      GAMEABILITYACTIVATE / GAMESPELLACTIVATE UI click feedback.
 
 #include <catch_amalgamated.hpp>
+#include "tbc_data_test_util.hpp"
 
 #include "game_replay.hpp"
 #include "addons/addon_manager.hpp"
@@ -44,7 +45,6 @@ std::string findTbcDataPath() {
         if (std::filesystem::exists(env)) return env;
     }
     static constexpr const char* kCandidates[] = {
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc",
         "Data/expansions/tbc",
         "../Data/expansions/tbc",
     };
@@ -60,17 +60,7 @@ std::string findTbcDataPath() {
     return {};
 }
 
-std::string findTbcLayoutJsonPath() {
-#ifdef WOWEE_SOURCE_DIR
-    std::filesystem::path srcLayout =
-        std::filesystem::path(WOWEE_SOURCE_DIR) / "Data" / "expansions" / "tbc" / "dbc_layouts.json";
-    if (std::filesystem::exists(srcLayout)) return srcLayout.string();
-#endif
-    if (std::filesystem::exists("Data/expansions/tbc/dbc_layouts.json")) {
-        return "Data/expansions/tbc/dbc_layouts.json";
-    }
-    return {};
-}
+using wowee::test::findTbcLayoutJsonPath;
 
 struct UnusableAudioFixture {
     pipeline::AssetManager assets;

@@ -6,6 +6,7 @@
 // of the tunic it was wearing. Native 2.4.3 paints only the regions the item's
 // slot owns; the per-slot sets were measured on pair 17
 // (_experiments/20261127T232340Z.helmet_preview_wrong/probe_pair17_v2/).
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 #include "pipeline/dbc_loader.hpp"
 #include "pipeline/item_textures.hpp"
@@ -82,7 +83,7 @@ TEST_CASE("NPC equipment columns map to the slot's InventoryType", "[item-textur
 TEST_CASE("shipped TBC ItemDisplayInfo leftover mannequin columns are not painted",
           "[item-textures][tbc-assets]") {
     const std::filesystem::path idiPath(
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/dbfilesclient/itemdisplayinfo.dbc");
+        wowee::test::tbcAssetPath("dbfilesclient/itemdisplayinfo.dbc"));
     if (!std::filesystem::exists(idiPath)) {
         SKIP("Shipped TBC extracted assets not present at " + idiPath.string());
     }

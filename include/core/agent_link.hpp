@@ -151,7 +151,6 @@ private:
     void closeConnection(const char* reason);
     void readCommands();
 
-    std::string path_;
     int listenFd_ = -1;
     std::atomic<int> connectionFd_{-1};
     std::string inbound_;

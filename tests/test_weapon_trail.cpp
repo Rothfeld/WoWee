@@ -132,7 +132,7 @@ TEST_CASE("TBC 2.4.3 Spell/SpellVisual/SpellVisualKit CharProc == 8 matches nati
           "[weapon_trail][tbc_data]") {
     const char* envDir = std::getenv("WOWEE_TBC_DATA_DIR");
     const std::filesystem::path tbcDir = envDir ? std::filesystem::path(envDir)
-                                                : std::filesystem::path("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+                                                : std::filesystem::path("Data/expansions/tbc");
     const auto kitDbcPath = tbcDir / "dbfilesclient/spellvisualkit.dbc";
     const auto visDbcPath = tbcDir / "dbfilesclient/spellvisual.dbc";
     const auto spellDbcPath = tbcDir / "dbfilesclient/spell.dbc";
@@ -412,7 +412,7 @@ TEST_CASE("Channeled SpellVisuals with ChannelKit == 0 and StateKit CharProc 8 c
     const char* envDir = std::getenv("WOWEE_TBC_DATA_DIR");
     const std::filesystem::path tbcDir = envDir
         ? std::filesystem::path(envDir)
-        : std::filesystem::path("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+        : std::filesystem::path("Data/expansions/tbc");
     const auto kitDbcPath = tbcDir / "dbfilesclient/spellvisualkit.dbc";
     const auto visDbcPath = tbcDir / "dbfilesclient/spellvisual.dbc";
     const auto spellDbcPath = tbcDir / "dbfilesclient/spell.dbc";

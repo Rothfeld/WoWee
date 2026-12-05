@@ -131,6 +131,7 @@ ANNOUNCES = re.compile(r"\bannounce[A-Z]\w*\(")
 #: bookkeeping, which no binding reads, or it is read on demand rather than
 #: drawn from an event.
 EXPECTED = {
+    "SMSG_READ_ITEM_FAILED": "clears pending read request; the item and open book do not change",
     # Auto-attack bookkeeping - the out-of-range flag and the warning cooldown.
     # No binding reads either. The message itself reaches the interface as
     # UI_ERROR_MESSAGE through raiseUiError, which is where the real client

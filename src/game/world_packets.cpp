@@ -837,14 +837,10 @@ bool DefenseMessageParser::parse(network::Packet& packet, DefenseMessageData& da
         return false;
     }
     data.zoneId = packet.readUInt32();
-    data.messageLength = packet.readUInt32();
-    if (packet.hasData()) {
-        data.message = packet.readString();
-    }
-    if (packet.getRemainingSize() > 0) {
-        packet.skipAll();
-    }
-    return true;
+    const uint32_t messageLength = packet.readUInt32();
+    if (messageLength == 0 || messageLength != packet.getRemainingSize()) return false;
+    data.message = packet.readString();
+    return data.message.size() + 1 == messageLength;
 }
 
 bool KickReasonParser::parse(network::Packet& packet, KickReasonData& data, bool isPreWotlk) {

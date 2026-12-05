@@ -197,7 +197,7 @@ TEST_CASE("Shipped TBC human_barracks.wmo (2814845793, 28 groups, 27 textures) s
     const char* envTbc = std::getenv("WOWEE_TBC_DATA_DIR");
     const std::filesystem::path tbcRoot = envTbc
         ? std::filesystem::path(envTbc)
-        : std::filesystem::path("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+        : std::filesystem::path("Data/expansions/tbc");
     const auto rootDiskPath = tbcRoot / "world/wmo/azeroth/buildings/human_barracks/human_barracks.wmo";
     if (!std::filesystem::exists(rootDiskPath)) {
         SKIP("Shipped TBC human_barracks.wmo not present at " + rootDiskPath.string());
@@ -258,7 +258,7 @@ TEST_CASE("Shipped TBC Blackrock_lower_guild_003.wmo Molten Core MLIQ lavafall s
     const char* envTbc = std::getenv("WOWEE_TBC_DATA_DIR");
     const std::filesystem::path tbcRoot = envTbc
         ? std::filesystem::path(envTbc)
-        : std::filesystem::path("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+        : std::filesystem::path("Data/expansions/tbc");
     const auto rootDiskPath = tbcRoot / "world/wmo/dungeon/az_blackrock/blackrock_lower_guild.wmo";
     const auto group3DiskPath = tbcRoot / "world/wmo/dungeon/az_blackrock/blackrock_lower_guild_003.wmo";
     if (!std::filesystem::exists(rootDiskPath) || !std::filesystem::exists(group3DiskPath)) {
@@ -342,7 +342,7 @@ TEST_CASE("WMORenderer culls all Blackrock_lower_guild groups when camera is ben
     const char* envTbc = std::getenv("WOWEE_TBC_DATA_DIR");
     const std::filesystem::path tbcRoot = envTbc
         ? std::filesystem::path(envTbc)
-        : std::filesystem::path("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+        : std::filesystem::path("Data/expansions/tbc");
     const auto rootDiskPath = tbcRoot / "world/wmo/dungeon/az_blackrock/blackrock_lower_guild.wmo";
     if (!std::filesystem::exists(rootDiskPath)) {
         SKIP("Shipped TBC blackrock_lower_guild WMO not present at " + rootDiskPath.string());

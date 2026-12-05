@@ -3,6 +3,7 @@
 // addon: _experiments/20261117T181655.755643Z.talent_tooltip_pair2/r5_native.lua).
 // Records hold the TBC Spell.dbc values of the spells named.
 
+#include "tbc_data_test_util.hpp"
 #include <catch2/catch_amalgamated.hpp>
 
 #include <cstring>
@@ -255,7 +256,7 @@ TEST_CASE("Unlimited duration formats as until cancelled and zero duration/perio
 
 TEST_CASE("Full TBC Spell.dbc corpus has zero unexpected unresolved tokens", "[spell-description][corpus]") {
     namespace fs = std::filesystem;
-    const fs::path base = "/workspace/azerothcore/client/wowee-data/expansions/tbc/dbfilesclient";
+    const fs::path base = wowee::test::tbcAssetPath("dbfilesclient");
     if (!fs::exists(base / "spell.dbc")) {
         SUCCEED("TBC DBCs not present in this environment; skipping corpus sweep");
         return;

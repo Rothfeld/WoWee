@@ -190,11 +190,11 @@ void SettingsPanel::applyWorldRendererSettings() {
     // Replay any explicit CVar-only M2 overrides stored in cvars.cfg after
     // environmentdetail sets the base WorldDetail tier.
     if (auto* m2 = renderer->getM2Renderer()) {
-        const std::string smallCull = addons::storedCVarValue("smallCull", "");
+        const std::string smallCull = addons::storedCVarOverride("smallCull");
         if (!smallCull.empty()) m2->setSmallCull(static_cast<float>(std::atof(smallCull.c_str())));
-        const std::string distCull = addons::storedCVarValue("DistCull", "");
+        const std::string distCull = addons::storedCVarOverride("DistCull");
         if (!distCull.empty()) m2->setDistCull(static_cast<float>(std::atof(distCull.c_str())));
-        const std::string objectFade = addons::storedCVarValue("objectFade", "");
+        const std::string objectFade = addons::storedCVarOverride("objectFade");
         if (!objectFade.empty()) m2->setObjectFade(objectFade != "0");
         m2SettingsApplied_ = true;
     }

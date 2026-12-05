@@ -145,7 +145,6 @@ public:
     EnvironmentReverbTable* getEnvironmentReverbTable() { return environmentReverbTable_.get(); }
     const EnvironmentReverbTable* getEnvironmentReverbTable() const { return environmentReverbTable_.get(); }
 
-    void setReverbEnabled(bool enabled);
     [[nodiscard]] bool isReverbEnabled() const { return reverbEnabled_; }
     void updateEnvironmentAcoustics(const EnvironmentQuery& query);
     void clearEnvironmentAcoustics();

@@ -342,7 +342,7 @@ TEST_CASE("Emitters with flag 0x20 or NoTrail+0x200 size their sprites by placem
     CHECK(particleSpriteHalfWidth(0x1001u, 0.50f, 2.0f) == Catch::Approx(0.50f).margin(0.0001f));
     CHECK(particleSpriteHalfWidth(0x1021u, 0.50f, 2.0f) == Catch::Approx(1.00f).margin(0.0001f));
     const std::filesystem::path ashbringerPath =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/item/objectcomponents/weapon/sword_2h_ashbringercorrupt.m2";
+        wowee::test::tbcAssetPath("item/objectcomponents/weapon/sword_2h_ashbringercorrupt.m2");
     if (std::filesystem::exists(ashbringerPath)) {
         const auto ash = wowee::pipeline::M2Loader::load(
             wowee::test::readTbcData("item/objectcomponents/weapon/sword_2h_ashbringercorrupt.m2"));
@@ -381,7 +381,7 @@ TEST_CASE("Emitters with flag 0x20 or NoTrail+0x200 size their sprites by placem
     CHECK(wowee::rendering::particleScalesWithPlacement(/*isGameObject=*/false, /*externalPose=*/false,
                                                         0x629u, /*isGeometryParticle=*/true));
     const std::filesystem::path wwGeoPath =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/spells/whirlwindgeowhite.m2";
+        wowee::test::tbcAssetPath("spells/whirlwindgeowhite.m2");
     if (std::filesystem::exists(wwGeoPath)) {
         const auto wwGeo = wowee::pipeline::M2Loader::load(wowee::test::readTbcData("spells/whirlwindgeowhite.m2"));
         REQUIRE_FALSE(wwGeo.textureWeights.empty());
@@ -800,7 +800,7 @@ TEST_CASE("Map doodad and spell visual particles move at placement scale with fl
               == Catch::Approx(0.28f).margin(0.001f));
 
         // Shipped TBC Shivan.m2 & PortalofKathune.m2 verification when data is present.
-        const std::filesystem::path dataRoot = "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+        const std::filesystem::path dataRoot = wowee::test::tbcAssetPath();
         const auto shivanPath = dataRoot / "creature/shivan/shivan.m2";
         const auto kathunePath = dataRoot / "creature/portalofkathune/portalofkathune.m2";
         if (std::filesystem::exists(shivanPath) && std::filesystem::exists(kathunePath)) {
@@ -1058,7 +1058,7 @@ TEST_CASE("Pre-WotLK playable animation lookup decides what Stand shows", "[m2][
     // helm_cloth_sunfest_a_01_trf.m2 lists Run id=5 at index 0 and Stand id=0 at 2)
     // resolve Stand via standSequenceIndex rather than looping sequences[0].
     const std::filesystem::path trollHelmPath =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/item/objectcomponents/head/helm_cloth_a_02_trf.m2";
+        wowee::test::tbcAssetPath("item/objectcomponents/head/helm_cloth_a_02_trf.m2");
     if (std::filesystem::exists(trollHelmPath)) {
         const auto helmBytes = wowee::test::readTbcData("item/objectcomponents/head/helm_cloth_a_02_trf.m2");
         const auto helm = wowee::pipeline::M2Loader::load(helmBytes);
@@ -1283,7 +1283,7 @@ TEST_CASE("Outdoor lit particles take zone ambient plus spherical-average sun di
 }
 
 TEST_CASE("Shipped TBC waterfall M2 assets load UV scroll, blend, and ambient-lit plane emitter", "[m2][particle][waterfall]") {
-    const std::filesystem::path dataRoot = "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+    const std::filesystem::path dataRoot = wowee::test::tbcAssetPath();
     const auto elwynnPath = dataRoot / "world/azeroth/elwynn/passivedoodads/waterfall/elwynntallwaterfall01.m2";
     const auto newWfPath = dataRoot / "world/generic/passivedoodads/waterfall/newwaterfall.m2";
     if (!std::filesystem::exists(elwynnPath) || !std::filesystem::exists(newWfPath)) {
@@ -1477,7 +1477,7 @@ TEST_CASE("MountedDeathKnight torso aura (0x9) and bone-frame smoke tails (0x419
           Catch::Approx(0.75f).margin(1e-4f));
 
     const std::filesystem::path mdkPath =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/creature/mounteddeathknight/mounteddeathknight.m2";
+        wowee::test::tbcAssetPath("creature/mounteddeathknight/mounteddeathknight.m2");
     if (std::filesystem::exists(mdkPath)) {
         const auto mdk = wowee::pipeline::M2Loader::load(
             wowee::test::readTbcData("creature/mounteddeathknight/mounteddeathknight.m2"));

@@ -1,5 +1,6 @@
 // TBC 2.4.3 ground-effect detail doodad material, UV clamping, mip-0 sampling,
 // and two-pass alpha cutout + fringe blend parity tests.
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
@@ -27,8 +28,7 @@ std::vector<uint8_t> readBinaryFile(const std::filesystem::path& p) {
 
 std::filesystem::path findTbcDetailAsset(const char* filename) {
     const std::filesystem::path roots[] = {
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/world/nodxt/detail",
-        "/workspace/azerothcore/client/wowee-data/world/nodxt/detail",
+        wowee::test::tbcAssetPath("world/nodxt/detail"),
     };
     std::string target(filename);
     for (char& c : target) {

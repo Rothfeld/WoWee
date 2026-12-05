@@ -298,6 +298,7 @@ public:
     int getSurfaceCount() const { return static_cast<int>(surfaces.size()); }
 
 private:
+    std::optional<float> highestWaterAt(float glX, float glY, std::optional<float> maxZ, bool translucentOnly) const;
     WaterColumnBlockedQuery waterColumnBlockedQuery_;
     void createWaterMesh(WaterSurface& surface);
     void destroyWaterMesh(WaterSurface& surface);

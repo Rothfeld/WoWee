@@ -1,4 +1,5 @@
 // Unit death / corpse aura & SpellVisualKit CharProc 13 kitLight cleanup tests.
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "game/entity.hpp"
@@ -88,7 +89,7 @@ TEST_CASE("CharProc 13 kitLight persists across death and display morphs until t
 
 TEST_CASE("TBC Spell.dbc confirms Sathrovarr Demonic Visual 44800 is not death-persistent while Ghost 8326 is",
           "[corpse-aura][dbc]") {
-    const std::filesystem::path spellPath = "/workspace/azerothcore/server/data/dbc/Spell.dbc";
+    const std::filesystem::path spellPath = wowee::test::tbcAssetPath("dbfilesclient/spell.dbc");
     const std::filesystem::path layoutPath =
         std::filesystem::path(WOWEE_SOURCE_DIR) / "Data/expansions/tbc/dbc_layouts.json";
     if (!std::filesystem::exists(spellPath) || !std::filesystem::exists(layoutPath)) {

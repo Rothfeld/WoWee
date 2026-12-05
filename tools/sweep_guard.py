@@ -32,6 +32,9 @@ import sys
 
 TOOLS = pathlib.Path(__file__).resolve().parent
 ROOT = TOOLS.parent
+FRAMEXML_EXE = pathlib.Path(os.environ.get("WOWEE_FRAMEXML_RUN", ROOT / "build/bin/framexml_run"))
+WOTLK_DATA = pathlib.Path(os.environ.get("WOWEE_WOTLK_DATA_DIR", ROOT / "Data/expansions/wotlk"))
+
 
 # tool, pattern capturing the count, ceiling, what the count means
 CHECKS = [
@@ -1260,7 +1263,7 @@ def check_rebuild_idiom():
     a plain Show() must fire, the pair must fire both, and a redundant Show()
     on something already shown must stay silent.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
+    exe = FRAMEXML_EXE
     # The interface, not merely the directory that would hold it. A checkout
     # that has never extracted the game still has Data/ - expansions, misc and
     # opcodes are committed - so `data.is_dir()` was true on a tree with no
@@ -1269,7 +1272,7 @@ def check_rebuild_idiom():
     # greeting frame that does not exist. A guard that cannot see its subject
     # says so, which is what missing_input already does for the sweeps in the
     # tables above.
-    data = ROOT / "Data"
+    data = WOTLK_DATA
     what = "the Hide();Show() rebuild idiom fires OnHide and OnShow"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1332,8 +1335,8 @@ def check_removed_controls_are_gone():
     The first thing checked is a control that must NOT be removed. Without it a
     probe that cannot see visibility at all would report a clean list.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     what = "the controls this client removes are gone, and still name frames"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1415,8 +1418,8 @@ def check_paragraph_wrapping():
     Both halves, because either alone can pass while the other is broken: the
     declared width has to survive, and the height has to follow the text.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     what = "a font string with a declared width wraps inside it"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1467,8 +1470,8 @@ def check_binding_dispatch():
     client-owned command must be declined, an unbound key must do nothing, and a
     command the client has no path for must actually run.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     what = "key presses reach bindings, except ones the client answers"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1591,8 +1594,8 @@ def check_bags_tile():
     the anchor pass walks and a wrong list is the fault. Three bags in, three
     names out, and each anchored to a different frame.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     what = "bags reopened together are tiled rather than stacked"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1664,8 +1667,8 @@ def check_npc_dialogs_fill():
     string has text, it has height (a paragraph laid on one line reports the
     height of one line however much it holds), and it is visible.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     what = "all four NPC dialogs fill themselves in"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1742,8 +1745,8 @@ def check_nothing_unsized():
     they are not there: a clean answer from a run that could not read a single
     texture would mean nothing.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     what = "nothing on a panel is drawn with no room to draw in"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1793,8 +1796,8 @@ def check_panels_without_the_standin():
     A raise inside a handler is swallowed by the client, so this is the only
     way to see one. Skipped rather than passed without assets.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     what = "panels open, click, draw and raise nothing with no stand-in"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1835,8 +1838,8 @@ def check_dialogs_without_the_standin():
     A harness that reaches a state the client cannot is worse than one that
     reaches less, and a permanent failure here would drown the real ones.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     what = "the event-driven dialogs open, click and raise nothing"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1877,8 +1880,8 @@ def check_tooltip_colour_arguments():
     carries money, so with no mail behind it the hover walks straight past.
     Checked directly instead.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     what = "a tooltip colour that is not a number is taken as a default"
     if not exe.exists() or not (data / "interface").is_dir():
         return None, what
@@ -1919,8 +1922,8 @@ def check_without_the_standin():
     WOWEE_BUILD_FRAMEXML_RUN is off by default and most builds will not have
     it. A skip prints as a skip so it is never mistaken for a pass.
     """
-    exe = ROOT / "build" / "bin" / "framexml_run"
-    data = ROOT / "Data"
+    exe = FRAMEXML_EXE
+    data = WOTLK_DATA
     if not exe.exists() or not (data / "interface").is_dir():
         return None, "the interface loads with no missing-API stand-in"
     env = dict(os.environ, WOWEE_LUA_API_FALLBACK="0")
@@ -2029,7 +2032,8 @@ def main():
                      check_removed_controls_are_gone(),
                      check_tooltip_colour_arguments()):
         if ok is None:
-            print(f"  skip    -       {what} (framexml_run not built)")
+            absent = FRAMEXML_EXE if not FRAMEXML_EXE.is_file() else WOTLK_DATA / "interface"
+            print(f"  skip    -       {what} (missing {absent})")
             continue
         print(f"  {'ok ' if ok else 'OVER'}    -       {what}")
         if not ok:

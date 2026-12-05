@@ -1,5 +1,6 @@
 #include "rendering/renderer_bloom.hpp"
 #include "rendering/renderer_bloom_math.hpp"
+#include "rendering/overlay_composite.hpp"
 #include "rendering/vk_context.hpp"
 #include "rendering/vk_pipeline.hpp"
 #include "rendering/vk_shader.hpp"
@@ -142,90 +143,20 @@ bool RendererBloom::initialize(VkContext* ctx) {
 }
 
 bool RendererBloom::ensureCompositePipeline() {
-    const VkFormat format = ctx_->getSwapchainFormat();
-    if (compositePipeline_ != VK_NULL_HANDLE && format == compositeFormat_) return true;
-    VkDevice device = ctx_->getDevice();
-    if (compositePipeline_ != VK_NULL_HANDLE) vkDeviceWaitIdle(device);
-    destroy(device, compositePipeline_);
-
-    ShaderPair shaders = loadShaderPair(device, "assets/shaders/postprocess.vert.spv",
-                                        "assets/shaders/bloom_composite.frag.spv", "bloom");
-    if (!shaders) return false;
-
     // Pure additive blend (`ffxglow.bls`: result.xyz = scene.xyz + glow * blur^2,
     // clamped to [0, 1] by the UNORM color target). Alpha is left untouched.
-    VkPipelineColorBlendAttachmentState add{};
-    add.blendEnable = VK_TRUE;
-    add.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    add.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    add.colorBlendOp = VK_BLEND_OP_ADD;
-    add.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-    add.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    add.alphaBlendOp = VK_BLEND_OP_ADD;
-    add.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
-
-    compositePipeline_ = PipelineBuilder()
-        .setShaders(shaders.vertStage, shaders.fragStage)
-        .setVertexInput({}, {})
-        .setTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
-        .setRasterization(VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE)
-        .setNoDepthTest()
-        .setColorBlendAttachment(add)
-        .setMultisample(VK_SAMPLE_COUNT_1_BIT)
-        .setLayout(compositeLayout_)
-        .setRenderPass(ctx_->getOverlayRenderPass())
-        .setDynamicStates({VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR})
-        .build(device, ctx_->getPipelineCache());
-    if (compositePipeline_ == VK_NULL_HANDLE) {
-        LOG_ERROR("RendererBloom: failed to create composite pipeline");
-        return false;
-    }
-    compositeFormat_ = format;
-    return true;
+    return ensureOverlayComposite(*ctx_, compositePipeline_, compositeFormat_, compositeLayout_,
+                                  "assets/shaders/bloom_composite.frag.spv", "bloom",
+                                  VK_BLEND_FACTOR_ONE);
 }
 
 bool RendererBloom::createTarget(Target& t, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage) {
-    VkImageCreateInfo imgCI{};
-    imgCI.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    imgCI.imageType = VK_IMAGE_TYPE_2D;
-    imgCI.format = format;
-    imgCI.extent = {.width = extent.width, .height = extent.height, .depth = 1};
-    imgCI.mipLevels = 1;
-    imgCI.arrayLayers = 1;
-    imgCI.samples = VK_SAMPLE_COUNT_1_BIT;
-    imgCI.tiling = VK_IMAGE_TILING_OPTIMAL;
-    imgCI.usage = usage;
-    imgCI.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VmaAllocationCreateInfo allocCI{};
-    allocCI.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-    if (vmaCreateImage(ctx_->getAllocator(), &imgCI, &allocCI, &t.image, &t.alloc, nullptr) != VK_SUCCESS) {
-        return false;
-    }
-    VkImageViewCreateInfo viewCI{};
-    viewCI.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    viewCI.image = t.image;
-    viewCI.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    viewCI.format = format;
-    viewCI.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0,
-                               .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1};
-    if (vkCreateImageView(ctx_->getDevice(), &viewCI, nullptr, &t.view) != VK_SUCCESS) {
-        destroyTarget(t);
-        return false;
-    }
-    return true;
+    t = createImage(ctx_->getDevice(), ctx_->getAllocator(), extent.width, extent.height, format, usage);
+    return t.image != VK_NULL_HANDLE;
 }
 
 void RendererBloom::destroyTarget(Target& t) {
-    if (!ctx_) return;
-    if (t.view) {
-        vkDestroyImageView(ctx_->getDevice(), t.view, nullptr);
-        t.view = VK_NULL_HANDLE;
-    }
-    if (t.image) {
-        vmaDestroyImage(ctx_->getAllocator(), t.image, t.alloc);
-        t.image = VK_NULL_HANDLE;
-        t.alloc = VK_NULL_HANDLE;
-    }
+    if (ctx_) destroyImage(ctx_->getDevice(), ctx_->getAllocator(), t);
 }
 
 void RendererBloom::destroyTargets() {
@@ -296,15 +227,15 @@ bool RendererBloom::ensureTargets(VkExtent2D extent) {
     });
 
     for (uint32_t i = 0; i < MAX_FRAMES; ++i) {
-        VkDescriptorImageInfo quarterIn{.sampler = sampler_, .imageView = quarterCopy_[i].view,
+        VkDescriptorImageInfo quarterIn{.sampler = sampler_, .imageView = quarterCopy_[i].imageView,
                                         .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkDescriptorImageInfo tempOut{.sampler = VK_NULL_HANDLE, .imageView = blurTemp_[i].view,
+        VkDescriptorImageInfo tempOut{.sampler = VK_NULL_HANDLE, .imageView = blurTemp_[i].imageView,
                                       .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-        VkDescriptorImageInfo tempIn{.sampler = sampler_, .imageView = blurTemp_[i].view,
+        VkDescriptorImageInfo tempIn{.sampler = sampler_, .imageView = blurTemp_[i].imageView,
                                      .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-        VkDescriptorImageInfo bloomOut{.sampler = VK_NULL_HANDLE, .imageView = bloom_[i].view,
+        VkDescriptorImageInfo bloomOut{.sampler = VK_NULL_HANDLE, .imageView = bloom_[i].imageView,
                                        .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-        VkDescriptorImageInfo bloomIn{.sampler = sampler_, .imageView = bloom_[i].view,
+        VkDescriptorImageInfo bloomIn{.sampler = sampler_, .imageView = bloom_[i].imageView,
                                       .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
 
         VkWriteDescriptorSet w[5]{};

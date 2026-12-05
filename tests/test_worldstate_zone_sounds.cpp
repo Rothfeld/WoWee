@@ -39,8 +39,7 @@ struct TbcAssets {
         if (const char* envPath = std::getenv("WOWEE_TBC_DATA_DIR"); envPath && *envPath) {
             candidates.emplace_back(envPath);
         }
-        candidates.emplace_back("/workspace/azerothcore/client/wowee-data/expansions/tbc");
-        candidates.emplace_back("/workspace/azerothcore/client/wowee-data");
+        candidates.emplace_back("Data/expansions/tbc");
 
         const fs::path layoutPath = fs::path(WOWEE_SOURCE_DIR) / "Data" / "expansions" / "tbc" / "dbc_layouts.json";
         if (fs::exists(layoutPath) && layouts.loadFromJson(layoutPath.string())) {

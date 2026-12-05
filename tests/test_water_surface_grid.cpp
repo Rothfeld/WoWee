@@ -9,6 +9,7 @@
 // from somewhere else in the lake, which shows up as the player swimming a
 // little above or below the surface. Divide by a zero-length step and every
 // point in the world is inside that surface.
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "rendering/terrain_wdl.hpp"
@@ -383,7 +384,7 @@ TEST_CASE("Real TBC Azeroth.wdl and Expansion01.wdl parse Northshire canyon ridg
     CHECK(waterFrag.find("push.interiorFog < 0.5 || push.interiorFog > 1.5") != std::string::npos);
 
     namespace fs = std::filesystem;
-    const fs::path azerothWdl = "/workspace/azerothcore/client/wowee-data/expansions/tbc/world/maps/azeroth/azeroth.wdl";
+    const fs::path azerothWdl = wowee::test::tbcAssetPath("world/maps/azeroth/azeroth.wdl");
     if (!fs::is_regular_file(azerothWdl)) {
         WARN("TBC Azeroth.wdl not present on this runner; skipping live archive check");
         return;

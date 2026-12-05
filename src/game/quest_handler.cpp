@@ -1682,6 +1682,20 @@ void QuestHandler::sendQuestPushResult(uint8_t result) {
 }
 
 void QuestHandler::declineQuest(bool announce) {
+    if (questOfferRewardOpen_) {
+        closeQuestOfferReward(announce);
+        return;
+    }
+    if (questRequestItemsOpen_) {
+        // CMaNGOS sends closeOnCancel for a single-quest greeting. A quest
+        // selected from a list may return to that same giver's previous menu.
+        const bool returnToMenu = questRequestFromMenu_ && !currentQuestRequestItems_.closeOnCancel;
+        gossipWindowOpen_ = returnToMenu;
+        closeQuestRequestItems(announce);
+        if (returnToMenu && announce && owner_.addonEventCallbackRef())
+            owner_.addonEventCallbackRef()(questGreetingOpen_ ? "QUEST_GREETING" : "GOSSIP_SHOW", {});
+        return;
+    }
     // When declining a quest pushed by a party member (CMSG_PUSHQUESTTOPARTY sends
     // SMSG_QUESTGIVER_QUEST_DETAILS with the sharer's player GUID as npcGuid and sets
     // DividerGuid on the server), notify the server with QUEST_PARTY_MSG_DECLINE_QUEST (3).
@@ -2923,6 +2937,11 @@ void QuestHandler::handleQuestRequestItems(network::Packet& packet) {
         pendingTurnInRewardRequest_ = false;
     }
 
+    const bool refresh = questRequestItemsOpen_ &&
+        currentQuestRequestItems_.npcGuid == data.npcGuid && currentQuestRequestItems_.questId == data.questId;
+    questRequestFromMenu_ = (refresh && questRequestFromMenu_) ||
+        (gossipWindowOpen_ && gossipOptionPending_ && currentGossip_.npcGuid == data.npcGuid &&
+         pendingTurnInQuestId_ == data.questId);
     currentQuestRequestItems_ = data;
     questRequestItemsOpen_ = true;
     gossipWindowOpen_ = false;

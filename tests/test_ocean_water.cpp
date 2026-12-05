@@ -98,7 +98,7 @@ std::filesystem::path findTbcDataDir() {
         std::filesystem::path p(env);
         if (std::filesystem::exists(p / "world/maps/expansion01/expansion01_46_13.adt")) return p;
     }
-    const std::filesystem::path fallback("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+    const std::filesystem::path fallback("Data/expansions/tbc");
     if (std::filesystem::exists(fallback / "world/maps/expansion01/expansion01_46_13.adt")) return fallback;
     return {};
 }

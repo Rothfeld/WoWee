@@ -690,17 +690,6 @@ void ActivitySoundManager::playWound(bool isCrit) {
         assetManager, soundId, volumeScale * SoundEntryTable::kLocalPlayer2DGain);
 }
 
-bool ActivitySoundManager::playCrushingWound() {
-    if (!assetManager || volumeScale <= 0.0f || !AudioEngine::instance().isInitialized()) return false;
-    const CreatureVocalProfile profile = getActiveVocalProfile();
-    uint32_t soundId = profile.injuryCrushingId;
-    if (soundId == 0) soundId = profile.injuryCritId;
-    if (soundId == 0) soundId = profile.injuryId;
-    if (soundId == 0) return false;
-    return SoundEntryTable::instance().play2D(
-        assetManager, soundId, volumeScale * SoundEntryTable::kLocalPlayer2DGain);
-}
-
 void ActivitySoundManager::playDeath() {
     if (!assetManager || volumeScale <= 0.0f || !AudioEngine::instance().isInitialized()) return;
     const CreatureVocalProfile profile = getActiveVocalProfile();

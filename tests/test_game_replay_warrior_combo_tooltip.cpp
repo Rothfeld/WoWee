@@ -109,7 +109,7 @@ void setClassBytes(Session& s, uint8_t cls, uint8_t powerType) {
 std::string findTbcDataDir() {
     if (const char* env = std::getenv("WOWEE_TBC_DATA_DIR"); env && *env && std::filesystem::is_directory(env))
         return env;
-    const std::string fallback = "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+    const std::string fallback = "Data/expansions/tbc";
     if (std::filesystem::is_directory(fallback)) return fallback;
     return {};
 }

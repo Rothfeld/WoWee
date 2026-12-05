@@ -254,7 +254,6 @@ public:
     bool resolvePlayerIllusion(uint32_t displayId, uint32_t playerAppearanceBytes,
                                uint8_t playerFacialHair, PlayerHumanoidMorph& out,
                                uint8_t playerRace = 0, uint8_t playerSex = 0) const;
-    bool isEquipableHumanoidDisplay(uint32_t displayId) const;
 
     /// What that humanoid is wearing, as (ItemDisplayInfo id, inventory type)
     /// pairs - the shape applyEquipment reads. CreatureDisplayInfoExtra holds

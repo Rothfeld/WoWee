@@ -14,7 +14,7 @@ std::filesystem::path resolveTbcDataDir() {
         std::filesystem::path p(env);
         if (std::filesystem::is_directory(p)) return p;
     }
-    const std::filesystem::path fallback("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+    const std::filesystem::path fallback("Data/expansions/tbc");
     if (std::filesystem::is_directory(fallback)) return fallback;
     return {};
 }

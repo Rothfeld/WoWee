@@ -1537,7 +1537,7 @@ bool boughtHeldMerchantItem(lua_State* L, int dstBag, int dstSlot) {
 /// `announceLock` is false where the item was locked already and stays so -
 /// the auction sell slot handing its item back to the cursor - because 2.4.3
 /// says nothing about a lock that did not change.
-static void playHeldOrSlotItemSound(game::GameHandler* gh, uint32_t itemId, bool pickup) {
+void playHeldOrSlotItemSound(game::GameHandler* gh, uint32_t itemId, bool pickup) {
     if (!gh || itemId == 0) return;
     auto* ac = gh->services().audioCoordinator;
     auto* sfx = ac ? ac->getUiSoundManager() : nullptr;

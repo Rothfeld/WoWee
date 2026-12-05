@@ -2504,13 +2504,6 @@ bool EntitySpawner::resolvePlayerIllusion(uint32_t displayId,
     return true;
 }
 
-bool EntitySpawner::isEquipableHumanoidDisplay(uint32_t displayId) const {
-    auto disp = displayDataMap_.find(displayId);
-    if (disp == displayDataMap_.end() || disp->second.extraDisplayId == 0) return false;
-    auto extraIt = humanoidExtraMap_.find(disp->second.extraDisplayId);
-    return extraIt != humanoidExtraMap_.end() && extraIt->second.canEquip;
-}
-
 std::vector<std::pair<uint32_t, uint8_t>>
 EntitySpawner::getHumanoidEquipment(uint32_t displayId) const {
     std::vector<std::pair<uint32_t, uint8_t>> out;

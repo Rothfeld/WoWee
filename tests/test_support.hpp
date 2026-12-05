@@ -43,8 +43,8 @@ inline std::string slurp(const std::string& relativePath) {
 }
 
 /// A whole binary file, or an empty vector when it is not there.
-inline std::vector<uint8_t> readFile(const std::string& relativePath) {
-    std::ifstream in(sourceRoot() + relativePath, std::ios::binary);
+inline std::vector<uint8_t> readFile(const std::filesystem::path& relativePath) {
+    std::ifstream in(std::filesystem::path(sourceRoot()) / relativePath, std::ios::binary);
     if (!in) return {};
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(in),
                                 std::istreambuf_iterator<char>());

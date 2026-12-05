@@ -159,7 +159,6 @@ public:
     [[nodiscard]] ImpactType getCreatureImpactTypeForSoundData(uint32_t creatureSoundDataId) const;
     [[nodiscard]] static ImpactType mapCreatureImpactEnum(uint32_t creatureImpactEnum);
 
-    [[nodiscard]] uint32_t getCreatureExertionSoundId(uint32_t displayId, bool isCrit) const;
     [[nodiscard]] uint32_t getCreatureWoundSoundId(uint32_t displayId, bool isCrit) const;
     [[nodiscard]] uint32_t getCreatureCrushingWoundSoundId(uint32_t displayId) const;
     bool playCreatureCrushingWound(uint32_t displayId, const glm::vec3& renderPos, bool isLocal);
@@ -287,7 +286,6 @@ private:
 
     pipeline::AssetManager* assets_ = nullptr;
     float volumeScale_ = 1.0f;
-    bool initialized_ = false;
 
     mutable bool weaponDbcBuilt_ = false;
     mutable std::array<std::array<uint32_t, 2>, 3> swingSoundIds_{{{233u, 234u}, {235u, 236u}, {237u, 238u}}};

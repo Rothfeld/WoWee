@@ -2,6 +2,7 @@
 #include <catch_amalgamated.hpp>
 
 #include "game_replay.hpp"
+#include "input_test_support.hpp"
 #include "addons/lua_api_registrations.hpp"
 #include "game/entity.hpp"
 #include "game/game_utils.hpp"
@@ -150,7 +151,11 @@ TEST_CASE("a second Auto Shot press toggles off unless guarded by secureAbilityT
     Session s;
     huntMob(s);
 
-    // 1. With secureAbilityToggle=0 (fixture default), a second Auto Shot press toggles
+    auto& testFiles = input_test::files();
+    CAPTURE(testFiles.root);
+    const auto previousToggle = wowee::addons::storedCVarValue("secureAbilityToggle", "1");
+    wowee::addons::setStoredCVar("secureAbilityToggle", "0");
+    // 1. With secureAbilityToggle=0, a second Auto Shot press toggles
     //    Auto Shot off via CMSG_CANCEL_AUTO_REPEAT_SPELL without sending a second CMSG_CAST_SPELL,
     //    matching Native TBC 2.4.3, and a third press starts it again.
     s.handler().castSpell(kAutoShot, kMob);
@@ -170,6 +175,7 @@ TEST_CASE("a second Auto Shot press toggles off unless guarded by secureAbilityT
     const uint8_t mismatchCount = static_cast<uint8_t>(lastCastCount(s) + 1u);
     s.receive(castFailed(mismatchCount, kAutoShot, kNotReady));
     CHECK(s.handler().getAutoRepeatSpellId() == kAutoShot);
+    wowee::addons::setStoredCVar("secureAbilityToggle", previousToggle);
 }
 
 // Unit::InterruptSpell sends it for whoever stopped shooting.

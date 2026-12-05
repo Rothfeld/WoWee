@@ -1347,7 +1347,6 @@ void AnimationController::updateCharacterAnimation() {
     // standing character's (and grounded mount's) feet until the body finishes
     // aligning.
     const float yaw = renderer_->getCharacterYaw();
-    lastAnimatedYaw_ = yaw;
     const int turnDirection = dead ? 0 : renderer_->getCharacterTurnShuffleDirection();
 
     // When mounted, delegate to MountFSM and handle positioning

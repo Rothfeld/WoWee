@@ -3506,7 +3506,7 @@ void GameHandler::registerRemainingOpcodes() {
                 msg = "You have been removed from the group for being AFK.";
             else if (kick.reasonType == 2)
                 msg = "You have been removed from the group by vote.";
-            LOG_INFO("SMSG_KICK_REASON: reasonType=", kick.reasonType,
+            LOG_INFO("SMSG_KICK_REASON: kickerGuid=", kick.kickerGuid, " reasonType=", kick.reasonType,
                      " reason='", kick.text, "'");
         }
         addSystemChatMessage(msg);

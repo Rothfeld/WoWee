@@ -454,6 +454,7 @@ private:
     /**
      * Background thread: prepare tile data (CPU work only, no OpenGL)
      */
+    bool prepareWmoPlacements(PendingTile& pending);
     std::shared_ptr<PendingTile> prepareTile(int x, int y);
 
     /**

@@ -274,7 +274,6 @@ void AmbientSoundManager::setAmbience(const std::string& path, float entryVolume
     ambience_.path = path;
     ambienceEntryVolume_ = clampedEntry;
     ambienceDuration_ = 0.0f;
-    ambienceLoopTime_ = 0.0f;
     if (path.empty()) {
         LOG_INFO("Ambient: no area ambience");
         return;
@@ -316,7 +315,6 @@ void AmbientSoundManager::updateAmbience(float /*deltaTime*/) {
         1.0f,
         opts,
         ambience_.path);
-    ambienceLoopTime_ = ambienceDuration_;
 }
 
 void AmbientSoundManager::updatePositionalEmitters(float deltaTime, const glm::vec3& cameraPos) {
@@ -444,7 +442,6 @@ void AmbientSoundManager::setVolumeScale(float scale) {
     // immediately when Sound_EnableAmbience or Sound_AmbienceVolume changes.
     if (ambienceSoundId_ != 0) AudioEngine::instance().stopSound(ambienceSoundId_);
     ambienceSoundId_ = 0;
-    ambienceLoopTime_ = 0.0f;
     stopAllWaterLoops();
 }
 

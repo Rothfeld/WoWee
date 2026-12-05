@@ -30,8 +30,7 @@ std::filesystem::path resolveTbcDbcFile(const std::string& filename) {
     if (const char* env = std::getenv("WOWEE_TBC_DATA_DIR"); env && *env) {
         dirs.push_back(std::filesystem::path(env) / "dbfilesclient");
     }
-    dirs.emplace_back("/workspace/azerothcore/client/wowee-data/expansions/tbc/dbfilesclient");
-    dirs.emplace_back("/workspace/azerothcore/server/data/dbc");
+    dirs.emplace_back("Data/expansions/tbc/dbfilesclient");
 
     std::string wantLower = filename;
     for (char& c : wantLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));

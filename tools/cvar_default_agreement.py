@@ -59,6 +59,9 @@ def main():
         for name in NAME.findall(match.group(1)):
             answers.setdefault(name.lower(), match.group(2))
 
+    prefixes = re.findall(
+        r'n\.rfind\("([^"]+)", 0\) == 0\) lua_pushstring\(L, "([^"]*)"\)', source)
+
     reads = {}
     for path in sorted(list(ROOT.glob("src/**/*.cpp")) + list(ROOT.glob("include/**/*.hpp"))):
         for name, value in DIRECT.findall(path.read_text()):
@@ -70,6 +73,8 @@ def main():
     unanswered, disagree = [], []
     for name, (value, where) in sorted(reads.items()):
         answer = answers.get(name.lower())
+        if answer is None:
+            answer = next((default for prefix, default in prefixes if name.lower().startswith(prefix)), None)
         if answer is None:
             unanswered.append((name, value, where))
         elif answer != value:

@@ -6586,31 +6586,21 @@ bool CharacterRenderer::hasAnimation(uint32_t instanceId, uint32_t animationId) 
 }
 
 bool CharacterRenderer::hasPlayableAnimation(uint32_t instanceId, uint32_t animationId) {
-    auto it = instances.find(instanceId);
-    if (it == instances.end()) return false;
-    auto modelIt = models.find(it->second.modelId);
-    if (modelIt == models.end()) return false;
-    const auto& model = modelIt->second.data;
-    return animationResolvesToPlayable(
-        animationId, model.playableAnimations,
-        [&](uint32_t id) {
-            return std::any_of(model.sequences.begin(), model.sequences.end(),
-                               [id](const auto& seq) { return seq.id == id && seq.duration > 0; });
-        },
-        [this](uint32_t id) { return animationFallback(id); },
-        [this](uint32_t id) { return animationFlags(id); });
+    return instanceAnimationResolves(instanceId, animationId, true);
 }
 
 bool CharacterRenderer::resolvesToNonStandAnimation(uint32_t instanceId, uint32_t animationId) {
-    auto it = instances.find(instanceId);
-    if (it == instances.end()) return false;
-    auto modelIt = models.find(it->second.modelId);
-    if (modelIt == models.end()) return false;
-    const auto& model = modelIt->second.data;
-    return animationResolvesPastStand(
-        animationId, model.playableAnimations,
+    return instanceAnimationResolves(instanceId, animationId, false);
+}
+
+bool CharacterRenderer::instanceAnimationResolves(uint32_t instanceId, uint32_t animationId, bool allowStand) {
+    const auto* model = getInstanceModelData(instanceId);
+    if (!model) return false;
+    const auto resolve = allowStand ? animationResolvesToPlayable : animationResolvesPastStand;
+    return resolve(
+        animationId, model->playableAnimations,
         [&](uint32_t id) {
-            return std::any_of(model.sequences.begin(), model.sequences.end(),
+            return std::any_of(model->sequences.begin(), model->sequences.end(),
                                [id](const auto& seq) { return seq.id == id && seq.duration > 0; });
         },
         [this](uint32_t id) { return animationFallback(id); },

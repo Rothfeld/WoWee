@@ -384,6 +384,7 @@ private:
 
     // Quest turn-in
     bool questRequestItemsOpen_ = false;
+    bool questRequestFromMenu_ = false;
     QuestRequestItemsData currentQuestRequestItems_;
     uint32_t pendingTurnInQuestId_ = 0;
     uint64_t pendingTurnInNpcGuid_ = 0;

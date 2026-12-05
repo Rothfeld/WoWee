@@ -1,4 +1,5 @@
 // DBC binary parsing tests with synthetic data
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 #include "pipeline/dbc_loader.hpp"
 #include "pipeline/dbc_layout.hpp"
@@ -520,7 +521,7 @@ TEST_CASE("Spell.dbc's created item comes from CREATE_ITEM and CREATE_ITEM_2", "
 
 TEST_CASE("TBC CreatureDisplayInfo.dbc col 9 PortraitTextureName resolves all 13 rows to existing BLPs", "[dbc][portrait]") {
     namespace fs = std::filesystem;
-    const fs::path dataRoot = "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+    const fs::path dataRoot = wowee::test::tbcAssetPath();
     const fs::path dbcPath = dataRoot / "dbfilesclient" / "creaturedisplayinfo.dbc";
     if (!fs::exists(dbcPath)) {
         SKIP("Shipped TBC creaturedisplayinfo.dbc not present at " << dbcPath);

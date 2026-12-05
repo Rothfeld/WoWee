@@ -36,11 +36,11 @@ public:
         std::array<uint32_t, 4> modelCols = {4u, 5u, 6u, 7u};
         if (layout) {
             for (size_t i = 0; i < 3; ++i) {
-                const uint32_t f = layout->tryField("TextureVariation" + std::to_string(i));
+                const uint32_t f = layout->tryField(std::string("TextureVariation").append(std::to_string(i)));
                 if (f != 0xFFFFFFFFu) texCols[i] = f;
             }
             for (size_t i = 0; i < 4; ++i) {
-                const uint32_t f = layout->tryField("AttachModel" + std::to_string(i));
+                const uint32_t f = layout->tryField(std::string("AttachModel").append(std::to_string(i)));
                 if (f != 0xFFFFFFFFu) modelCols[i] = f;
             }
         }

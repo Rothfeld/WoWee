@@ -86,7 +86,7 @@ TEST_CASE("Item push lines follow the packet's received and created words", "[lo
 // Every pattern against the client's own GlobalStrings.lua. The path comes
 // from the environment because the extracted client data is not part of this
 // repository, e.g.
-//   WOWEE_TBC_GLOBALSTRINGS=/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml/globalstrings.lua
+//   WOWEE_TBC_GLOBALSTRINGS=/path/to/extracted/tbc/interface/framexml/globalstrings.lua
 TEST_CASE("Patterns are GlobalStrings.lua verbatim", "[loot][chat][data]") {
     const char* path = std::getenv("WOWEE_TBC_GLOBALSTRINGS");
     if (!path) SKIP("WOWEE_TBC_GLOBALSTRINGS not set");

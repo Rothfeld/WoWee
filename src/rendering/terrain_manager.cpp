@@ -352,6 +352,271 @@ bool TerrainManager::enqueueTile(int x, int y) {
     return true;
 }
 
+bool TerrainManager::prepareWmoPlacements(PendingTile& pending) {
+    for (const auto& placement : pending.terrain.wmoPlacements) {
+        if (!workerRunning.load()) return false;
+        if (placement.nameId >= pending.terrain.wmoNames.size()) continue;
+
+        const std::string& wmoPath = pending.terrain.wmoNames[placement.nameId];
+
+        // Check for WOB open format first (custom zone buildings)
+        bool wobLoaded = false;
+        pipeline::WMOModel wmoModel;
+        {
+            // Per-zone overrides win over global custom_zones/ overrides.
+            std::vector<std::string> extraPrefixes = {
+                "output/" + mapName + "/buildings/",
+                "custom_zones/" + mapName + "/buildings/",
+            };
+            // asset_extract --emit-wob writes WOB next to the WMO in
+            // the asset tree; add the data path so the runtime picks
+            // them up there too.
+            if (assetManager && !assetManager->getDataPath().empty()) {
+                extraPrefixes.push_back(assetManager->getDataPath() + "/");
+            }
+            auto wob = pipeline::WoweeBuildingLoader::tryLoadByGamePath(
+                wmoPath, extraPrefixes);
+            if (wob.isValid() &&
+                pipeline::WoweeBuildingLoader::toWMOModel(wob, wmoModel)) {
+                LOG_INFO("Loaded WOB building: ", wmoPath);
+                wobLoaded = true;
+            }
+        }
+
+        if (!wobLoaded) {
+            std::vector<uint8_t> wmoData = assetManager->readFile(wmoPath);
+            if (wmoData.empty()) continue;
+
+            wmoModel = pipeline::WMOLoader::load(wmoData);
+            if (wmoModel.nGroups > 0) {
+                for (uint32_t gi = 0; gi < wmoModel.nGroups; gi++) {
+                    for (const std::string& groupPath :
+                         pipeline::wmoGroupCandidates(wmoPath, gi)) {
+                        std::vector<uint8_t> groupData =
+                            assetManager->readFile(groupPath);
+                        if (groupData.empty()) continue;
+                        pipeline::WMOLoader::loadGroup(groupData, wmoModel, gi);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!wmoModel.groups.empty()) {
+            wmoModel.sourcePath = wmoPath;
+            glm::vec3 pos = core::coords::adtToWorld(placement.position[0],
+                                                   placement.position[1],
+                                                   placement.position[2]);
+
+            glm::vec3 rot = placementEuler(placement.rotation);
+
+            // Pre-load WMO doodads (M2 models inside WMO)
+            if (!workerRunning.load()) return false;
+
+            // Skip WMO doodads if this placement was already prepared by another tile's worker.
+            // This prevents 15+ copies of Stormwind's ~6000 doodads from being parsed
+            // simultaneously, which was the primary cause of OOM during world load.
+            bool wmoAlreadyPrepared = false;
+            if (placement.uniqueId != 0) {
+                std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
+                wmoAlreadyPrepared = !preparedWmoUniqueIds_.insert(placement.uniqueId).second;
+            }
+
+            if (!wmoAlreadyPrepared && !wmoModel.doodadSets.empty() && !wmoModel.doodads.empty()) {
+                glm::mat4 wmoMatrix(1.0f);
+                wmoMatrix = glm::translate(wmoMatrix, pos);
+                wmoMatrix = glm::rotate(wmoMatrix, rot.z, glm::vec3(0, 0, 1));
+                wmoMatrix = glm::rotate(wmoMatrix, rot.y, glm::vec3(0, 1, 0));
+                wmoMatrix = glm::rotate(wmoMatrix, rot.x, glm::vec3(1, 0, 0));
+
+                // Load doodads from set 0 (global) + placement-specific set
+                const auto activeIndices = pipeline::selectWmoDoodadIndices(
+                    wmoModel.doodadSets, wmoModel.doodads.size(), placement.doodadSet);
+                std::unordered_set<uint32_t> wmoPreparedModelIds;  // within-WMO model dedup
+                for (uint32_t doodadIdx : activeIndices) {
+
+                    const auto& doodad = wmoModel.doodads[doodadIdx];
+                    auto nameIt = wmoModel.doodadNames.find(doodad.nameIndex);
+                    if (nameIt == wmoModel.doodadNames.end()) continue;
+
+                    std::string m2Path = nameIt->second;
+                    if (m2Path.empty()) continue;
+
+                    m2Path = pipeline::modelPathToM2(m2Path);
+
+                    uint32_t doodadModelId = static_cast<uint32_t>(std::hash<std::string>{}(m2Path));
+
+                    // Skip file I/O if model already uploaded or already prepared within this WMO
+                    bool modelAlreadyUploaded = false;
+                    {
+                        std::lock_guard<std::mutex> lock(uploadedM2IdsMutex_);
+                        modelAlreadyUploaded = uploadedM2Ids_.count(doodadModelId) > 0;
+                    }
+                    // Membership check only - the id is claimed below, after a
+                    // successful prep. Claiming up front meant a model whose first
+                    // occurrence failed (missing/invalid file) poisoned every later
+                    // occurrence into an empty placeholder push, which finalize then
+                    // rejected with "no renderable content".
+                    bool modelAlreadyPreparedInWmo = wmoPreparedModelIds.count(doodadModelId) > 0;
+
+                    pipeline::M2Model m2Model;
+                    if (!modelAlreadyUploaded && !modelAlreadyPreparedInWmo) {
+                        std::vector<uint8_t> m2Data = assetManager->readFile(m2Path);
+                        if (m2Data.empty()) continue;
+
+                        m2Model = pipeline::M2Loader::load(m2Data);
+                        m2Model.name = m2Path;
+                        std::string skinPath = pipeline::skinPathForM2(m2Path);
+                        std::vector<uint8_t> skinData = assetManager->readFile(skinPath);
+                        if (!skinData.empty() && m2Model.version >= 264) {
+                            pipeline::M2Loader::loadSkin(skinData, m2Model);
+                        }
+                        if (!m2Model.hasRenderableContent()) continue;
+                        wmoPreparedModelIds.insert(doodadModelId);
+
+                        // Pre-decode doodad M2 textures on background thread
+                        for (const auto& tex : m2Model.textures) {
+                            if (tex.filename.empty()) continue;
+                            std::string texKey = tex.filename;
+                            std::replace(texKey.begin(), texKey.end(), '/', '\\');
+                            std::transform(texKey.begin(), texKey.end(), texKey.begin(),
+                                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                            if (pending.preloadedM2Textures.find(texKey) != pending.preloadedM2Textures.end()) continue;
+                            auto blp = assetManager->loadTexture(texKey, true);
+                            if (blp.isValid()) {
+                                pending.preloadedM2Textures[texKey] = std::move(blp);
+                            }
+                        }
+                    }
+
+                    // Build doodad's local transform (WoW coordinates)
+                    // WMO doodads use quaternion rotation
+                    glm::quat fixedRotation(doodad.rotation.w, doodad.rotation.x, doodad.rotation.y, doodad.rotation.z);
+
+                    glm::mat4 doodadLocal(1.0f);
+                    doodadLocal = glm::translate(doodadLocal, doodad.position);
+                    doodadLocal *= glm::mat4_cast(fixedRotation);
+                    doodadLocal = glm::scale(doodadLocal, glm::vec3(doodad.scale));
+
+                    // Full world transform = WMO world transform * doodad local transform
+                    glm::mat4 worldMatrix = wmoMatrix * doodadLocal;
+
+                    // Extract world position for frustum culling
+                    glm::vec3 worldPos = glm::vec3(worldMatrix[3]);
+
+                    // Detect ambient sound emitters from doodad model path
+                    std::string m2PathLower = m2Path;
+                    std::transform(m2PathLower.begin(), m2PathLower.end(), m2PathLower.begin(), ::tolower);
+
+                    // Debug: Log all doodad paths to help identify fire-related models
+                    static int doodadLogCount = 0;
+                    if (doodadLogCount < 50) {  // Limit logging to first 50 doodads
+                        LOG_DEBUG("WMO doodad: ", m2Path);
+                        doodadLogCount++;
+                    }
+
+                    auto emitterType = rendering::classifyAmbientEmitter(m2PathLower);
+                    if (emitterType != rendering::AmbientEmitterType::None) {
+                        PendingTile::AmbientEmitter emitter;
+                        emitter.position = worldPos;
+                        // Map classifier enum to AmbientSoundManager type codes
+                        switch (emitterType) {
+                            case rendering::AmbientEmitterType::FireplaceSmall: emitter.type = 0; break;
+                            case rendering::AmbientEmitterType::FireplaceLarge: emitter.type = 1; break;
+                            case rendering::AmbientEmitterType::Torch:          emitter.type = 2; break;
+                            case rendering::AmbientEmitterType::Fountain:       emitter.type = 3; break;
+                            case rendering::AmbientEmitterType::Waterfall:      emitter.type = 6; break;
+                            case rendering::AmbientEmitterType::Forge:          emitter.type = 1; break; // Forge → large fire
+                            default: emitter.type = 0; break;
+                        }
+                        pending.ambientEmitters.push_back(emitter);
+                    }
+
+                    PendingTile::WMODoodadReady doodadReady;
+                    doodadReady.modelId = doodadModelId;
+                    const glm::vec3 localCenter = 0.5f * (m2Model.vertexBoxMin + m2Model.vertexBoxMax);
+                    const glm::vec3 sampleWorldPos(worldMatrix * glm::vec4(localCenter, 1.0f));
+                    doodadReady.model = std::move(m2Model);
+                    doodadReady.worldPosition = worldPos;
+                    doodadReady.modelMatrix = worldMatrix;
+                    if (pipeline::wmoDoodadUsesLocalLighting(wmoModel, doodadIdx)) {
+                        doodadReady.indoorLighting = glm::vec3(doodad.color);
+                        doodadReady.indoorLightRig = WMORenderer::resolveDoodadLightRig(
+                            wmoModel, doodadIdx, wmoMatrix, sampleWorldPos);
+                    }
+                    doodadReady.wmoUniqueId = placement.uniqueId;
+                    doodadReady.rooms = pipeline::wmoDoodadRooms(wmoModel, doodadIdx);
+                    pending.wmoDoodads.push_back(std::move(doodadReady));
+                }
+            }
+
+            // Pre-decode WMO textures on background thread
+            for (const auto& texPath : wmoModel.textures) {
+                if (texPath.empty()) continue;
+                std::string texKey = texPath;
+                // Truncate at NUL (WMO paths can have stray bytes)
+                size_t nul = texKey.find('\0');
+                if (nul != std::string::npos) texKey.resize(nul);
+                std::replace(texKey.begin(), texKey.end(), '/', '\\');
+                std::transform(texKey.begin(), texKey.end(), texKey.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (texKey.empty()) continue;
+                if (pending.preloadedWMOTextures.find(texKey) != pending.preloadedWMOTextures.end()) continue;
+                // Try .blp variant
+                std::string blpKey = texKey;
+                if (blpKey.size() >= 4) {
+                    std::string ext = blpKey.substr(blpKey.size() - 4);
+                    if (ext == ".tga" || ext == ".dds") {
+                        blpKey = blpKey.substr(0, blpKey.size() - 4) + ".blp";
+                    }
+                }
+                // Blocks for the upload; the normal map decodes a copy
+                // here on the worker thread and lets it go, which is where
+                // that cost already was.
+                auto blp = assetManager->loadTexture(blpKey, true);
+                if (blp.isValid()) {
+                    // WMORenderer::loadTexture reads these maps only with
+                    // normal mapping or parallax occlusion on. With both
+                    // off each one was a decode, a Sobel pass and a
+                    // quarter megabyte held until the tile was finalized,
+                    // for every texture of every WMO of every tile.
+                    if (wmoNormalMapsWanted_.load(std::memory_order_relaxed)) {
+                        float variance = 0.0f;
+                        const std::vector<uint8_t> decoded =
+                            blp.isBlockCompressed()
+                                ? pipeline::BLPLoader::decodeBaseLevel(blp)
+                                : blp.data;
+                        auto normalPixels = decoded.empty()
+                            ? pipeline::BLPImage{}
+                            : WMORenderer::generateNormalHeightMapPixels(
+                                  decoded.data(), static_cast<uint32_t>(blp.width),
+                                  static_cast<uint32_t>(blp.height), variance);
+                        if (normalPixels.isValid()) {
+                            pending.preloadedWMONormalMaps[blpKey] = std::move(normalPixels);
+                            pending.preloadedWMONormalMapVariances[blpKey] = variance;
+                        }
+                    }
+                    pending.preloadedWMOTextures[blpKey] = std::move(blp);
+                }
+            }
+
+            PendingTile::WMOReady ready;
+            // Cache WMO model uploads by path; placement dedup uses uniqueId separately.
+            ready.modelId = static_cast<uint32_t>(std::hash<std::string>{}(wmoPath));
+            if (ready.modelId == 0) ready.modelId = 1;
+            ready.uniqueId = placement.uniqueId;
+            ready.nameSet = placement.nameSet;
+            ready.model = std::move(wmoModel);
+            ready.position = pos;
+            ready.rotation = rot;
+            ready.scale = placement.scale > 0
+                ? static_cast<float>(placement.scale) / 1024.0f : 1.0f;
+            pending.wmoModels.push_back(std::move(ready));
+        }
+    }
+    return true;
+}
+
 std::shared_ptr<PendingTile> TerrainManager::prepareTile(int x, int y) {
     TileCoord coord = {.x = x, .y = y};
     if (auto cached = getCachedTile(coord)) {
@@ -707,272 +972,7 @@ std::shared_ptr<PendingTile> TerrainManager::prepareTile(int x, int y) {
 
     if (!workerRunning.load()) return nullptr;
 
-    // Pre-load WMOs (CPU: read files, parse models and groups)
-    if (!pending->terrain.wmoPlacements.empty()) {
-        for (const auto& placement : pending->terrain.wmoPlacements) {
-            if (!workerRunning.load()) return nullptr;
-            if (placement.nameId >= pending->terrain.wmoNames.size()) continue;
-
-            const std::string& wmoPath = pending->terrain.wmoNames[placement.nameId];
-
-            // Check for WOB open format first (custom zone buildings)
-            bool wobLoaded = false;
-            pipeline::WMOModel wmoModel;
-            {
-                // Per-zone overrides win over global custom_zones/ overrides.
-                std::vector<std::string> extraPrefixes = {
-                    "output/" + mapName + "/buildings/",
-                    "custom_zones/" + mapName + "/buildings/",
-                };
-                // asset_extract --emit-wob writes WOB next to the WMO in
-                // the asset tree; add the data path so the runtime picks
-                // them up there too.
-                if (assetManager && !assetManager->getDataPath().empty()) {
-                    extraPrefixes.push_back(assetManager->getDataPath() + "/");
-                }
-                auto wob = pipeline::WoweeBuildingLoader::tryLoadByGamePath(
-                    wmoPath, extraPrefixes);
-                if (wob.isValid() &&
-                    pipeline::WoweeBuildingLoader::toWMOModel(wob, wmoModel)) {
-                    LOG_INFO("Loaded WOB building: ", wmoPath);
-                    wobLoaded = true;
-                }
-            }
-
-            if (!wobLoaded) {
-                std::vector<uint8_t> wmoData = assetManager->readFile(wmoPath);
-                if (wmoData.empty()) continue;
-
-                wmoModel = pipeline::WMOLoader::load(wmoData);
-                if (wmoModel.nGroups > 0) {
-                    for (uint32_t gi = 0; gi < wmoModel.nGroups; gi++) {
-                        for (const std::string& groupPath :
-                             pipeline::wmoGroupCandidates(wmoPath, gi)) {
-                            std::vector<uint8_t> groupData =
-                                assetManager->readFile(groupPath);
-                            if (groupData.empty()) continue;
-                            pipeline::WMOLoader::loadGroup(groupData, wmoModel, gi);
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if (!wmoModel.groups.empty()) {
-                wmoModel.sourcePath = wmoPath;
-                glm::vec3 pos = core::coords::adtToWorld(placement.position[0],
-                                                       placement.position[1],
-                                                       placement.position[2]);
-
-                glm::vec3 rot = placementEuler(placement.rotation);
-
-                // Pre-load WMO doodads (M2 models inside WMO)
-                if (!workerRunning.load()) return nullptr;
-
-                // Skip WMO doodads if this placement was already prepared by another tile's worker.
-                // This prevents 15+ copies of Stormwind's ~6000 doodads from being parsed
-                // simultaneously, which was the primary cause of OOM during world load.
-                bool wmoAlreadyPrepared = false;
-                if (placement.uniqueId != 0) {
-                    std::lock_guard<std::mutex> lock(preparedWmoUniqueIdsMutex_);
-                    wmoAlreadyPrepared = !preparedWmoUniqueIds_.insert(placement.uniqueId).second;
-                }
-
-                if (!wmoAlreadyPrepared && !wmoModel.doodadSets.empty() && !wmoModel.doodads.empty()) {
-                    glm::mat4 wmoMatrix(1.0f);
-                    wmoMatrix = glm::translate(wmoMatrix, pos);
-                    wmoMatrix = glm::rotate(wmoMatrix, rot.z, glm::vec3(0, 0, 1));
-                    wmoMatrix = glm::rotate(wmoMatrix, rot.y, glm::vec3(0, 1, 0));
-                    wmoMatrix = glm::rotate(wmoMatrix, rot.x, glm::vec3(1, 0, 0));
-
-                    // Load doodads from set 0 (global) + placement-specific set
-                    const auto activeIndices = pipeline::selectWmoDoodadIndices(
-                        wmoModel.doodadSets, wmoModel.doodads.size(), placement.doodadSet);
-                    std::unordered_set<uint32_t> wmoPreparedModelIds;  // within-WMO model dedup
-                    for (uint32_t doodadIdx : activeIndices) {
-
-                        const auto& doodad = wmoModel.doodads[doodadIdx];
-                        auto nameIt = wmoModel.doodadNames.find(doodad.nameIndex);
-                        if (nameIt == wmoModel.doodadNames.end()) continue;
-
-                        std::string m2Path = nameIt->second;
-                        if (m2Path.empty()) continue;
-
-                        m2Path = pipeline::modelPathToM2(m2Path);
-
-                        uint32_t doodadModelId = static_cast<uint32_t>(std::hash<std::string>{}(m2Path));
-
-                        // Skip file I/O if model already uploaded or already prepared within this WMO
-                        bool modelAlreadyUploaded = false;
-                        {
-                            std::lock_guard<std::mutex> lock(uploadedM2IdsMutex_);
-                            modelAlreadyUploaded = uploadedM2Ids_.count(doodadModelId) > 0;
-                        }
-                        // Membership check only - the id is claimed below, after a
-                        // successful prep. Claiming up front meant a model whose first
-                        // occurrence failed (missing/invalid file) poisoned every later
-                        // occurrence into an empty placeholder push, which finalize then
-                        // rejected with "no renderable content".
-                        bool modelAlreadyPreparedInWmo = wmoPreparedModelIds.count(doodadModelId) > 0;
-
-                        pipeline::M2Model m2Model;
-                        if (!modelAlreadyUploaded && !modelAlreadyPreparedInWmo) {
-                            std::vector<uint8_t> m2Data = assetManager->readFile(m2Path);
-                            if (m2Data.empty()) continue;
-
-                            m2Model = pipeline::M2Loader::load(m2Data);
-                            m2Model.name = m2Path;
-                            std::string skinPath = pipeline::skinPathForM2(m2Path);
-                            std::vector<uint8_t> skinData = assetManager->readFile(skinPath);
-                            if (!skinData.empty() && m2Model.version >= 264) {
-                                pipeline::M2Loader::loadSkin(skinData, m2Model);
-                            }
-                            if (!m2Model.hasRenderableContent()) continue;
-                            wmoPreparedModelIds.insert(doodadModelId);
-
-                            // Pre-decode doodad M2 textures on background thread
-                            for (const auto& tex : m2Model.textures) {
-                                if (tex.filename.empty()) continue;
-                                std::string texKey = tex.filename;
-                                std::replace(texKey.begin(), texKey.end(), '/', '\\');
-                                std::transform(texKey.begin(), texKey.end(), texKey.begin(),
-                                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                                if (pending->preloadedM2Textures.find(texKey) != pending->preloadedM2Textures.end()) continue;
-                                auto blp = assetManager->loadTexture(texKey, true);
-                                if (blp.isValid()) {
-                                    pending->preloadedM2Textures[texKey] = std::move(blp);
-                                }
-                            }
-                        }
-
-                        // Build doodad's local transform (WoW coordinates)
-                        // WMO doodads use quaternion rotation
-                        glm::quat fixedRotation(doodad.rotation.w, doodad.rotation.x, doodad.rotation.y, doodad.rotation.z);
-
-                        glm::mat4 doodadLocal(1.0f);
-                        doodadLocal = glm::translate(doodadLocal, doodad.position);
-                        doodadLocal *= glm::mat4_cast(fixedRotation);
-                        doodadLocal = glm::scale(doodadLocal, glm::vec3(doodad.scale));
-
-                        // Full world transform = WMO world transform * doodad local transform
-                        glm::mat4 worldMatrix = wmoMatrix * doodadLocal;
-
-                        // Extract world position for frustum culling
-                        glm::vec3 worldPos = glm::vec3(worldMatrix[3]);
-
-                        // Detect ambient sound emitters from doodad model path
-                        std::string m2PathLower = m2Path;
-                        std::transform(m2PathLower.begin(), m2PathLower.end(), m2PathLower.begin(), ::tolower);
-
-                        // Debug: Log all doodad paths to help identify fire-related models
-                        static int doodadLogCount = 0;
-                        if (doodadLogCount < 50) {  // Limit logging to first 50 doodads
-                            LOG_DEBUG("WMO doodad: ", m2Path);
-                            doodadLogCount++;
-                        }
-
-                        auto emitterType = rendering::classifyAmbientEmitter(m2PathLower);
-                        if (emitterType != rendering::AmbientEmitterType::None) {
-                            PendingTile::AmbientEmitter emitter;
-                            emitter.position = worldPos;
-                            // Map classifier enum to AmbientSoundManager type codes
-                            switch (emitterType) {
-                                case rendering::AmbientEmitterType::FireplaceSmall: emitter.type = 0; break;
-                                case rendering::AmbientEmitterType::FireplaceLarge: emitter.type = 1; break;
-                                case rendering::AmbientEmitterType::Torch:          emitter.type = 2; break;
-                                case rendering::AmbientEmitterType::Fountain:       emitter.type = 3; break;
-                                case rendering::AmbientEmitterType::Waterfall:      emitter.type = 6; break;
-                                case rendering::AmbientEmitterType::Forge:          emitter.type = 1; break; // Forge → large fire
-                                default: emitter.type = 0; break;
-                            }
-                            pending->ambientEmitters.push_back(emitter);
-                        }
-
-                        PendingTile::WMODoodadReady doodadReady;
-                        doodadReady.modelId = doodadModelId;
-                        const glm::vec3 localCenter = 0.5f * (m2Model.vertexBoxMin + m2Model.vertexBoxMax);
-                        const glm::vec3 sampleWorldPos(worldMatrix * glm::vec4(localCenter, 1.0f));
-                        doodadReady.model = std::move(m2Model);
-                        doodadReady.worldPosition = worldPos;
-                        doodadReady.modelMatrix = worldMatrix;
-                        if (pipeline::wmoDoodadUsesLocalLighting(wmoModel, doodadIdx)) {
-                            doodadReady.indoorLighting = glm::vec3(doodad.color);
-                            doodadReady.indoorLightRig = WMORenderer::resolveDoodadLightRig(
-                                wmoModel, doodadIdx, wmoMatrix, sampleWorldPos);
-                        }
-                        doodadReady.wmoUniqueId = placement.uniqueId;
-                        doodadReady.rooms = pipeline::wmoDoodadRooms(wmoModel, doodadIdx);
-                        pending->wmoDoodads.push_back(std::move(doodadReady));
-                    }
-                }
-
-                // Pre-decode WMO textures on background thread
-                for (const auto& texPath : wmoModel.textures) {
-                    if (texPath.empty()) continue;
-                    std::string texKey = texPath;
-                    // Truncate at NUL (WMO paths can have stray bytes)
-                    size_t nul = texKey.find('\0');
-                    if (nul != std::string::npos) texKey.resize(nul);
-                    std::replace(texKey.begin(), texKey.end(), '/', '\\');
-                    std::transform(texKey.begin(), texKey.end(), texKey.begin(),
-                                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                    if (texKey.empty()) continue;
-                    if (pending->preloadedWMOTextures.find(texKey) != pending->preloadedWMOTextures.end()) continue;
-                    // Try .blp variant
-                    std::string blpKey = texKey;
-                    if (blpKey.size() >= 4) {
-                        std::string ext = blpKey.substr(blpKey.size() - 4);
-                        if (ext == ".tga" || ext == ".dds") {
-                            blpKey = blpKey.substr(0, blpKey.size() - 4) + ".blp";
-                        }
-                    }
-                    // Blocks for the upload; the normal map decodes a copy
-                    // here on the worker thread and lets it go, which is where
-                    // that cost already was.
-                    auto blp = assetManager->loadTexture(blpKey, true);
-                    if (blp.isValid()) {
-                        // WMORenderer::loadTexture reads these maps only with
-                        // normal mapping or parallax occlusion on. With both
-                        // off each one was a decode, a Sobel pass and a
-                        // quarter megabyte held until the tile was finalized,
-                        // for every texture of every WMO of every tile.
-                        if (wmoNormalMapsWanted_.load(std::memory_order_relaxed)) {
-                            float variance = 0.0f;
-                            const std::vector<uint8_t> decoded =
-                                blp.isBlockCompressed()
-                                    ? pipeline::BLPLoader::decodeBaseLevel(blp)
-                                    : blp.data;
-                            auto normalPixels = decoded.empty()
-                                ? pipeline::BLPImage{}
-                                : WMORenderer::generateNormalHeightMapPixels(
-                                      decoded.data(), static_cast<uint32_t>(blp.width),
-                                      static_cast<uint32_t>(blp.height), variance);
-                            if (normalPixels.isValid()) {
-                                pending->preloadedWMONormalMaps[blpKey] = std::move(normalPixels);
-                                pending->preloadedWMONormalMapVariances[blpKey] = variance;
-                            }
-                        }
-                        pending->preloadedWMOTextures[blpKey] = std::move(blp);
-                    }
-                }
-
-                PendingTile::WMOReady ready;
-                // Cache WMO model uploads by path; placement dedup uses uniqueId separately.
-                ready.modelId = static_cast<uint32_t>(std::hash<std::string>{}(wmoPath));
-                if (ready.modelId == 0) ready.modelId = 1;
-                ready.uniqueId = placement.uniqueId;
-                ready.nameSet = placement.nameSet;
-                ready.model = std::move(wmoModel);
-                ready.position = pos;
-                ready.rotation = rot;
-                ready.scale = placement.scale > 0
-                    ? static_cast<float>(placement.scale) / 1024.0f : 1.0f;
-                pending->wmoModels.push_back(std::move(ready));
-            }
-        }
-    }
-
-    if (!workerRunning.load()) return nullptr;
+    if (!prepareWmoPlacements(*pending) || !workerRunning.load()) return nullptr;
 
     // Pre-load terrain texture BLP data on background thread so finalizeTile
     // doesn't block the main thread with file I/O.

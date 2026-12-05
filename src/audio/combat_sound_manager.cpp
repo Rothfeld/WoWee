@@ -64,12 +64,10 @@ bool CombatSoundManager::initialize(pipeline::AssetManager* assets) {
 
     if (!assets_) {
         LOG_ERROR("CombatSoundManager: AssetManager is null");
-        initialized_ = false;
         return false;
     }
 
     ensureWeaponDbcLoaded();
-    initialized_ = true;
     LOG_INFO("CombatSoundManager: initialized (", weaponImpactRows_.size(),
              " WeaponImpactSounds rows, ", sheatheRows_.size(),
              " SheatheSoundLookups rows, ", materials_.size(), " Material rows)");
@@ -90,7 +88,6 @@ void CombatSoundManager::shutdown() {
     itemDisplayHints_.clear();
     itemDbcEntries_.clear();
     weaponDbcBuilt_ = false;
-    initialized_ = false;
     assets_ = nullptr;
 }
 
@@ -510,16 +507,6 @@ CombatSoundManager::ImpactType CombatSoundManager::getCreatureImpactTypeForDispl
     auto dit = displayToCreatureSoundId_.find(displayId);
     if (dit == displayToCreatureSoundId_.end()) return ImpactType::FLESH;
     return getCreatureImpactTypeForSoundData(dit->second);
-}
-
-uint32_t CombatSoundManager::getCreatureExertionSoundId(uint32_t displayId, bool isCrit) const {
-    ensureWeaponDbcLoaded();
-    auto dit = displayToCreatureSoundId_.find(displayId);
-    if (dit == displayToCreatureSoundId_.end()) return 0u;
-    auto cit = creatureSoundById_.find(dit->second);
-    if (cit == creatureSoundById_.end()) return 0u;
-    if (isCrit && cit->second.exertionCrit != 0u) return cit->second.exertionCrit;
-    return cit->second.exertion;
 }
 
 uint32_t CombatSoundManager::getCreatureWoundSoundId(uint32_t displayId, bool isCrit) const {

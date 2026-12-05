@@ -11923,19 +11923,6 @@ void combatLogSetCursor(int age) {
     gCombatLogCursor = std::clamp(age, 0, last);
 }
 
-bool combatLogAdvanceCursor(int count) {
-    const int size = combatLogEntryCount();
-    if (size == 0) return false;
-    // Blizzard's own walk advances by -1 to go toward the older entries.
-    const int target = gCombatLogCursor - count;
-    if (target < 0 || target >= size) {
-        gCombatLogCursor = std::clamp(target, 0, size - 1);
-        return false;
-    }
-    gCombatLogCursor = target;
-    return true;
-}
-
 int pushCombatLogCurrent(lua_State* L) {
     const auto& history = combatLogHistory();
     const int size = static_cast<int>(history.size());

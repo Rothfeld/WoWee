@@ -31,6 +31,10 @@ void applyStoredCVarSideEffects(lua_State* L);
 /// and the sound did not change until something else called SetCVar.
 void applySoundCVarSideEffects(lua_State* L);
 
+/// These two switches are off in build 8606 and on in 3.3.5.
+inline constexpr const char* guildMemberNotifyDefault(bool tbc) { return tbc ? "0" : "1"; }
+inline constexpr const char* showVKeyCastBarDefault(bool tbc) { return tbc ? "0" : "1"; }
+
 /// One CVar's saved value, read straight from the file.
 ///
 /// For the settings that have to be known before the Lua state exists - the
@@ -38,6 +42,11 @@ void applySoundCVarSideEffects(lua_State* L);
 /// is long before the interface loads. Returns the fallback when the file has
 /// no such key, so a fresh install gets the default rather than nothing.
 std::string storedCVarValue(std::string_view key, std::string_view fallback);
+
+/// Renderer overrides retain the configured quality preset when empty.
+inline std::string storedCVarOverride(std::string_view key) {
+    return storedCVarValue(key, "");
+}
 
 /// Tell the CVar store that a setting it drives has been changed elsewhere.
 ///

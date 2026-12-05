@@ -1,5 +1,6 @@
 // lua_system_api.cpp - System, time, sound, locale, map, addons, instances, and utilities Lua API bindings.
 // Extracted from lua_engine.cpp as part of §5.1 (Tame LuaEngine).
+#include "addons/lua_api_registrations.hpp"
 #include "core/session_replay.hpp"
 #include "addons/stored_cvars.hpp"
 #include "core/frame_stage_times.hpp"
@@ -917,8 +918,8 @@ static void pushCvarDefault(lua_State* L, const std::string& n) {
         auto* svc = getLuaServices(L);
         auto* win = svc ? svc->window : nullptr;
         lua_pushstring(L, std::to_string(win ? win->getHeight() : 1080).c_str());
-    } else if (n == "nameplateshowfriends") lua_pushstring(L, "1");
-    else if (n == "nameplateshowenemies") lua_pushstring(L, "1");
+    } else if (n == "nameplateshowfriends") lua_pushstring(L, "0");
+    else if (n == "nameplateshowenemies") lua_pushstring(L, "0");
     else if (n == "sound_enablesfx") lua_pushstring(L, "1");
     else if (n == "sound_enableerrorspeech") lua_pushstring(L, "1");
     // The camera's distance CVars as build 8606's GetCVar answers them with
@@ -1010,7 +1011,7 @@ static void pushCvarDefault(lua_State* L, const std::string& n) {
     // off rather than leaving it for the player to notice.
     else if (n == "autoclearafk") lua_pushstring(L, "1");
     // Build 8606 answers GetCVarDefault("guildMemberNotify") "0"; WotLK "1".
-    else if (n == "guildmembernotify") lua_pushstring(L, tbcInterface(L) ? "0" : "1");
+    else if (n == "guildmembernotify") lua_pushstring(L, guildMemberNotifyDefault(tbcInterface(L)));
     // Off, as the real client has it: attacking an ally does nothing unless
     // the player has asked for it to mean assist.
     else if (n == "assistattack") lua_pushstring(L, "0");
@@ -1060,7 +1061,7 @@ static void pushCvarDefault(lua_State* L, const std::string& n) {
     else if (n == "unitnameplayerpvptitle") lua_pushstring(L, "1");
     // Build 8606 answers GetCVarDefault("ShowVKeyCastbar") "0" (matching
     // ShowTargetCastbar); WotLK enables enemy nameplate cast bars by default.
-    else if (n == "showvkeycastbar") lua_pushstring(L, tbcInterface(L) ? "0" : "1");
+    else if (n == "showvkeycastbar") lua_pushstring(L, showVKeyCastBarDefault(tbcInterface(L)));
     else if (n == "chatbubblesparty") lua_pushstring(L, "0");
     // Pets and guardians, plated and named on both sides, as they ship.
     else if (n == "nameplateshowenemypets") lua_pushstring(L, "1");

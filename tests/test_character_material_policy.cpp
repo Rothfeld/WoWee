@@ -1,3 +1,4 @@
+#include "tbc_data_test_util.hpp"
 #include <algorithm>
 #include <catch_amalgamated.hpp>
 #include <filesystem>
@@ -119,7 +120,7 @@ TEST_CASE("character batch ordering scopes materialLayer within each submesh", "
 namespace {
 std::string readRepoText(const char* relPath) {
     namespace fs = std::filesystem;
-    fs::path dir = fs::path(__FILE__).parent_path().parent_path();
+    const fs::path dir = WOWEE_SOURCE_DIR;
     std::ifstream in(dir / relPath);
     REQUIRE(in.good());
     std::ostringstream ss;
@@ -278,7 +279,7 @@ TEST_CASE("per-instance type-1 skin override and fallback cover facial hair, ear
 
     // Audit shipped TBC Character\*\*.m2 models when present: every batch referencing
     // a texType == 1 slot must receive per-instance skin overrides and skin fallback.
-    const std::filesystem::path charRoot("/workspace/azerothcore/client/wowee-data/expansions/tbc/character");
+    const std::filesystem::path charRoot(wowee::test::tbcAssetPath("character"));
     if (std::filesystem::is_directory(charRoot)) {
         size_t checkedModels = 0;
         size_t checkedType1Batches = 0;

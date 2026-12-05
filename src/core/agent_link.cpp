@@ -40,7 +40,7 @@ std::unique_ptr<AgentLink> AgentLink::fromEnvironment() {
 
 #ifdef WOWEE_AGENT_LINK_AVAILABLE
 
-AgentLink::AgentLink(const std::string& path) : path_(path) {
+AgentLink::AgentLink(const std::string& path) {
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
     if (path.size() >= sizeof(address.sun_path)) throw std::runtime_error("WOWEE_AGENT_SOCKET path too long: " + path);

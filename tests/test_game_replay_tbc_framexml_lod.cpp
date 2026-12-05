@@ -49,11 +49,6 @@ std::filesystem::path resolveTbcDataDir() {
     if (const char* env = std::getenv("WOWEE_TBC_DATA_DIR"); env && *env) {
         if (std::filesystem::is_directory(env)) return env;
     }
-    for (const char* candidate : {
-             "/workspace/azerothcore/client/wowee-data/expansions/tbc",
-         }) {
-        if (std::filesystem::is_directory(candidate)) return candidate;
-    }
     return {};
 }
 

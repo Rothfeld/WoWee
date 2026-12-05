@@ -1,3 +1,4 @@
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "pipeline/m2_loader.hpp"
@@ -22,7 +23,10 @@ std::vector<uint8_t> readFileBytes(const std::filesystem::path& p) {
 }
 
 std::filesystem::path shippedAutoCastM2() {
-    return "/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/buttons/ui-autocastbutton.m2";
+    const auto path = wowee::test::tbcAssetPath("interface/buttons/ui-autocastbutton.m2");
+    if (!std::getenv("WOWEE_TBC_DATA_DIR") && !std::filesystem::is_regular_file(path))
+        SKIP("Set WOWEE_TBC_DATA_DIR to test the shipped autocast model");
+    return path;
 }
 
 } // namespace

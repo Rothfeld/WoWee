@@ -1,3 +1,4 @@
+#include "rendering/model_pinning.hpp"
 #include <cstdlib>
 #include "rendering/m2_renderer.hpp"
 #include "rendering/m2_collision_bounds.hpp"
@@ -986,12 +987,7 @@ void M2Renderer::gatherCandidates(const glm::vec3& queryMin, const glm::vec3& qu
 }
 
 void M2Renderer::setModelPinned(uint32_t modelId, bool pinned) {
-    if (pinned) {
-        pinnedModelIds_.insert(modelId);
-        modelUnusedSince_.erase(modelId);
-    } else {
-        pinnedModelIds_.erase(modelId);
-    }
+    updateModelPin(pinnedModelIds_, modelUnusedSince_, modelId, pinned);
 }
 
 void M2Renderer::cleanupUnusedModels() {

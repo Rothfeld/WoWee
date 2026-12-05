@@ -1,3 +1,4 @@
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "pipeline/m2_loader.hpp"
@@ -12,7 +13,7 @@
 namespace {
 
 std::filesystem::path findTbcAsset(const std::filesystem::path& relPath) {
-    const std::filesystem::path root("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+    const std::filesystem::path root(wowee::test::tbcAssetPath());
     const std::filesystem::path candidate = root / relPath;
     if (std::filesystem::exists(candidate)) return candidate;
     return {};

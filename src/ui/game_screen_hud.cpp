@@ -1480,7 +1480,7 @@ void GameScreen::renderNameplates(game::GameHandler& gameHandler) {
             // bar, level and name only; showVKeyCastBar is a 3.x setting).
             const bool castBarAllowed = !legacyPlates && (
                 isTarget || !isHostile ||
-                addons::storedCVarValue("showVKeyCastBar", "1") != "0");
+                addons::storedCVarValue("showVKeyCastBar", addons::showVKeyCastBarDefault(legacyPlates)) != "0");
             const auto* cs = castBarAllowed ? gameHandler.getUnitCastState(guid) : nullptr;
             if (cs && cs->casting && cs->timeTotal > 0.0f) {
                 float castPct = std::clamp((cs->timeTotal - cs->timeRemaining) / cs->timeTotal, 0.0f, 1.0f);

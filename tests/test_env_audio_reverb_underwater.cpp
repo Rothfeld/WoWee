@@ -16,7 +16,7 @@
 //      - Smooth room/submerge preset transitions produce zero sample discontinuities/clicks.
 //
 // Run with:
-//   WOWEE_TBC_DATA_DIR=/workspace/azerothcore/client/wowee-data/expansions/tbc ./build/bin/test_env_audio_reverb_underwater
+//   WOWEE_TBC_DATA_DIR=/path/to/extracted/tbc ./build/bin/test_env_audio_reverb_underwater
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -53,7 +53,7 @@ struct TbcEnvAudioFixture {
         (void)audio::SoundEntryTable::instance();
 
         const char* root = std::getenv("WOWEE_TBC_DATA_DIR");
-        const std::filesystem::path defaultRoot = "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+        const std::filesystem::path defaultRoot = "Data/expansions/tbc";
         const std::filesystem::path chosen = (root && *root) ? std::filesystem::path(root) : defaultRoot;
         if (!std::filesystem::exists(chosen)) return;
         if (!assets.initialize(chosen.string())) return;

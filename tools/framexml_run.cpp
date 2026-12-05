@@ -111,7 +111,8 @@ int main(int argc, char** argv) {
     // loads, so GetBuildInfo and DBC readers use the same version as FrameXML.
     wowee::game::ExpansionRegistry testExpansions;
     const auto expansionPath = std::filesystem::absolute(assetPath);
-    if (!testExpansions.initialize(expansionPath.parent_path().parent_path().string()) ||
+    const auto basePath = expansionPath.parent_path().parent_path();
+    if (!testExpansions.initialize(basePath.string()) ||
         !testExpansions.setActive(expansionPath.filename().string())) {
         std::fprintf(stderr, "framexml_run: cannot select expansion %s\n", assetPath.c_str());
         return 2;
@@ -356,42 +357,23 @@ int main(int argc, char** argv) {
     //
     // A failure to open the assets is not fatal - every other check here works
     // without them, and this runs on machines with no game data.
-    // The client does not open the data path it is given. An expansion that
-    // carries its own manifest.json becomes the primary asset source, with the
-    // path given here as the fallback behind it - which is how an overlay that
-    // replaces models or a DBC for one expansion reaches the client at all.
-    // Opening the base path directly, as this used to, reads straight past
-    // every such overlay and reports the unmodified game.
-    wowee::game::ExpansionRegistry assetExpansions;
-    std::string primaryAssetPath = assetPath;
-    std::string assetFallbackPath;
-    std::string assetExpansionId;
-    if (assetExpansions.initialize(assetPath) > 0) {
-        if (const auto* active = assetExpansions.getActive()) {
-            const std::string expansionManifest = active->dataPath + "/manifest.json";
-            if (!active->dataPath.empty() &&
-                std::filesystem::exists(expansionManifest) &&
-                active->dataPath != assetPath) {
-                primaryAssetPath = active->dataPath;
-                assetFallbackPath = assetPath;
-                assetExpansionId = active->id;
-            }
-        }
-    }
-
+    // Match the client's asset precedence using the expansion already selected
+    // for Lua, including base assets shared by multiple expansions.
     wowee::pipeline::AssetManager assets;
-    // Before initialize, exactly as application.cpp does it - the fallback
-    // manifest is loaded here and initialize does not clear it.
-    if (!assetFallbackPath.empty())
-        assets.setBaseFallbackPath(assetFallbackPath, assetExpansionId);
+    assets.setExpansionDataPath(expansionPath.string());
+    const bool expansionManifest = std::filesystem::is_regular_file(expansionPath / "manifest.json");
+    const bool baseManifest = std::filesystem::is_regular_file(basePath / "manifest.json");
+    const std::string primaryAssetPath = (expansionManifest ? expansionPath : basePath).string();
+    if (expansionManifest && baseManifest)
+        assets.setBaseFallbackPath(basePath.string(), testExpansions.getActiveId());
     const bool haveAssets = assets.initialize(primaryAssetPath);
     if (!haveAssets) {
         std::printf("== assets: none at %s; texture sizes are unavailable\n",
                     primaryAssetPath.c_str());
-    } else if (!assetFallbackPath.empty()) {
+    } else if (expansionManifest && baseManifest) {
         std::printf("== assets: %s over %s (expansion '%s')\n",
-                    primaryAssetPath.c_str(), assetFallbackPath.c_str(),
-                    assetExpansions.getActiveId().c_str());
+                    primaryAssetPath.c_str(), basePath.string().c_str(),
+                    testExpansions.getActiveId().c_str());
     }
     wowee::ui::WidgetRenderer widgets;
     widgets.initialize(haveAssets ? &assets : nullptr, nullptr);

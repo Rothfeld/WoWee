@@ -159,7 +159,6 @@ private:
     AmbientSample ambience_{};
     float ambienceEntryVolume_ = 1.0f;
     float ambienceDuration_ = 0.0f;
-    float ambienceLoopTime_ = 0.0f;
     uint32_t ambienceSoundId_ = 0;
     pipeline::AssetManager* assets_ = nullptr;
 

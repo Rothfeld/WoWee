@@ -1,4 +1,5 @@
 #include "rendering/sun_shafts.hpp"
+#include "rendering/overlay_composite.hpp"
 #include "rendering/vk_context.hpp"
 #include "rendering/vk_pipeline.hpp"
 #include "rendering/vk_shader.hpp"
@@ -131,87 +132,24 @@ bool SunShafts::initialize(VkContext* ctx) {
 }
 
 bool SunShafts::ensureCompositePipeline() {
-    const VkFormat format = ctx_->getSwapchainFormat();
-    if (compositePipeline_ != VK_NULL_HANDLE && format == compositeFormat_) return true;
-    VkDevice device = ctx_->getDevice();
-    // A rebuild replaces a pipeline an in-flight frame may have bound.
-    if (compositePipeline_ != VK_NULL_HANDLE) vkDeviceWaitIdle(device);
-    destroy(device, compositePipeline_);
-
-    ShaderPair shaders = loadShaderPair(device, "assets/shaders/postprocess.vert.spv",
-                                        "assets/shaders/sun_shafts_composite.frag.spv", "sun shafts");
-    if (!shaders) return false;
-
     // Screened on rather than added: rays + scene * (1 - rays). Over a dark
     // trunk that is nearly the whole ray; over the bright sky around the sun,
     // which the rays come from and so are brightest over, it is a little -
     // added straight on, that sky clipped to a white disc a third of the
     // screen across. The alpha is left alone; the interface drawn after this
     // blends against the colour, and nothing reads the alpha.
-    VkPipelineColorBlendAttachmentState add{};
-    add.blendEnable = VK_TRUE;
-    add.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-    add.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
-    add.colorBlendOp = VK_BLEND_OP_ADD;
-    add.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-    add.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    add.alphaBlendOp = VK_BLEND_OP_ADD;
-    add.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
-
-    compositePipeline_ = PipelineBuilder()
-        .setShaders(shaders.vertStage, shaders.fragStage)
-        .setVertexInput({}, {})
-        .setTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
-        .setRasterization(VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE)
-        .setNoDepthTest()
-        .setColorBlendAttachment(add)
-        .setMultisample(VK_SAMPLE_COUNT_1_BIT)
-        .setLayout(compositeLayout_)
-        .setRenderPass(ctx_->getOverlayRenderPass())
-        .setDynamicStates({VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR})
-        .build(device, ctx_->getPipelineCache());
-    if (compositePipeline_ == VK_NULL_HANDLE) {
-        LOG_ERROR("SunShafts: failed to create the composite pipeline");
-        return false;
-    }
-    compositeFormat_ = format;
-    return true;
+    return ensureOverlayComposite(*ctx_, compositePipeline_, compositeFormat_, compositeLayout_,
+                                  "assets/shaders/sun_shafts_composite.frag.spv", "sun shafts",
+                                  VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR);
 }
 
 bool SunShafts::createTarget(Target& t, VkFormat format, VkImageUsageFlags usage) {
-    VkImageCreateInfo imgCI{};
-    imgCI.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    imgCI.imageType = VK_IMAGE_TYPE_2D;
-    imgCI.format = format;
-    imgCI.extent = {.width = targetExtent_.width, .height = targetExtent_.height, .depth = 1};
-    imgCI.mipLevels = 1;
-    imgCI.arrayLayers = 1;
-    imgCI.samples = VK_SAMPLE_COUNT_1_BIT;
-    imgCI.tiling = VK_IMAGE_TILING_OPTIMAL;
-    imgCI.usage = usage;
-    imgCI.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    VmaAllocationCreateInfo allocCI{};
-    allocCI.usage = VMA_MEMORY_USAGE_GPU_ONLY;
-    if (vmaCreateImage(ctx_->getAllocator(), &imgCI, &allocCI, &t.image, &t.alloc, nullptr) != VK_SUCCESS) {
-        return false;
-    }
-    VkImageViewCreateInfo viewCI{};
-    viewCI.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    viewCI.image = t.image;
-    viewCI.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    viewCI.format = format;
-    viewCI.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1};
-    if (vkCreateImageView(ctx_->getDevice(), &viewCI, nullptr, &t.view) != VK_SUCCESS) {
-        destroyTarget(t);
-        return false;
-    }
-    return true;
+    t = createImage(ctx_->getDevice(), ctx_->getAllocator(), targetExtent_.width, targetExtent_.height, format, usage);
+    return t.image != VK_NULL_HANDLE;
 }
 
 void SunShafts::destroyTarget(Target& t) {
-    if (!ctx_) return;
-    if (t.view) { vkDestroyImageView(ctx_->getDevice(), t.view, nullptr); t.view = VK_NULL_HANDLE; }
-    if (t.image) { vmaDestroyImage(ctx_->getAllocator(), t.image, t.alloc); t.image = VK_NULL_HANDLE; t.alloc = VK_NULL_HANDLE; }
+    if (ctx_) destroyImage(ctx_->getDevice(), ctx_->getAllocator(), t);
 }
 
 void SunShafts::destroyTargets() {
@@ -272,11 +210,11 @@ bool SunShafts::ensureTargets(VkExtent2D extent) {
     });
 
     for (uint32_t i = 0; i < MAX_FRAMES; i++) {
-        VkDescriptorImageInfo copyInfo{.sampler = sampler_, .imageView = frameCopy_[i].view,
+        VkDescriptorImageInfo copyInfo{.sampler = sampler_, .imageView = frameCopy_[i].imageView,
                                        .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkDescriptorImageInfo raysOut{.sampler = VK_NULL_HANDLE, .imageView = rays_[i].view,
+        VkDescriptorImageInfo raysOut{.sampler = VK_NULL_HANDLE, .imageView = rays_[i].imageView,
                                       .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-        VkDescriptorImageInfo raysIn{.sampler = sampler_, .imageView = rays_[i].view,
+        VkDescriptorImageInfo raysIn{.sampler = sampler_, .imageView = rays_[i].imageView,
                                      .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
         VkWriteDescriptorSet w[3]{};
         for (auto& write : w) {

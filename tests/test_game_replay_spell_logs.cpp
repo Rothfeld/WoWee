@@ -1,6 +1,7 @@
 // Dispel, spellsteal and instakill logs through GameHandler's own dispatch,
 // built as the servers write them: AzerothCore for WotLK, cmangos for classic
 // and TBC. See game_replay.hpp.
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include "game_replay.hpp"
@@ -503,7 +504,7 @@ TEST_CASE("direct spell damage triggers hit-flinch while absorbed hits and perio
     //    Hellfire 1949, Flamestrike 2120, Rain of Fire 5740) author neither ImpactKit
     //    nor TargetImpactKit, whereas direct-impact spells do.
     {
-        const std::filesystem::path dbcDir = "/workspace/azerothcore/client/wowee-data/expansions/tbc/dbfilesclient";
+        const std::filesystem::path dbcDir = wowee::test::tbcAssetPath("dbfilesclient");
         if (std::filesystem::exists(dbcDir / "spell.dbc") &&
             std::filesystem::exists(dbcDir / "spellvisual.dbc")) {
             auto loadDbc = [&](const char* name) {
@@ -1012,7 +1013,7 @@ TEST_CASE("Shard 2 TBC network wire-payload sweep fixes round-trip cleanly",
         CHECK(seenDismissPos.z == Catch::Approx(15.5f));
 
         // Verify CreatureSoundData columns 28/29/30 against real TBC DBC if present
-        const std::filesystem::path dbcDir = "/workspace/azerothcore/wowee/Data/expansions/tbc/dbfilesclient";
+        const std::filesystem::path dbcDir = wowee::test::tbcAssetPath("dbfilesclient");
         if (std::filesystem::exists(dbcDir / "creaturesounddata.dbc")) {
             auto loadDbc = [&](const char* name) {
                 wowee::pipeline::DBCFile f;

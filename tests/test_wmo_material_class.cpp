@@ -1,4 +1,5 @@
 // WMO material classes come from MOMT flags and shader ids.
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 #include "pipeline/wmo_loader.hpp"
 
@@ -135,7 +136,7 @@ TEST_CASE("WMO MOMT shader 5 EnvMetal modulates reflection by lit base color", "
 
 TEST_CASE("Tempest Keep Mechanar WMO EnvMetal materials disable directional sun specular", "[wmo-material][tbc]") {
     const std::filesystem::path wmoPath =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/world/wmo/dungeon/ol_tempestkeep/tk_exterior_smallwing_factory.wmo";
+        wowee::test::tbcAssetPath("world/wmo/dungeon/ol_tempestkeep/tk_exterior_smallwing_factory.wmo");
     if (!std::filesystem::exists(wmoPath)) {
         return;
     }

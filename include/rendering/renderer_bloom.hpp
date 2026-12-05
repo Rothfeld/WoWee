@@ -1,7 +1,7 @@
 #pragma once
 
 #include <vulkan/vulkan.h>
-#include <vk_mem_alloc.h>
+#include "rendering/vk_utils.hpp"
 #include <cstdint>
 
 namespace wowee::rendering {
@@ -45,11 +45,7 @@ public:
 private:
     static constexpr uint32_t MAX_FRAMES = 2;
 
-    struct Target {
-        VkImage image = VK_NULL_HANDLE;
-        VmaAllocation alloc = VK_NULL_HANDLE;
-        VkImageView view = VK_NULL_HANDLE;
-    };
+    using Target = AllocatedImage;
 
     bool createTarget(Target& t, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage);
     void destroyTarget(Target& t);

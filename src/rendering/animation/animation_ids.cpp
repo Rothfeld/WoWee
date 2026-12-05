@@ -12,8 +12,8 @@ namespace wowee {
 namespace rendering {
 namespace anim {
 
-const char* nameFromId(uint32_t id) {
-    static const char* const names[ANIM_COUNT] = {
+namespace {
+constexpr const char* names[] = {
         /*   0 */ "STAND",
         /*   1 */ "DEATH",
         /*   2 */ "SPELL",
@@ -520,7 +520,11 @@ const char* nameFromId(uint32_t id) {
         /* 503 */ "CARRIED_2H",
         /* 504 */ "FLY_CARRY_2H",
         /* 505 */ "FLY_CARRIED_2H",
-    };
+};
+static_assert(sizeof(names) / sizeof(*names) == ANIM_COUNT);
+} // namespace
+
+const char* nameFromId(uint32_t id) {
     if (id < ANIM_COUNT) return names[id];
     return "UNKNOWN";
 }

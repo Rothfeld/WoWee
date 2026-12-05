@@ -8,7 +8,7 @@
 //           Sound_EnableSoundWhenGameIsInBG unfocused SFX gate (0x4621ef -> 0x4664b0).
 //
 // Run with:
-//   WOWEE_TBC_DATA_DIR=/workspace/azerothcore/client/wowee-data/expansions/tbc ./build/bin/test_audio_shard_a_engine
+//   WOWEE_TBC_DATA_DIR=/path/to/extracted/tbc ./build/bin/test_audio_shard_a_engine
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -46,7 +46,7 @@ struct ShardATestEnv {
         const char* envRoot = std::getenv("WOWEE_TBC_DATA_DIR");
         const std::string root = (envRoot && *envRoot)
             ? std::string(envRoot)
-            : "/workspace/azerothcore/client/wowee-data/expansions/tbc";
+            : "Data/expansions/tbc";
         if (!std::filesystem::exists(root)) return;
         if (!assets.initialize(root)) return;
         assets.setExpansionDataPath(root);

@@ -1,3 +1,4 @@
+#include "tbc_data_test_util.hpp"
 #include <sstream>
 #include <fstream>
 #include <cstdlib>
@@ -2160,7 +2161,7 @@ TEST_CASE_METHOD(Integration, "Merchant rows are red for a vendor arena rating t
 
     // The tooltip line, from GlobalStrings.lua, which is extracted client data
     // outside this repository, e.g.
-    //   WOWEE_TBC_GLOBALSTRINGS=/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml/globalstrings.lua
+    //   WOWEE_TBC_GLOBALSTRINGS=/path/to/extracted/tbc/interface/framexml/globalstrings.lua
     const char* globalStrings = std::getenv("WOWEE_TBC_GLOBALSTRINGS");
     if (!globalStrings) SKIP("WOWEE_TBC_GLOBALSTRINGS not set");
     std::ifstream globalStringsFile(globalStrings);
@@ -3533,7 +3534,7 @@ TEST_CASE_METHOD(Integration, "Recipe item data resolves learned craft and reage
     reagent.name = "Adamantite Bar";
     // The tooltip is built from GlobalStrings.lua, which is extracted client
     // data outside this repository, e.g.
-    //   WOWEE_TBC_GLOBALSTRINGS=/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml/globalstrings.lua
+    //   WOWEE_TBC_GLOBALSTRINGS=/path/to/extracted/tbc/interface/framexml/globalstrings.lua
     const char* globalStrings = std::getenv("WOWEE_TBC_GLOBALSTRINGS");
     if (!globalStrings) SKIP("WOWEE_TBC_GLOBALSTRINGS not set");
     std::ifstream globalStringsFile(globalStrings);
@@ -4931,6 +4932,7 @@ TEST_CASE_METHOD(Integration, "TBC flight discovery queries once and follows ser
     master->setHealth(100);
     master->setNpcFlags(NPC_FLAG_FLIGHT_MASTER);
     master->setFactionTemplate(35);
+    handler.setFactionFriendlyMap({{35, true}});
     handler.getEntityManager().addEntity(guid, master);
     CHECK(handler.getTaxiNodeStatus(guid) == TaxiNodeStatus::Unqueried);
     CHECK_FALSE(taxiDiscoveryMarkerVisible(handler.getTaxiNodeStatus(guid), false));
@@ -5646,7 +5648,7 @@ TEST_CASE_METHOD(Integration, "TBC BankFrame walk-away closes BankFrame and all 
     addons::setLegacyHandlerGlobals(true);
     struct LegacyGuard { ~LegacyGuard() { addons::setLegacyHandlerGlobals(false); } } guard;
 
-    const std::filesystem::path fxml = "/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml";
+    const std::filesystem::path fxml = wowee::test::tbcAssetPath("interface/framexml");
     if (!std::filesystem::exists(fxml / "bankframe.lua")) return;
 
     replay::Session session("tbc");
@@ -7265,7 +7267,7 @@ TEST_CASE("GameTooltip color defaults match native 2.4.3 across AddLine, AddDoub
 TEST_CASE("TBC TaxiNodeOnButtonEnter populates native gold tooltips across CURRENT, REACHABLE, and DISTANT nodes",
           "[tooltip][taxi][framexml]") {
     const std::string taxiLuaPath =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml/taxiframe.lua";
+        wowee::test::tbcAssetPath("interface/framexml/taxiframe.lua").string();
     if (!std::filesystem::exists(taxiLuaPath)) {
         SKIP("Shipped TBC FrameXML taxiframe.lua not present");
     }
@@ -8130,8 +8132,9 @@ TEST_CASE("Minimap blip GameTooltipTemplate creates TextLeft1 with GameTooltipHe
         REQUIRE(wowee::ui::parseXml(xml, root, err));
         f.run(wowee::ui::emitFrameXml(root).lua);
     };
-    loadXml("/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml/fonts.xml");
-    loadXml("/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml/gametooltiptemplate.xml");
+    if (!std::getenv("WOWEE_TBC_DATA_DIR")) SKIP("Set WOWEE_TBC_DATA_DIR to test the shipped tooltip templates");
+    loadXml(wowee::test::tbcAssetPath("interface/framexml/fonts.xml").string());
+    loadXml(wowee::test::tbcAssetPath("interface/framexml/gametooltiptemplate.xml").string());
     f.run(R"lua(
         TOOLTIP_DEFAULT_COLOR = { r = 1, g = 1, b = 1 }
         TOOLTIP_DEFAULT_BACKGROUND_COLOR = { r = 0, g = 0, b = 0 }
@@ -9744,7 +9747,7 @@ TEST_CASE("Typed slash chat stress: 2400 slash lines across stall ticks, same-pu
 TEST_CASE("Shipped TBC ChatFrame.lua + ChatFrame.xml + Bindings.xml preserves leading slash on immediate and cross-tick input",
           "[input][lua][chat][framexml]") {
     const std::filesystem::path fxmlDir =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/interface/framexml";
+        wowee::test::tbcAssetPath("interface/framexml");
     if (!std::filesystem::exists(fxmlDir / "chatframe.lua") ||
         !std::filesystem::exists(fxmlDir / "chatframe.xml") ||
         !std::filesystem::exists(fxmlDir / "bindings.xml")) {
@@ -10103,7 +10106,7 @@ TEST_CASE("Dragging bag item onto 3D world keeps cursor without world-click dest
 TEST_CASE("Sweep 3: TBC 2.4.3 FrameXML and all 16 Blizzard_* AddOns load, event, and layout sweep",
           "[sweep3][framexml][addons][tbc]") {
     namespace fs = std::filesystem;
-    const std::string tbcInterface = "/workspace/azerothcore/client/wowee-data/expansions/tbc/interface";
+    const std::string tbcInterface = wowee::test::tbcAssetPath("interface").string();
     const std::string frameXmlDir = tbcInterface + "/framexml";
     const std::string addonsDir = tbcInterface + "/addons";
     if (!fs::is_directory(frameXmlDir) || !fs::is_directory(addonsDir)) {
@@ -10432,6 +10435,7 @@ TEST_CASE("Sweep 3: TBC 2.4.3 FrameXML and all 16 Blizzard_* AddOns load, event,
         layoutAndTick(std::string(probe.name) + ":post_exercise");
     }
 
+    // Write audit artifacts beside the test results in the working directory.
     // Dump all defined Lua globals and widget methods for static completeness audit.
     execPhase("Sweep3:dump_api",
         "__sweep3_globals = {}\n"
@@ -10465,14 +10469,18 @@ TEST_CASE("Sweep 3: TBC 2.4.3 FrameXML and all 16 Blizzard_* AddOns load, event,
         auto* L = le->getState();
         lua_getglobal(L, "__sweep3_globals_str");
         if (const char* s = lua_tostring(L, -1)) {
-            std::ofstream gout("/workspace/azerothcore/_experiments/20261202T081747Z.sweep3_framexml_blizzard_addons/defined_globals.txt");
+            std::ofstream gout("defined_globals.txt");
             gout << s << "\n";
+            gout.close();
+            REQUIRE(gout.good());
         }
         lua_pop(L, 1);
         lua_getglobal(L, "__sweep3_methods_str");
         if (const char* s = lua_tostring(L, -1)) {
-            std::ofstream mout("/workspace/azerothcore/_experiments/20261202T081747Z.sweep3_framexml_blizzard_addons/defined_methods.txt");
+            std::ofstream mout("defined_methods.txt");
             mout << s << "\n";
+            mout.close();
+            REQUIRE(mout.good());
         }
         lua_pop(L, 1);
     }
@@ -10496,9 +10504,9 @@ TEST_CASE("Sweep 3: TBC 2.4.3 FrameXML and all 16 Blizzard_* AddOns load, event,
         }
     }
 
-    // Write full report to experiment folder for triage & manifest.
+    // Record failures alongside the API inventories.
     const std::string reportPath =
-        "/workspace/azerothcore/_experiments/20261202T081747Z.sweep3_framexml_blizzard_addons/sweep3_report.txt";
+        "sweep3_report.txt";
     std::ofstream out(reportPath);
     out << "SWEEP 3 REPORT\n";
     out << "Total widgets: " << (tree.size() > 0 ? tree.size() - 1 : 0) << "\n";
@@ -10517,6 +10525,7 @@ TEST_CASE("Sweep 3: TBC 2.4.3 FrameXML and all 16 Blizzard_* AddOns load, event,
     out << "Layout anomalies: " << layoutAnomalies.size() << "\n";
     for (const auto& a : layoutAnomalies) out << "  LAYOUT: " << a << "\n";
     out.close();
+    REQUIRE(out.good());
 
     INFO("Sweep 3 report written to " << reportPath
          << " | failedLoads=" << failedLoads.size()

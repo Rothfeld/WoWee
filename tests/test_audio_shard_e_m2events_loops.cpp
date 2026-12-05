@@ -10,9 +10,10 @@
 //   8. Creature & GameObject M2 sound events ($CSD, $SCD, $SMG, $SMD, $GO0..5, $GC0..3, $DSL, $DSO) & Pet vocals
 //
 // Run with:
-//   WOWEE_TBC_DATA_DIR=/workspace/azerothcore/client/wowee-data/expansions/tbc ./build/bin/test_audio_shard_e_m2events_loops
+//   WOWEE_TBC_DATA_DIR=/path/to/extracted/tbc ./build/bin/test_audio_shard_e_m2events_loops
 
 #define STB_IMAGE_IMPLEMENTATION
+#include "audio_test_support.hpp"
 #include "stb_image.h"
 
 #include <catch_amalgamated.hpp>
@@ -81,44 +82,11 @@ ShardETestEnv& env() {
     return instance;
 }
 
-struct ChannelRms {
-    double left = 0.0;
-    double right = 0.0;
-    double total = 0.0;
-};
+using wowee::test::ChannelRms;
 
-ChannelRms renderRms(uint32_t frames) {
-    std::vector<float> pcm(static_cast<size_t>(frames) * 2u, 0.0f);
-    const uint32_t got = audio::AudioEngine::instance().renderMixFrames(pcm.data(), frames);
-    REQUIRE(got == frames);
-    double sumL = 0.0;
-    double sumR = 0.0;
-    for (uint32_t i = 0; i < frames; ++i) {
-        const double l = pcm[static_cast<size_t>(i) * 2u];
-        const double r = pcm[static_cast<size_t>(i) * 2u + 1u];
-        REQUIRE(std::isfinite(l));
-        REQUIRE(std::isfinite(r));
-        sumL += l * l;
-        sumR += r * r;
-    }
-    ChannelRms out;
-    out.left = std::sqrt(sumL / std::max<uint32_t>(1u, frames));
-    out.right = std::sqrt(sumR / std::max<uint32_t>(1u, frames));
-    out.total = std::sqrt((sumL + sumR) / std::max<uint32_t>(1u, frames * 2u));
-    return out;
-}
+using wowee::test::renderRms;
 
-void resetHeadlessEngine(pipeline::AssetManager& assets) {
-    auto& engine = audio::AudioEngine::instance();
-    engine.setPlaybackObserver({});
-    engine.shutdown();
-    REQUIRE(engine.initializeHeadless(48000, 2));
-    engine.setAssetManager(&assets);
-    engine.setMasterVolume(1.0f);
-    engine.setSuspended(false);
-    engine.setListenerPosition(glm::vec3(0.0f));
-    engine.setListenerOrientation(glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-}
+using wowee::test::resetHeadlessEngine;
 
 int findSequenceByAnimId(const pipeline::M2Model& model, uint32_t animId) {
     for (size_t i = 0; i < model.sequences.size(); ++i) {
@@ -496,11 +464,23 @@ TEST_CASE("DeathThudLookups.dbc (45 rows), 3D/barefoot $FSD footsteps, and $TRD 
         CHECK_FALSE(table.play3D(&tbc.assets, 1182u, glm::vec3(46.0f, 0.0f, 0.0f), 1.0f, 1.0f,
                                  audio::SESoundCategory::kFootstepOther));
 
+        resetHeadlessEngine(tbc.assets);
+        fm.playFootstep(49u, 2u, false);
+        CHECK(renderRms(2048).total > 1e-5);
+
         // Local player footsteps enforce kFootstepSelf cap (4) independently of kFootstepOther (6)
         resetHeadlessEngine(tbc.assets);
+        // Each entry permits two simultaneous starts in its burst window.
+        // Use three distinct entries to exercise the category limit of four.
+        const auto hoofStone = fm.sounds()->footstepSound(2404u, 2u, false, false);
+        REQUIRE(hoofStone != 0u);
+        REQUIRE(hoofStone != bareStone);
+        REQUIRE(hoofStone != bootedStone);
         uint32_t selfPlayed = 0;
         for (int i = 0; i < 6; ++i) {
-            if (fm.playFootstepAt(49u, 2u, false, false, glm::vec3(0.0f), true, true)) ++selfPlayed;
+            const bool bare = (i % 3 == 1);
+            const uint32_t displayId = (i % 3 == 2) ? 2404u : 49u;
+            if (fm.playFootstepAt(displayId, 2u, false, bare, glm::vec3(0.0f), true, true)) ++selfPlayed;
         }
         CHECK(selfPlayed == 4u);
 

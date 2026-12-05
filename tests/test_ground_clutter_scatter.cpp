@@ -1,3 +1,4 @@
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 
 #include <array>
@@ -227,7 +228,7 @@ TEST_CASE("diagonal road layer map, noEffectDoodad, and holes suppress road clut
 TEST_CASE("real Dun Morogh road ADT doodadMapping aligns with dominant MCAL layer",
           "[terrain][clutter]") {
     const std::filesystem::path adtPath =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/world/maps/azeroth/azeroth_31_43.adt";
+        wowee::test::tbcAssetPath("world/maps/azeroth/azeroth_31_43.adt");
     if (!std::filesystem::exists(adtPath)) {
         SUCCEED("TBC ADT data not present in this environment");
         return;
@@ -316,9 +317,9 @@ TEST_CASE("steep terrain slopes suppress ground clutter while flat quads still g
 TEST_CASE("real TBC Kalimdor Ratchet hill suppresses path and steep-slope clutter while keeping gentle Barrens grass",
           "[terrain][clutter]") {
     const std::filesystem::path ratchetAdt =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/world/maps/kalimdor/kalimdor_38_33.adt";
+        wowee::test::tbcAssetPath("world/maps/kalimdor/kalimdor_38_33.adt");
     const std::filesystem::path xroadsAdt =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/world/maps/kalimdor/kalimdor_36_32.adt";
+        wowee::test::tbcAssetPath("world/maps/kalimdor/kalimdor_36_32.adt");
     if (!std::filesystem::exists(ratchetAdt) || !std::filesystem::exists(xroadsAdt)) {
         SUCCEED("TBC Kalimdor ADT data not present in this environment");
         return;
@@ -423,7 +424,7 @@ TEST_CASE("sub-quad MCAL alpha suppresses ground clutter on bare road halves of 
 TEST_CASE("real TBC Deadwind Pass Karazhan meadow populates grass at default density while respecting noEffectDoodad",
           "[terrain][clutter]") {
     const std::filesystem::path dwpAdt =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/world/maps/azeroth/azeroth_35_52.adt";
+        wowee::test::tbcAssetPath("world/maps/azeroth/azeroth_35_52.adt");
     if (!std::filesystem::exists(dwpAdt)) {
         SUCCEED("TBC Deadwind Pass ADT data not present in this environment");
         return;
@@ -517,7 +518,7 @@ TEST_CASE("groundClutterSlopeEuler tilts GroundEffectDoodad +Z onto terrain surf
 TEST_CASE("real TBC Terokkar Forest road-side meadow spawns 12-tuft clumps on grass quads while keeping road bare",
           "[terrain][clutter]") {
     const std::filesystem::path terokkarAdt =
-        "/workspace/azerothcore/client/wowee-data/expansions/tbc/world/maps/expansion01/expansion01_22_36.adt";
+        wowee::test::tbcAssetPath("world/maps/expansion01/expansion01_22_36.adt");
     if (!std::filesystem::exists(terokkarAdt)) {
         SUCCEED("TBC Outland ADT data not present in this environment");
         return;

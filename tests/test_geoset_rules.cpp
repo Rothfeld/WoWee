@@ -4,6 +4,7 @@
 // place that needed it, and only some of them knew the exception. That produced
 // three faults in one evening: a clean-shaven NPC with a beard, a character
 // wearing an untextured cloak it did not own, and a player with no feet.
+#include "tbc_data_test_util.hpp"
 #include <catch_amalgamated.hpp>
 #include "core/geoset_rules.hpp"
 #include "core/npc_equipment_geosets.hpp"
@@ -382,7 +383,7 @@ TEST_CASE("player equipment geosets select 1302 for leg-slot kilts and chest rob
 
 TEST_CASE("shipped TBC ItemDisplayInfo.dbc and all 20 playable race M2s resolve kilts, robes, and pants",
           "[geoset][equipment][tbc-assets]") {
-    const std::filesystem::path tbcRoot("/workspace/azerothcore/client/wowee-data/expansions/tbc");
+    const std::filesystem::path tbcRoot(wowee::test::tbcAssetPath());
     const auto idiPath = tbcRoot / "dbfilesclient" / "itemdisplayinfo.dbc";
     if (!std::filesystem::exists(idiPath)) {
         SKIP("Shipped TBC extracted assets not present at " + tbcRoot.string());

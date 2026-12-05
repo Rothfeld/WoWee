@@ -334,10 +334,7 @@ TEST_CASE("projection * (view * worldPos) preserves painting-in-front-of-wall de
 
     // Guard against reintroducing unparenthesized "projection * view *" in any GLSL shader.
     namespace fs = std::filesystem;
-    fs::path shaderDir = fs::path("assets") / "shaders";
-    if (!fs::exists(shaderDir)) {
-        shaderDir = fs::path(__FILE__).parent_path().parent_path() / "assets" / "shaders";
-    }
+    const fs::path shaderDir = fs::path(WOWEE_SOURCE_DIR) / "assets" / "shaders";
     REQUIRE(fs::exists(shaderDir));
     int checked = 0;
     for (const auto& entry : fs::directory_iterator(shaderDir)) {
@@ -358,10 +355,7 @@ TEST_CASE("projection * (view * worldPos) preserves painting-in-front-of-wall de
 TEST_CASE("world and ground-overlay vertex shaders share invariant GPU model transform",
           "[chunksurface][depth]") {
     namespace fs = std::filesystem;
-    fs::path shaderDir = fs::path("assets") / "shaders";
-    if (!fs::exists(shaderDir)) {
-        shaderDir = fs::path(__FILE__).parent_path().parent_path() / "assets" / "shaders";
-    }
+    const fs::path shaderDir = fs::path(WOWEE_SOURCE_DIR) / "assets" / "shaders";
     REQUIRE(fs::exists(shaderDir));
 
     auto readAll = [&](const char* name) {

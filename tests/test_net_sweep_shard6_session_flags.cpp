@@ -45,7 +45,12 @@ TEST_CASE("SMSG_DEFENSE_MESSAGE parser reads zoneId + messageLength + cstring", 
     DefenseMessageData parsed;
     REQUIRE(DefenseMessageParser::parse(p, parsed));
     CHECK(parsed.zoneId == 17u);
-    CHECK(parsed.messageLength == msg.size() + 1);
+    Packet truncated(0x33A);
+    truncated.writeUInt32(17u);
+    truncated.writeUInt32(4u);
+    truncated.writeString("x");
+    DefenseMessageData invalid;
+    CHECK_FALSE(DefenseMessageParser::parse(truncated, invalid));
     CHECK(parsed.message == msg);
     CHECK(formatDefenseMessage("The Barrens", parsed.message) ==
           "[LocalDefense - The Barrens] The Crossroads is under attack!");

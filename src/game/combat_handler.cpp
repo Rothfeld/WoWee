@@ -779,15 +779,6 @@ void CombatHandler::emitCombatLogPartyKill(uint64_t killerGuid, uint64_t victimG
     }
 }
 
-void CombatHandler::emitCombatLogUnitDeath(uint64_t victimGuid, bool destroyed) {
-    if (!owner_.addonEventCallbackRef() || isClassicLikeExpansion()) return;
-    const auto args = buildDeathCombatLogArgs(victimGuid, destroyed);
-    if (!args.empty()) {
-        owner_.fireAddonEvent("COMBAT_LOG_EVENT_UNFILTERED", args);
-        owner_.fireAddonEvent("COMBAT_LOG_EVENT", args);
-    }
-}
-
 void CombatHandler::emitCombatLogSpellSummon(
         uint64_t casterGuid, uint64_t summonedGuid, uint32_t spellId, bool isCreateObject) {
     const std::string summonedName = (summonedGuid != 0)

@@ -86,5 +86,5 @@ int main(int argc, char** argv) {
            "unbuilt elements: %d\n", ok, bad, unparsed, unbuilt);
     // A file that will not compile is lost whole, so this is a failure rather
     // than a number to read past.
-    return (bad > 0 || unparsed > 0) ? 1 : 0;
+    return (ok == 0 || bad > 0 || unparsed > 0) ? 1 : 0;
 }

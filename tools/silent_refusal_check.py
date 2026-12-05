@@ -96,7 +96,7 @@ RANGE_CHECK = re.compile(r"[<>]")
 # and answers whether it did, and returning is how the caller steps aside. A
 # bare call on L or gh, with no negation and no comparison, is that shape;
 # `if (!cursorWireSlot(...))` is not, and stays.
-HANDLED_ELSEWHERE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\((?:L|gh)[,)]")
+HANDLED_ELSEWHERE = re.compile(r"^(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*\((?:L|gh)[,)]")
 
 # Reading the game rather than changing it.
 READ_ONLY = re.compile(r"^(get|is|has|can|num|count|find|resolve|lookup|peek)")

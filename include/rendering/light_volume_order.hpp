@@ -148,6 +148,16 @@ inline std::vector<SkyboxIdShare> layerLightSkyboxWeights(
             it->weight = 1.0f - (1.0f - it->weight) * (1.0f - clampedAdd);
         }
     };
+    // Clear and storm are alternative states of one volume. A model shared
+    // by both keeps the full spatial weight throughout the weather transition.
+    auto blendWeather = [&](uint32_t clear, uint32_t storm, float weight) {
+        if (clear == storm) {
+            combineSkybox(clear, weight);
+        } else {
+            combineSkybox(clear, weight * wClear);
+            combineSkybox(storm, weight * wStorm);
+        }
+    };
     auto accumulateParams = [&](uint32_t paramsId, float add) {
         if (!outSkyParamsShares || paramsId == 0 || add <= 0.0f) return;
         auto pit = std::find_if(
@@ -168,8 +178,7 @@ inline std::vector<SkyboxIdShare> layerLightSkyboxWeights(
         const float stormCov = (v.stormSkyboxId != 0) ? wStorm : 0.0f;
         const float own = f * (clearCov + stormCov);
         if (own <= 0.0f) continue;
-        combineSkybox(v.clearSkyboxId, f * clearCov);
-        combineSkybox(v.stormSkyboxId, f * stormCov);
+        blendWeather(v.clearSkyboxId, v.stormSkyboxId, f);
         if (remaining > 0.0f) {
             if (v.clearSkyboxId != 0) accumulateParams(v.clearParamsId, remaining * f * clearCov);
             if (v.stormSkyboxId != 0) accumulateParams(v.stormParamsId, remaining * f * stormCov);
@@ -179,12 +188,11 @@ inline std::vector<SkyboxIdShare> layerLightSkyboxWeights(
 
     if (mapHasDefault) {
         if (remaining > 0.0f) {
+            blendWeather(defaultClearSkyboxId, defaultStormSkyboxId, remaining);
             if (defaultClearSkyboxId != 0) {
-                combineSkybox(defaultClearSkyboxId, remaining * wClear);
                 accumulateParams(defaultClearParamsId, remaining * wClear);
             }
             if (defaultStormSkyboxId != 0) {
-                combineSkybox(defaultStormSkyboxId, remaining * wStorm);
                 accumulateParams(defaultStormParamsId, remaining * wStorm);
             }
         }

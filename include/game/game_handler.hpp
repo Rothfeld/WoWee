@@ -5057,6 +5057,7 @@ public:
     }
 
 private:
+    std::pair<uint8_t, uint8_t> playerVoiceIdentity() const;
     std::string realmName_;
     // Dead: autoTargetAttacker moved to CombatHandler
 

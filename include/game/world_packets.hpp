@@ -341,7 +341,6 @@ public:
  */
 struct DefenseMessageData {
     uint32_t zoneId = 0;
-    uint32_t messageLength = 0;
     std::string message;
 };
 
