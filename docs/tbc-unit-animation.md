@@ -163,8 +163,10 @@ Walk or Run (rendering::splineGroundGaitWalks) compares the spline speed with th
 
 ## Missing animations and cross-fades
 
+Set `WOWEE_TBC_DATA_DIR` to the [extracted TBC fixtures](../TESTING.md#extracted-tbc-test-fixtures) before running this check.
+
 ```sh
-WOWEE_TBC_DATA_DIR=client/wowee-data/expansions/tbc build/bin/test_playable_animation
+build/bin/test_playable_animation
 ```
 
 A model asked for an animation it has no sequence for shows the stand-in its

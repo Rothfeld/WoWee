@@ -167,8 +167,10 @@ first letter of every line. The texture and text rules differ on purpose.
 
 The [vendored FreeType rasterizer](../third_party/freetype-2.1.10-grays/README.md) records its source revision, license and integration.
 
+Set `WOWEE_TBC_DATA_DIR` to the [extracted TBC fixtures](../TESTING.md#extracted-tbc-test-fixtures) before running this check.
+
 ```sh
-WOWEE_TBC_DATA_DIR=client/wowee-data/expansions/tbc build/bin/test_native_glyph_raster
+build/bin/test_native_glyph_raster
 ```
 
 The faces FrameXML names (FRIZQT__, MORPHEUS, SKURRI, ARIALN, FRIENDS) are
