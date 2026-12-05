@@ -235,7 +235,10 @@ private:
     PreviewBackgroundMode backgroundMode_ = PreviewBackgroundMode::RacialScene;
     uint8_t sheathState_ = 1;
 
-    // Cached info from loadCharacter() for later recompositing.
+    // Cached info from loadCharacter() for later recompositing. False for a
+    // creature loaded by path, which has no meaningful race and must fall back
+    // to geometry-based framing rather than being mistaken for a short race.
+    bool raceKnown_ = false;
     game::Race race_ = game::Race::HUMAN;
     game::Gender gender_ = game::Gender::MALE;
     bool useFemaleModel_ = false;

@@ -501,6 +501,7 @@ void WorldMapFacade::preparePlayerZone(const glm::vec3& playerRenderPos) {
             d.viewState.setCurrentZoneIdx(d.viewState.continentIdx());
             d.viewState.setLevel(ViewLevel::CONTINENT);
         }
+        // Fires WORLD_MAP_UPDATE so the interface rebuilds its dropdowns.
         d.viewChanged = true;
     }
 }
@@ -770,6 +771,10 @@ bool WorldMapFacade::mapUVForCanonical(float wowX, float wowY, float wowZ,
     const int idx = impl_->viewState.currentZoneIdx();
     const auto& zones = impl_->data.zones();
     if (idx < 0 || idx >= static_cast<int>(zones.size())) return false;
+    // World and cosmic views have no bounds to project onto.
+    const ViewLevel level = impl_->viewState.currentLevel();
+    if (level != ViewLevel::ZONE && level != ViewLevel::CONTINENT) return false;
+
     const Zone& zone = zones[static_cast<size_t>(idx)];
     if (sourceMapId && *sourceMapId != zone.mapID &&
         !(impl_->virtualMapOverride && static_cast<int>(*sourceMapId) == physicalMapId)) return false;

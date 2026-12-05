@@ -139,6 +139,11 @@ public:
     /// Save a session replay of the last `seconds` and say where it went.
     void saveReplay(double seconds);
 
+    /// Offer the last screenshot or recording through the platform's share
+    /// sheet (iOS). On other platforms it does nothing, and the file stays
+    /// where it was written.
+    void shareLastCapture();
+
 private:
     void selectCursorTexture(VkDescriptorSet texture);
     VkDescriptorSet cursorTexture_ = VK_NULL_HANDLE;
@@ -150,6 +155,8 @@ private:
     void reportRecordingFailure();
     /// Where the recording in progress, or the last one, is being written.
     std::string recordingPath_;
+    /// The last screenshot or recording written, so it can be shared.
+    std::string lastCapturePath_;
 
     // Injected UI services (Section 3.5 Phase B - replaces getInstance() calls)
     UIServices services_;

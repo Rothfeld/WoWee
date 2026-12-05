@@ -724,6 +724,7 @@ void GameScreen::render(game::GameHandler& gameHandler) {
         }
         if (cmds.takeScreenshot) takeScreenshot();
         if (cmds.saveReplaySeconds > 0.0) saveReplay(cmds.saveReplaySeconds);
+        if (cmds.shareLastCapture) shareLastCapture();
         switch (cmds.recording) {
             case ChatPanel::SlashCommands::Recording::Toggle: toggleRecording(); break;
             case ChatPanel::SlashCommands::Recording::Start:  startRecording();  break;
@@ -2083,7 +2084,7 @@ void GameScreen::processTargetInput(game::GameHandler& gameHandler) {
                     return;
                 }
                 if (closestGuid != 0) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(WOWEE_IOS)
                     if (gameHandler.getTargetGuid() == closestGuid) {
                         auto tapped = gameHandler.getEntityManager().getEntity(closestGuid);
                         if (tapped && tapped->getType() == game::ObjectType::UNIT) {
