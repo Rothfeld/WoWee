@@ -4,6 +4,7 @@
 #include <catch_amalgamated.hpp>
 
 #include "core/session_replay.hpp"
+#include "core/session_setup.hpp"
 
 #include <filesystem>
 #include <string>
@@ -420,4 +421,60 @@ TEST_CASE("a replay counts what it would send against what the session sent", "[
             R"({"0x12e":{"changed":0,"extra":0,"missing":1,"same":0},"0x13d":{"changed":0,"extra":0,"missing":0,"same":1},)"
             R"("0x141":{"changed":0,"extra":1,"missing":0,"same":0},"0xb5":{"changed":1,"extra":0,"missing":0,"same":0}})");
     std::filesystem::remove(path);
+}
+
+TEST_CASE("sessionSetupDifferences ignores last_world.cfg on either side while reporting real config diffs",
+          "[session_replay]") {
+    using wowee::core::isIgnoredSessionSetupConfigFile;
+    using wowee::core::sessionSetupDifferences;
+
+    REQUIRE(isIgnoredSessionSetupConfigFile("login.cfg"));
+    REQUIRE(isIgnoredSessionSetupConfigFile("lua_errors.txt"));
+    REQUIRE(isIgnoredSessionSetupConfigFile("last_world.cfg"));
+    REQUIRE_FALSE(isIgnoredSessionSetupConfigFile("settings.cfg"));
+    REQUIRE_FALSE(isIgnoredSessionSetupConfigFile("accounts/TEST/cvars.cfg"));
+
+    const auto makeSetup = [](const nlohmann::json& config) {
+        return nlohmann::json{
+            {"client", "test-1.0"},
+            {"window", {1280, 720}},
+            {"addons", nlohmann::json::array()},
+            {"config", config},
+        }.dump();
+    };
+
+    const std::string base = makeSetup({{"settings.cfg", "shadows=0\n"}});
+    const std::string withLastWorldA = makeSetup({
+        {"settings.cfg", "shadows=0\n"},
+        {"last_world.cfg", "map=Azeroth\ntile_x=33\ntile_y=53\n"},
+    });
+    const std::string withLastWorldB = makeSetup({
+        {"settings.cfg", "shadows=0\n"},
+        {"last_world.cfg", "map=Kalimdor\ntile_x=20\ntile_y=40\n"},
+    });
+
+    REQUIRE(sessionSetupDifferences(withLastWorldA, base).empty());
+    REQUIRE(sessionSetupDifferences(base, withLastWorldA).empty());
+    REQUIRE(sessionSetupDifferences(withLastWorldA, withLastWorldB).empty());
+
+    const std::string changedSettings = makeSetup({
+        {"settings.cfg", "shadows=1\n"},
+        {"last_world.cfg", "map=Kalimdor\n"},
+    });
+    const auto changed = sessionSetupDifferences(base, changedSettings);
+    REQUIRE(changed.size() == 1);
+    REQUIRE(changed[0] == "configuration file settings.cfg: differs from the recording client's");
+
+    const std::string extraConfig = makeSetup({
+        {"settings.cfg", "shadows=0\n"},
+        {"bindings.cfg", "W=MOVEFORWARD\n"},
+        {"last_world.cfg", "map=Azeroth\n"},
+    });
+    const auto extra = sessionSetupDifferences(base, extraConfig);
+    REQUIRE(extra.size() == 1);
+    REQUIRE(extra[0] == "configuration file bindings.cfg: this client has it, the recording client did not");
+
+    const auto missing = sessionSetupDifferences(extraConfig, base);
+    REQUIRE(missing.size() == 1);
+    REQUIRE(missing[0] == "configuration file bindings.cfg: the recording client had it, this client does not");
 }

@@ -4,6 +4,7 @@
 // difference. docs/session-replay.md, "Does a replay follow the session?".
 
 #include "core/application.hpp"
+#include "core/session_setup.hpp"
 
 #include "addons/addon_manager.hpp"
 #include "core/config_paths.hpp"
@@ -67,8 +68,8 @@ std::string Application::sessionSetup() const {
     std::sort(addons.begin(), addons.end(), [](const nlohmann::json& a, const nlohmann::json& b) { return a["name"] < b["name"]; });
     setup["addons"] = addons;
     // The configuration as it stands on disk: bindings, cvars, interface state, settings, macros, saved variables.
-    // Left out: logs (the folder, and the interface's error list), and the login (it holds credentials, and a
-    // replay does not log in).
+    // Left out: logs (the folder, and the interface's error list), the login (it holds credentials, and a
+    // replay does not log in), and last_world.cfg (world preload hint written on world entry).
     nlohmann::json config = nlohmann::json::object();
     const fs::path root = getConfigRoot();
     std::error_code error;
@@ -78,7 +79,7 @@ std::string Application::sessionSetup() const {
             if (relative == "logs") entry.disable_recursion_pending();
             continue;
         }
-        if (!entry->is_regular_file() || relative == "login.cfg" || relative == "lua_errors.txt") continue;
+        if (!entry->is_regular_file() || isIgnoredSessionSetupConfigFile(relative)) continue;
         config[relative] = fileContent(entry->path());
     }
     if (error) LOG_WARNING("Session setup: reading the configuration under ", root.string(), " stopped: ", error.message());
@@ -88,40 +89,7 @@ std::string Application::sessionSetup() const {
 }
 
 std::vector<std::string> Application::sessionSetupDifferences(const std::string& recordedText, const std::string& ownText) {
-    std::vector<std::string> differences;
-    const auto recorded = nlohmann::json::parse(recordedText);
-    const auto own = nlohmann::json::parse(ownText);
-    if (recorded.at("window") != own.at("window")) {
-        differences.push_back("window: recorded at " + recorded.at("window").dump() + ", this client's is " + own.at("window").dump() +
-                              " (recorded clicks carry window pixels)");
-    }
-    const auto byName = [](const nlohmann::json& addons) {
-        nlohmann::json named = nlohmann::json::object();
-        for (const auto& addon : addons) named[addon.at("name").get<std::string>()] = addon.at("hash");
-        return named;
-    };
-    const auto recordedAddons = byName(recorded.at("addons"));
-    const auto ownAddons = byName(own.at("addons"));
-    for (const auto& [name, hash] : recordedAddons.items()) {
-        if (!ownAddons.contains(name)) differences.push_back("addon '" + name + "': the recording client had it, this client does not");
-        else if (ownAddons[name] != hash) differences.push_back("addon '" + name + "': its files differ from the recording client's");
-    }
-    for (const auto& [name, hash] : ownAddons.items()) {
-        if (!recordedAddons.contains(name)) differences.push_back("addon '" + name + "': this client has it, the recording client did not");
-    }
-    const auto& recordedConfig = recorded.at("config");
-    const auto& ownConfig = own.at("config");
-    for (const auto& [file, content] : recordedConfig.items()) {
-        if (!ownConfig.contains(file)) differences.push_back("configuration file " + file + ": the recording client had it, this client does not");
-        else if (ownConfig[file] != content) differences.push_back("configuration file " + file + ": differs from the recording client's");
-    }
-    for (const auto& [file, content] : ownConfig.items()) {
-        if (!recordedConfig.contains(file)) differences.push_back("configuration file " + file + ": this client has it, the recording client did not");
-    }
-    if (recorded.at("client") != own.at("client")) {
-        differences.push_back("client: recorded by " + recorded.at("client").get<std::string>() + ", this is " + own.at("client").get<std::string>());
-    }
-    return differences;
+    return wowee::core::sessionSetupDifferences(recordedText, ownText);
 }
 
 }  // namespace wowee::core
