@@ -2202,6 +2202,3 @@ TEST_CASE("smoldering UNIT_STAND_STATE_DEAD Core Hound stays prone on Suicide wh
     CHECK(deaths.back().first == kCorpseHound);
     CHECK(deaths.back().second == true);
 }
-
-
-

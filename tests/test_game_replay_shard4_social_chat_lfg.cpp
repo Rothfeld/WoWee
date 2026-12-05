@@ -586,4 +586,3 @@ TEST_CASE("WotLK GM ticket backward compatibility preserved", "[replay][shard4][
     CHECK(gh.getGmTicketText() == "WotLK open ticket");
     CHECK(gh.getGmTicketWaitHours() == Catch::Approx(1.5f));
 }
-

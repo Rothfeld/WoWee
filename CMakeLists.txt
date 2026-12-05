@@ -503,9 +503,7 @@ function(compile_shaders TARGET_NAME)
     # list, unit_shadow.*.glsl got no .spv in existing build dirs, and the
     # client failed to load it at world entry.
     file(GLOB GLSL_SOURCES CONFIGURE_DEPENDS "${SHADER_DIR}/*.glsl")
-    # Shared code lives in .glsli, which the glob above does not pick up. A
-    # shader that includes any of it is rebuilt when one changes; the rest are
-    # left alone, since their .spv are tracked and a rebuild rewrites them.
+    # Recompile shaders with shared includes when a .glsli changes.
     file(GLOB GLSL_INCLUDES CONFIGURE_DEPENDS "${SHADER_DIR}/*.glsli")
     set(SPV_OUTPUTS)
     if(WOWEE_SHADER_DEBUG_INFO)
